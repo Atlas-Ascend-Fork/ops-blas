@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <climits>
 #include "acl/acl.h"
 #include "log/log.h"
 #include "cann_ops_blas.h"
@@ -37,7 +38,12 @@ aclblasStatus_t ValidateGemvBatchedParams(
     if (handle == nullptr) {
         return ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
     }
-    if (m <= 0 || n <= 0 || lda < m || incx == 0 || incy == 0 || batchCount <= 0) {
+    if (m <= 0 || n <= 0 || lda < m || batchCount <= 0) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    // issue #1360: INT_MIN 步长按 helper 前提显式拒绝（对齐 cgemv_batched arch35 同值口径）
+    if (incx == 0 || incy == 0 || incx == INT_MIN || incy == INT_MIN) {
+        OP_LOGE(OP_TAG, "invalid incx=%d incy=%d", incx, incy);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     if (Aarray == nullptr || xarray == nullptr || yarray == nullptr || alpha == nullptr || beta == nullptr) {
@@ -91,10 +97,8 @@ aclblasStatus_t GemvBatchedImpl(
     tiling.incy = incy;
 
     const aclError launchRet = gemv_batched_kernel_do(
-        reinterpret_cast<uint8_t*>(const_cast<TIn**>(Aarray)),
-        reinterpret_cast<uint8_t*>(const_cast<TIn**>(xarray)),
-        reinterpret_cast<uint8_t*>(const_cast<TOut**>(yarray)),
-        tiling, usedCoreNum, handle->stream);
+        reinterpret_cast<uint8_t*>(const_cast<TIn**>(Aarray)), reinterpret_cast<uint8_t*>(const_cast<TIn**>(xarray)),
+        reinterpret_cast<uint8_t*>(const_cast<TOut**>(yarray)), tiling, usedCoreNum, handle->stream);
     if (launchRet != ACL_SUCCESS) {
         OP_LOGE(OP_TAG, "kernel launch failed, ACL error %d.", static_cast<int>(launchRet));
         return ACLBLAS_STATUS_EXECUTION_FAILED;

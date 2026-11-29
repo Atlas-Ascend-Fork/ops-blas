@@ -18,6 +18,7 @@
 #include <vector>
 #include <algorithm>
 #include <iterator>
+#include <climits>
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
 #include "log/log.h"
@@ -96,8 +97,12 @@ static aclblasStatus_t ValidateGemvBatchedParams(
         return ACLBLAS_STATUS_INVALID_VALUE;
     if (lda < (m > 0 ? m : 1))
         return ACLBLAS_STATUS_INVALID_VALUE;
-    if (incx == 0 || incy == 0 || batchCount <= 0)
+    // issue #1360: INT_MIN 步长按 helper 前提显式拒绝（对齐 cgemv_batched 同值口径，
+    // 避免放行后依赖内核 int64 实现细节兜底）
+    if (incx == 0 || incy == 0 || incx == INT_MIN || incy == INT_MIN || batchCount <= 0) {
+        OP_LOGE("aclblasGemvBatched", "invalid incx=%d incy=%d batchCount=%d", incx, incy, batchCount);
         return ACLBLAS_STATUS_INVALID_VALUE;
+    }
     if (Aarray == nullptr || xarray == nullptr || yarray == nullptr)
         return ACLBLAS_STATUS_INVALID_VALUE;
     if (alpha == nullptr || beta == nullptr)
