@@ -27,6 +27,7 @@
  *        have bounded local-storage implementations selected by the host.
  */
 
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "c_api/asc_simd.h"
 #include "lib/matmul_intf.h"
@@ -1970,21 +1971,24 @@ static uint32_t CgbtFusedTile(const CgbtFusedTilingData& t)
     return 0U;
 }
 
-void cgemm_batched_fused_kernel_do(
+int cgemm_batched_fused_kernel_do(
     uint32_t blockDim, void* stream, GM_ADDR aarray, GM_ADDR barray, GM_ADDR carray, GM_ADDR workspace,
     CgbtFusedTilingData tiling)
 {
+    // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     // Unit-alpha/zero-beta small inputs are dispatched by the host before
     // general workspace planning. This panel path handles arbitrary scalars.
     if (tiling.gemm.m <= 64U && tiling.gemm.n <= 64U && tiling.gemm.k <= 64U) {
         cgemm_batched_panel_kernel<<<blockDim, nullptr, stream>>>(aarray, barray, carray, workspace, tiling);
-        return;
+        return static_cast<int>(aclrtGetLastError(ACL_RT_THREAD_LEVEL));
     }
     const uint32_t tile = CgbtFusedTile(tiling);
     if (tile == 160U)
         cgemm_batched_fused_kernel<160><<<blockDim, nullptr, stream>>>(aarray, barray, carray, workspace, tiling, tile);
     else
         cgemm_batched_fused_kernel<0><<<blockDim, nullptr, stream>>>(aarray, barray, carray, workspace, tiling, tile);
+    return static_cast<int>(aclrtGetLastError(ACL_RT_THREAD_LEVEL));
 }
 
 extern "C" __global__ __aicore__ void cgemm_batched_split_kernel(
@@ -2020,29 +2024,41 @@ extern "C" __global__ __aicore__ void cgemm_batched_beta_scale_kernel(GM_ADDR ca
 // ===========================================================================
 //  Launchers
 // ===========================================================================
-void cgemm_batched_split_kernel_do(
+int cgemm_batched_split_kernel_do(
     uint32_t blockDim, void* stream, GM_ADDR ptrA, GM_ADDR ptrB, GM_ADDR dstAr, GM_ADDR dstAi, GM_ADDR dstBr,
     GM_ADDR dstBi, CgbtSplitTilingData ta, CgbtSplitTilingData tb, GM_ADDR inputFlags, float riskScale)
 {
+    // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cgemm_batched_split_kernel<<<blockDim, nullptr, stream>>>(
         ptrA, ptrB, dstAr, dstAi, dstBr, dstBi, ta, tb, inputFlags, riskScale);
+    return static_cast<int>(aclrtGetLastError(ACL_RT_THREAD_LEVEL));
 }
 
-void cgemm_batched_gemm_kernel_do(uint32_t blockDim, void* stream, GM_ADDR workspace, CgbtGemmTilingData tiling)
+int cgemm_batched_gemm_kernel_do(uint32_t blockDim, void* stream, GM_ADDR workspace, CgbtGemmTilingData tiling)
 {
+    // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cgemm_batched_gemm_kernel<<<blockDim, nullptr, stream>>>(workspace, tiling);
+    return static_cast<int>(aclrtGetLastError(ACL_RT_THREAD_LEVEL));
 }
 
-void cgemm_batched_combine_kernel_do(
+int cgemm_batched_combine_kernel_do(
     uint32_t blockDim, void* stream, GM_ADDR workspace, GM_ADDR aarray, GM_ADDR barray, GM_ADDR carray,
     CgbtCombineTilingData tiling, CgbtDirectTilingData direct)
 {
+    // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cgemm_batched_combine_kernel<<<blockDim, nullptr, stream>>>(workspace, aarray, barray, carray, tiling, direct);
+    return static_cast<int>(aclrtGetLastError(ACL_RT_THREAD_LEVEL));
 }
 
-void cgemm_batched_beta_scale_kernel_do(uint32_t blockDim, void* stream, GM_ADDR carray, CgbtBetaScaleTilingData tiling)
+int cgemm_batched_beta_scale_kernel_do(uint32_t blockDim, void* stream, GM_ADDR carray, CgbtBetaScaleTilingData tiling)
 {
+    // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cgemm_batched_beta_scale_kernel<<<blockDim, nullptr, stream>>>(carray, tiling);
+    return static_cast<int>(aclrtGetLastError(ACL_RT_THREAD_LEVEL));
 }
 
 uint32_t cgemm_batched_gemm_single_k() { return cblas3::SINGLE_K; }
@@ -2077,8 +2093,11 @@ extern "C" __global__ __aicore__ void cgemm_batched_direct_kernel(
     ResetMask();
 }
 
-void cgemm_batched_direct_kernel_do(
+int cgemm_batched_direct_kernel_do(
     uint32_t blockDim, void* stream, GM_ADDR aarray, GM_ADDR barray, GM_ADDR carray, CgbtDirectTilingData tiling)
 {
+    // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cgemm_batched_direct_kernel<<<blockDim, nullptr, stream>>>(aarray, barray, carray, tiling);
+    return static_cast<int>(aclrtGetLastError(ACL_RT_THREAD_LEVEL));
 }

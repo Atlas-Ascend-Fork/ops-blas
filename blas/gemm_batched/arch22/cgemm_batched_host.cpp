@@ -312,7 +312,7 @@ inline float CgbtInputRiskScale(uint32_t k, const aclblasComplex& alpha)
     return (CGBT_INPUT_RISK_MULTIPLIER * static_cast<float>(k)) * magnitude;
 }
 
-inline void CgbtLaunchSplitFused(
+inline aclblasStatus_t CgbtLaunchSplitFused(
     void* stream, uint32_t aivCoreNum, GM_ADDR ptrA, GM_ADDR ptrB, uint8_t* ws, uint64_t xStride, uint64_t yStride,
     uint32_t batchChunk, const CgbtPhysShape& shapeA, uint32_t lda, bool conjA, const CgbtPhysShape& shapeB,
     uint32_t ldb, bool conjB, GM_ADDR inputFlags, float riskScale)
@@ -328,14 +328,32 @@ inline void CgbtLaunchSplitFused(
     CGBT_TRACE(
         OP_TAG, "phase0 split: batch=%u A(rows=%u cols=%u ld=%u conj=%d) B(rows=%u cols=%u ld=%u conj=%d)", batchChunk,
         ta.rows, ta.cols, ta.ld, static_cast<int>(conjA), tb.rows, tb.cols, tb.ld, static_cast<int>(conjB));
-    cgemm_batched_split_kernel_do(
+    const int launched = cgemm_batched_split_kernel_do(
         blocks, stream, ptrA, ptrB, ws + offAr, ws + offAi, ws, ws + offBi, ta, tb, inputFlags, riskScale);
+    if (launched != 0) {
+        OP_LOGE(OP_TAG, "split kernel launch failed: %d", launched);
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 // Phase 1: all four products in one AIC launch per K-chunk, splitting K so no
 // launch exceeds the kernel's compile-time singleK (first chunk overwrites the
 // temp planes, later chunks accumulate atomically).
-inline void CgbtLaunchGemmProducts(
+inline uint32_t CgbtGemmTileSize(uint32_t batchChunk, uint32_t m, uint32_t n, uint32_t k, uint32_t aicCoreNum)
+{
+    return m > 128U && n > 128U && m <= CGBT_MID_TILE && n <= CGBT_MID_TILE && k <= CGBT_REUSE_TILE ?
+               CGBT_MID_TILE :
+               (m > 128U && n > 128U && m <= CGBT_REUSE_TILE && n <= CGBT_REUSE_TILE &&
+                        static_cast<uint64_t>(batchChunk) * CGBT_PRODUCTS >= aicCoreNum ?
+                    CGBT_REUSE_TILE :
+                    (m > CGBT_REUSE_TILE && n > CGBT_REUSE_TILE && m <= CGBT_LARGE_REUSE_TILE &&
+                             n <= CGBT_LARGE_REUSE_TILE && batchChunk >= 8U ?
+                         CGBT_LARGE_REUSE_TILE :
+                         CBLAS3_TILE_M));
+}
+
+inline aclblasStatus_t CgbtLaunchGemmProducts(
     void* stream, uint32_t aicCoreNum, GM_ADDR workspace, const CgbtWsPlan& plan, uint32_t batchChunk, uint32_t m,
     uint32_t n, uint32_t k, uint32_t transMode, uint32_t ldX, uint32_t ldY, CgbtGemmTilingData* output = nullptr)
 {
@@ -343,18 +361,9 @@ inline void CgbtLaunchGemmProducts(
     gemm.m = n; // rows of D = C^T
     gemm.n = m; // cols of D = C^T
     gemm.k = k;
-    const uint32_t tile = m > 128U && n > 128U && m <= CGBT_MID_TILE && n <= CGBT_MID_TILE && k <= CGBT_REUSE_TILE ?
-                              CGBT_MID_TILE :
-                              (m > 128U && n > 128U && m <= CGBT_REUSE_TILE && n <= CGBT_REUSE_TILE &&
-                                       static_cast<uint64_t>(batchChunk) * CGBT_PRODUCTS >= aicCoreNum ?
-                                   CGBT_REUSE_TILE :
-                                   (m > CGBT_REUSE_TILE && n > CGBT_REUSE_TILE && m <= CGBT_LARGE_REUSE_TILE &&
-                                            n <= CGBT_LARGE_REUSE_TILE && batchChunk >= 8U ?
-                                        CGBT_LARGE_REUSE_TILE :
-                                        CBLAS3_TILE_M));
-    gemm.tileSize = tile;
-    gemm.mBlocks = CeilDiv<uint32_t>(n, tile);
-    gemm.nBlocks = CeilDiv<uint32_t>(m, tile);
+    gemm.tileSize = CgbtGemmTileSize(batchChunk, m, n, k, aicCoreNum);
+    gemm.mBlocks = CeilDiv<uint32_t>(n, gemm.tileSize);
+    gemm.nBlocks = CeilDiv<uint32_t>(m, gemm.tileSize);
     gemm.batchCount = batchChunk;
     gemm.transMode = transMode;
     gemm.ldX = ldX;
@@ -372,7 +381,7 @@ inline void CgbtLaunchGemmProducts(
     if (output != nullptr) {
         gemm.kCount = k;
         *output = gemm;
-        return;
+        return ACLBLAS_STATUS_SUCCESS;
     }
 
     const uint32_t kChunk = cgemm_batched_gemm_single_k();
@@ -385,11 +394,16 @@ inline void CgbtLaunchGemmProducts(
         gemm.kBase = kBase;
         gemm.kCount = std::min(kChunk, gemm.k - kBase);
         gemm.enAtomic = (kBase == 0U) ? 0U : 1U;
-        cgemm_batched_gemm_kernel_do(blocks, stream, workspace, gemm);
+        const int launched = cgemm_batched_gemm_kernel_do(blocks, stream, workspace, gemm);
+        if (launched != 0) {
+            OP_LOGE(OP_TAG, "gemm kernel launch failed: %d", launched);
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
     }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
-inline void CgbtLaunchCombine(
+inline aclblasStatus_t CgbtLaunchCombine(
     void* stream, uint32_t aivCoreNum, GM_ADDR workspace, GM_ADDR carray, const CgbtWsPlan& plan, uint32_t batchChunk,
     uint32_t m, uint32_t n, uint32_t ldc, aclblasOperation_t transa, const aclblasComplex& alphaVal,
     const aclblasComplex& betaVal, CgbtCombineTilingData* output = nullptr, GM_ADDR aarray = nullptr,
@@ -417,14 +431,20 @@ inline void CgbtLaunchCombine(
 
     if (output != nullptr) {
         *output = combine;
-        return;
+        return ACLBLAS_STATUS_SUCCESS;
     }
 
     const uint32_t blocks = CgbtClampBlocks(static_cast<uint64_t>(batchChunk) * n, aivCoreNum);
     CGBT_TRACE(
         OP_TAG, "phase2 combine: m=%u n=%u betaZero=%d aivBlocks=%u", m, n, static_cast<int>(combine.isBetaZero),
         blocks);
-    cgemm_batched_combine_kernel_do(blocks, stream, workspace, aarray, barray, carray, combine, direct);
+    const int launched =
+        cgemm_batched_combine_kernel_do(blocks, stream, workspace, aarray, barray, carray, combine, direct);
+    if (launched != 0) {
+        OP_LOGE(OP_TAG, "combine kernel launch failed: %d", launched);
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 // Phases 0-2 for one round of batches [batchBase, batchBase + batchChunk).
@@ -460,7 +480,7 @@ inline CgbtDirectTilingData CgbtMakeDirectTiling(const CgbtCall& call)
         call.betaVal.imag};
 }
 
-inline void CgbtLaunchFusedRound(
+inline aclblasStatus_t CgbtLaunchFusedRound(
     void* stream, uint32_t aicCoreNum, uint32_t aivCoreNum, uint8_t* ws, GM_ADDR aPtrBatch, GM_ADDR bPtrBatch,
     GM_ADDR cPtrBatch, const CgbtWsPlan& plan, const CgbtCall& call, uint32_t batchChunk, const CgbtPhysShape& shapeA,
     const CgbtPhysShape& shapeB, uint32_t transMode)
@@ -477,8 +497,13 @@ inline void CgbtLaunchFusedRound(
         call.betaVal, &fused.combine);
     fused.combine.inputRiskScale = CgbtInputRiskScale(call.k, call.alphaVal);
     const uint64_t tasks = static_cast<uint64_t>(batchChunk) * fused.gemm.mBlocks * fused.gemm.nBlocks * CGBT_PRODUCTS;
-    cgemm_batched_fused_kernel_do(
+    const int launched = cgemm_batched_fused_kernel_do(
         CgbtClampBlocks(tasks, aicCoreNum), stream, aPtrBatch, bPtrBatch, cPtrBatch, ws, fused);
+    if (launched != 0) {
+        OP_LOGE(OP_TAG, "fused kernel launch failed: %d", launched);
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 aclblasStatus_t CgbtRunRound(const CgbtCall& call, uint32_t batchBase, const CgbtWsPlan& plan, uint32_t batchChunk)
@@ -516,26 +541,30 @@ aclblasStatus_t CgbtRunRound(const CgbtCall& call, uint32_t batchBase, const Cgb
     const uint32_t transMode = (isTransB ? CGBT_TRANS_X : 0U) | (isTransA ? CGBT_TRANS_Y : 0U);
 
     if (call.k <= cgemm_batched_gemm_single_k()) {
-        CgbtLaunchFusedRound(
+        return CgbtLaunchFusedRound(
             stream, aicCoreNum, aivCoreNum, ws, aPtrBatch, bPtrBatch, cPtrBatch, plan, call, batchChunk, shapeA, shapeB,
             transMode);
-        return ACLBLAS_STATUS_SUCCESS;
     }
 
-    CgbtLaunchSplitFused(
+    const aclblasStatus_t splitRet = CgbtLaunchSplitFused(
         stream, aivCoreNum, aPtrBatch, bPtrBatch, ws, plan.xStride, plan.yStride, batchChunk, shapeA, call.lda,
         call.transa == ACLBLAS_OP_C, shapeB, call.ldb, call.transb == ACLBLAS_OP_C,
         ws + (CgbtOffT1(plan) + 4U * plan.tStride) * batchChunk * sizeof(float),
         CgbtInputRiskScale(call.k, call.alphaVal));
-    CgbtLaunchGemmProducts(
+    if (splitRet != ACLBLAS_STATUS_SUCCESS) {
+        return splitRet;
+    }
+    const aclblasStatus_t gemmRet = CgbtLaunchGemmProducts(
         stream, aicCoreNum, ws, plan, batchChunk, call.m, call.n, call.k, transMode, CgbtWorkspaceLd(shapeB.rows),
         CgbtWorkspaceLd(shapeA.rows));
+    if (gemmRet != ACLBLAS_STATUS_SUCCESS) {
+        return gemmRet;
+    }
     auto direct = CgbtMakeDirectTiling(call);
     direct.batchCount = batchChunk;
-    CgbtLaunchCombine(
+    return CgbtLaunchCombine(
         stream, aivCoreNum, ws, cPtrBatch, plan, batchChunk, call.m, call.n, call.ldc, call.transa, call.alphaVal,
         call.betaVal, nullptr, aPtrBatch, bPtrBatch, direct);
-    return ACLBLAS_STATUS_SUCCESS;
 }
 
 // Early exit (k = 0 or alpha = (0,0)): C[i] = beta * C[i] per batch, bit-exact.
@@ -560,8 +589,12 @@ aclblasStatus_t CgbtRunBetaScale(
     CGBT_TRACE(
         OP_TAG, "early exit: C = beta*C, m=%u n=%u batch=%d betaZero=%d aivBlocks=%u", m, n, batchCount,
         static_cast<int>(scale.isBetaZero), blocks);
-    cgemm_batched_beta_scale_kernel_do(
+    const int launched = cgemm_batched_beta_scale_kernel_do(
         blocks, h->stream, reinterpret_cast<GM_ADDR>(reinterpret_cast<uintptr_t>(Carray)), scale);
+    if (launched != 0) {
+        OP_LOGE(OP_TAG, "beta scale kernel launch failed: %d", launched);
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -574,7 +607,7 @@ inline uint64_t CgbtDirectJobs(const CgbtCall& call)
         call.ldc == call.m && call.transa == ACLBLAS_OP_N && call.transb == ACLBLAS_OP_N &&
         call.alphaVal.real == 1.0F && call.alphaVal.imag == 0.0F && call.betaVal.real == 0.0F &&
         call.betaVal.imag == 0.0F) {
-        const uint32_t group = call.batchCount <= 64 ? 2U : (call.m == 8 && call.batchCount > 256 ? 32U : 8U);
+        const uint32_t group = call.batchCount <= 64 ? 2U : (call.batchCount > 256 ? 32U : 8U);
         jobs = (static_cast<uint32_t>(call.batchCount) + group - 1U) / group;
     }
     return jobs;
@@ -587,11 +620,15 @@ inline aclblasStatus_t CgbtRunDirect(const CgbtCall& call)
     if (cores == 0U)
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     const uint64_t jobs = CgbtDirectJobs(call);
-    cgemm_batched_direct_kernel_do(
+    const int launched = cgemm_batched_direct_kernel_do(
         CgbtClampBlocks(jobs, cores), call.h->stream,
         reinterpret_cast<GM_ADDR>(reinterpret_cast<uintptr_t>(call.Aarray)),
         reinterpret_cast<GM_ADDR>(reinterpret_cast<uintptr_t>(call.Barray)),
         reinterpret_cast<GM_ADDR>(reinterpret_cast<uintptr_t>(call.Carray)), direct);
+    if (launched != 0) {
+        OP_LOGE(OP_TAG, "direct kernel launch failed: %d", launched);
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
