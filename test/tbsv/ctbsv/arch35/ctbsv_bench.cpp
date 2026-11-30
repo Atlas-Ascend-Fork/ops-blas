@@ -142,9 +142,16 @@ bool TimedRepeats(
 
     aclrtEvent start = nullptr;
     aclrtEvent stop = nullptr;
-    aclrtCreateEvent(&start);
-    aclrtCreateEvent(&stop);
-    aclrtRecordEvent(start, stream);
+    if (aclrtCreateEvent(&start) != ACL_SUCCESS || aclrtCreateEvent(&stop) != ACL_SUCCESS ||
+        aclrtRecordEvent(start, stream) != ACL_SUCCESS) {
+        if (start != nullptr) {
+            aclrtDestroyEvent(start);
+        }
+        if (stop != nullptr) {
+            aclrtDestroyEvent(stop);
+        }
+        return false;
+    }
     for (int i = 0; i < REPEATS; ++i) {
         if (!launch()) {
             aclrtDestroyEvent(start);
@@ -152,16 +159,15 @@ bool TimedRepeats(
             return false;
         }
     }
-    aclrtRecordEvent(stop, stream);
-    // issue #605: 同步失败时不得产出性能数据
-    if (aclrtSynchronizeStream(stream) != ACL_SUCCESS) {
-        std::cerr << "ctbsv bench: aclrtSynchronizeStream failed" << std::endl;
+    float totalMs = 0.0f;
+    // issue #605: 同步或事件计时失败时不得产出性能数据
+    if (aclrtRecordEvent(stop, stream) != ACL_SUCCESS || aclrtSynchronizeStream(stream) != ACL_SUCCESS ||
+        aclrtEventElapsedTime(&totalMs, start, stop) != ACL_SUCCESS) {
+        std::cerr << "ctbsv bench: event timing or stream sync failed" << std::endl;
         aclrtDestroyEvent(start);
         aclrtDestroyEvent(stop);
         return false;
     }
-    float totalMs = 0.0f;
-    aclrtEventElapsedTime(&totalMs, start, stop);
     avgUs = totalMs * 1000.0f / static_cast<float>(REPEATS);
     aclrtDestroyEvent(start);
     aclrtDestroyEvent(stop);
