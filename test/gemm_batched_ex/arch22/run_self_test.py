@@ -49,7 +49,11 @@ def validate_xml(path, rows):
     seen = Counter()
     contracts = Counter()
     for test in root.iter('testcase'):
-        if test.get('status') != 'run' or test.get('result') != 'completed':
+        not_completed = (test.get('status') != 'run'
+                         or test.get('result') != 'completed')
+        has_flag = (test.find('failure') is not None
+                    or test.find('error') is not None)
+        if not_completed or has_flag or test.find('skipped') is not None:
             raise ValueError('A GTest case was skipped, disabled or incomplete')
         name = test.get('name', '')
         if name.startswith('CsvDriven/'):
@@ -62,10 +66,13 @@ def validate_xml(path, rows):
         raise ValueError('CSV/GTest coverage mismatch (missing, duplicate or extra case)')
     if int(root.get('tests', '-1')) != len(rows) + len(CONTRACT_TESTS):
         raise ValueError('GTest total count differs from CSV plus contract tests')
+    # GTest root <testsuites> always emits failures/errors/disabled but never
+    # emits skipped at root level, so the four keys need separate default
+    # semantics: missing mandatory keys are anomalies, missing skipped means 0.
     if any(int(root.get(key, '-1')) != 0 for key in ('failures', 'errors', 'disabled')):
         raise ValueError('GTest reported failures, errors or disabled tests')
-    if any(test.find('failure') is not None for test in root.iter('testcase')):
-        raise ValueError('GTest failure element present')
+    if int(root.get('skipped', '0')) != 0:
+        raise ValueError('GTest reported skipped tests')
 
 
 def validate_precision_log(text, rows):
@@ -82,9 +89,16 @@ def validate_precision_log(text, rows):
         raise ValueError('Fresh-output numerical census is missing, repeated or failed')
 
 
+def build_environment():
+    env = dict(os.environ)
+    for key in [key for key in env if key.startswith("GTEST_")]:
+        env.pop(key, None)
+    return env
+
+
 def execution_env(csv_path, evidence):
-    env = os.environ.copy()
-    for key in ('GTEST_FILTER', 'GEMM_REFERENCE_CACHE', 'GEMM_OUTPUT_BLOB_POOL', 'GEMM_EXPECTED_CASES'):
+    env = build_environment()
+    for key in ('GEMM_REFERENCE_CACHE', 'GEMM_OUTPUT_BLOB_POOL', 'GEMM_EXPECTED_CASES'):
         env.pop(key, None)
     env.update(GEMM_PHASE='precision', GEMM_TEST_CSV=str(csv_path.resolve()),
                GEMM_EVIDENCE_DIR=str(evidence.resolve()))
