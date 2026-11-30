@@ -392,7 +392,10 @@ inline aclblasStatus_t aclblasLtMatrixTransform_npu(
         if (aclrtMalloc(&ctx.dC, cBytes, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) {
             ltDestroyNpuCtx(ctx); return ACLBLAS_STATUS_ALLOC_FAILED;
         }
-        aclrtMemset(ctx.dC, cBytes, 0, cBytes);
+        if (aclrtMemset(ctx.dC, cBytes, 0, cBytes) != ACL_SUCCESS) {
+            ltDestroyNpuCtx(ctx);
+            return ACLBLAS_STATUS_INTERNAL_ERROR;
+        }
     }
 
     float a = p.alpha, b = p.beta;
