@@ -97,7 +97,9 @@ static double SrotmgTimedMedian(CallT& call, int samples)
                 return -1.0;
             }
         }
-        aclrtSynchronizeDevice();
+        if (aclrtSynchronizeDevice() != ACL_SUCCESS) {
+            return -1.0;
+        }
         auto t1 = std::chrono::steady_clock::now();
         roundAvgs[r] = std::chrono::duration<double, std::micro>(t1 - t0).count() / safeSamples;
     }
