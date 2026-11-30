@@ -101,7 +101,12 @@ inline aclblasStatus_t CdotuMeasurePerf(aclblasHandle_t handle, int n, const acl
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
 
-    aclrtRecordEvent(startEvent, stream);
+    if (aclrtRecordEvent(startEvent, stream) != ACL_SUCCESS) {
+        (void)aclrtDestroyEvent(startEvent);
+        (void)aclrtDestroyEvent(stopEvent);
+        CdotuFreeBuffers(bufs);
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
     for (int i = 0; i < kCdotuSamples; i++) {
         aclblasStatus_t ret = aclblasCdotu(handle, n, dx, incx, dy, incy, dr);
         if (ret != ACLBLAS_STATUS_SUCCESS) {
@@ -111,11 +116,14 @@ inline aclblasStatus_t CdotuMeasurePerf(aclblasHandle_t handle, int n, const acl
             return ret;
         }
     }
-    aclrtRecordEvent(stopEvent, stream);
-    aclrtSynchronizeEvent(stopEvent);
-
     float totalMs = 0.0f;
-    aclrtEventElapsedTime(&totalMs, startEvent, stopEvent);
+    if (aclrtRecordEvent(stopEvent, stream) != ACL_SUCCESS || aclrtSynchronizeEvent(stopEvent) != ACL_SUCCESS ||
+        aclrtEventElapsedTime(&totalMs, startEvent, stopEvent) != ACL_SUCCESS) {
+        (void)aclrtDestroyEvent(startEvent);
+        (void)aclrtDestroyEvent(stopEvent);
+        CdotuFreeBuffers(bufs);
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
     *kernelMs = totalMs / static_cast<float>(kCdotuSamples);
 
     aclrtDestroyEvent(startEvent);
