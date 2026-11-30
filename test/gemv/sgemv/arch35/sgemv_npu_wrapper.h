@@ -60,23 +60,27 @@ inline aclblasStatus_t SgemvMeasureKernelMs(
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
 
-    aclrtRecordEvent(startEvent, stream);
-    for (int i = 0; i < kSgemvSamples; i++) {
-        aclblasStatus_t ret = aclblasSgemv(handle, trans, m, n, alpha, dA, lda, dX, incx, beta, dY, incy);
-        if (ret != ACLBLAS_STATUS_SUCCESS) {
-            (void)aclrtDestroyEvent(startEvent);
-            (void)aclrtDestroyEvent(stopEvent);
-            return ret;
+    aclblasStatus_t status = ACLBLAS_STATUS_SUCCESS;
+    if (aclrtRecordEvent(startEvent, stream) != ACL_SUCCESS) {
+        status = ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+    if (status == ACLBLAS_STATUS_SUCCESS) {
+        for (int i = 0; i < kSgemvSamples; i++) {
+            aclblasStatus_t ret = aclblasSgemv(handle, trans, m, n, alpha, dA, lda, dX, incx, beta, dY, incy);
+            if (ret != ACLBLAS_STATUS_SUCCESS) {
+                status = ret;
+                break;
+            }
         }
     }
-    aclrtRecordEvent(stopEvent, stream);
-
-    aclblasStatus_t status = ACLBLAS_STATUS_SUCCESS;
     float totalMs = 0.0f;
-    if (aclrtSynchronizeEvent(stopEvent) != ACL_SUCCESS ||
-        aclrtEventElapsedTime(&totalMs, startEvent, stopEvent) != ACL_SUCCESS) {
+    if (status == ACLBLAS_STATUS_SUCCESS &&
+        (aclrtRecordEvent(stopEvent, stream) != ACL_SUCCESS ||
+         aclrtSynchronizeEvent(stopEvent) != ACL_SUCCESS ||
+         aclrtEventElapsedTime(&totalMs, startEvent, stopEvent) != ACL_SUCCESS)) {
         status = ACLBLAS_STATUS_INTERNAL_ERROR;
-    } else {
+    }
+    if (status == ACLBLAS_STATUS_SUCCESS) {
         *kernelMs = totalMs / static_cast<float>(kSgemvSamples);
     }
     (void)aclrtDestroyEvent(startEvent);
