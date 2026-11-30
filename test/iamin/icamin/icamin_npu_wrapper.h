@@ -93,20 +93,22 @@ inline aclblasStatus_t IcaminTimeLaunches(
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
 
-    aclrtRecordEvent(evStart, stream);
+    if (aclrtRecordEvent(evStart, stream) != ACL_SUCCESS) {
+        IcaminDestroyEvents(evStart, evEnd);
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
     const aclblasStatus_t st = IcaminRepeatLaunches(handle, n, x, incx, result, iters);
     if (st != ACLBLAS_STATUS_SUCCESS) {
         IcaminDestroyEvents(evStart, evEnd);
         return st;
     }
-    aclrtRecordEvent(evEnd, stream);
-    if (aclrtSynchronizeEvent(evEnd) != ACL_SUCCESS) {
+    float ms = 0.0f;
+    if (aclrtRecordEvent(evEnd, stream) != ACL_SUCCESS ||
+        aclrtSynchronizeEvent(evEnd) != ACL_SUCCESS ||
+        aclrtEventElapsedTime(&ms, evStart, evEnd) != ACL_SUCCESS) {
         IcaminDestroyEvents(evStart, evEnd);
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
-
-    float ms = 0.0f;
-    aclrtEventElapsedTime(&ms, evStart, evEnd);
     IcaminDestroyEvents(evStart, evEnd);
     *avgUs = (static_cast<double>(ms) * 1000.0) / static_cast<double>(iters);
     return ACLBLAS_STATUS_SUCCESS;
