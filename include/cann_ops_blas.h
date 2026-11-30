@@ -211,6 +211,16 @@ aclblasStatus_t aclblasSsbmv(
     aclblasHandle_t handle, aclblasFillMode_t uplo, int n, int k, const float* alpha, const float* A, int lda,
     const float* x, int incx, const float* beta, float* y, int incy);
 
+/**
+ * @brief Complex single-precision symmetric band matrix-vector multiply.
+ *
+ * Computes y = alpha * A * x + beta * y. Mirrored elements of the symmetric
+ * matrix are copied without conjugation.
+ */
+aclblasStatus_t aclblasCsbmv(
+    aclblasHandle_t handle, aclblasFillMode_t uplo, int n, int k, const aclblasComplex* alpha, const aclblasComplex* A,
+    int lda, const aclblasComplex* x, int incx, const aclblasComplex* beta, aclblasComplex* y, int incy);
+
 aclblasStatus_t aclblasChbmv(
     aclblasHandle_t handle, aclblasFillMode_t uplo, int n, int k, const aclblasComplex* alpha, const aclblasComplex* A,
     int lda, const aclblasComplex* x, int incx, const aclblasComplex* beta, aclblasComplex* y, int incy);

@@ -15,6 +15,7 @@ y = alpha * A * x + beta * y
 | 接口名 | 功能简述 |
 |--------|---------|
 | aclblasSsbmv | 单精度浮点对称带状矩阵-向量乘法 |
+| aclblasCsbmv | 单精度复数对称带状矩阵-向量乘法 |
 | aclblasChbmv | 单精度复数 Hermitian 带状矩阵-向量乘法 |
 
 ## 算子执行接口
@@ -55,6 +56,52 @@ aclblasStatus_t aclblasSsbmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 - n >= 0, k >= 0
 - lda >= k + 1
 - incx != 0, incy != 0
+
+### aclblasCsbmv
+
+#### 产品支持情况
+
+| 产品 | 实现架构 | 是否支持 |
+|------|----------|:---:|
+| Ascend 950PR | 已有实现 | 支持 |
+| Ascend 950DT | — | 暂未验证 |
+| Atlas A3 训练系列产品 / Atlas A3 推理系列产品 | arch22 | 支持 |
+| Atlas A2 训练系列产品 / Atlas A2 推理系列产品 | arch22 | 支持 |
+| Atlas 200I/500 A2 推理产品 | — | 不支持 |
+| 其他 Atlas 产品 | — | 不支持 |
+
+`aclblasCsbmv` 的 arch22 实现位于 `blas/sbmv/arch22/`，当前在 Atlas A2/A3
+系列上使用 AIV kernel；Ascend 950PR 沿用仓库已有实现，Ascend 950DT 尚未验证。
+接口声明位于 `include/cann_ops_blas.h`，测试入口位于 `test/sbmv/csbmv/`。
+
+#### 函数原型
+
+```cpp
+aclblasStatus_t aclblasCsbmv(
+    aclblasHandle_t handle, aclblasFillMode_t uplo, int n, int k,
+    const aclblasComplex* alpha, const aclblasComplex* A, int lda,
+    const aclblasComplex* x, int incx, const aclblasComplex* beta,
+    aclblasComplex* y, int incy);
+```
+
+#### 语义和约束
+
+- 计算 `y = alpha * A * x + beta * y`。
+- `A` 按列主序存储一个三角带；`UPPER` 存储上三角带，`LOWER` 存储下三角带。
+- CSBMV 是复数对称运算，镜像元素按 `A[row][col] = A[col][row]` 读取，不执行共轭。
+- `n >= 0`、`k >= 0`、`lda >= k + 1`，`incx` 和 `incy` 不能为零或 `INT_MIN`。
+- 支持正、负和非连续向量步长；`n == 0` 在参数校验完成后快速返回，不启动 kernel。
+- `A`、`x` 是只读输入，可以使用重叠存储；`y` 不能与 `A` 或 `x` 重叠。
+
+#### 测试与构建
+
+```bash
+bash build.sh --ops=csbmv --soc=ascend910b3 --run
+```
+
+测试覆盖 UPPER/LOWER、复数 alpha/beta、带宽边界、正负步长、非法参数、NaN/Inf、
+只读输入别名和输出重叠检查。完整实现说明见
+[`blas/sbmv/arch22/README.md`](arch22/README.md)。
 
 #### 调用示例
 
