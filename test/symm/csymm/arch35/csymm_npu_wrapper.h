@@ -112,17 +112,17 @@ static inline aclblasStatus_t CsymmPrepareDeviceTensors(
     static void* cachedC = nullptr;
     static size_t cachedSize = 0;
     if (cacheBufs) {
-        if (cachedSize < aBytes) {
-            if (cachedA != nullptr) aclrtFree(cachedA);
-            aclrtMalloc(&cachedA, aBytes, ACL_MEM_MALLOC_HUGE_FIRST);
-        }
-        if (cachedSize < bBytes) {
-            if (cachedB != nullptr) aclrtFree(cachedB);
-            aclrtMalloc(&cachedB, bBytes, ACL_MEM_MALLOC_HUGE_FIRST);
-        }
-        if (cachedSize < cBytes) {
-            if (cachedC != nullptr) aclrtFree(cachedC);
-            aclrtMalloc(&cachedC, cBytes, ACL_MEM_MALLOC_HUGE_FIRST);
+        auto reallocCached = [](void*& ptr, size_t bytes) {
+            if (ptr != nullptr) {
+                (void)aclrtFree(ptr);
+                ptr = nullptr;
+            }
+            return aclrtMalloc(&ptr, bytes, ACL_MEM_MALLOC_HUGE_FIRST) == ACL_SUCCESS;
+        };
+        if ((cachedSize < aBytes && !reallocCached(cachedA, aBytes)) ||
+            (cachedSize < bBytes && !reallocCached(cachedB, bBytes)) ||
+            (cachedSize < cBytes && !reallocCached(cachedC, cBytes))) {
+            return ACLBLAS_STATUS_ALLOC_FAILED;
         }
         cachedSize = std::max(cachedSize, std::max(aBytes, std::max(bBytes, cBytes)));
         dA = cachedA;
