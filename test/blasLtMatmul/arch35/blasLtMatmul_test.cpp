@@ -149,15 +149,15 @@ aclrtStream LtMatmulArch35Test::stream_ = nullptr;
 TEST_F(LtMatmulArch35Test, RegularFloatingTypesTransposeTailPaddingAndAlias)
 {
     const aclDataType pairs[][3] = {
-        {ACL_FLOAT16, ACL_FLOAT16, ACL_FLOAT16}, {ACL_BF16, ACL_BF16, ACL_BF16},
+        {ACL_FLOAT16, ACL_FLOAT16, ACL_FLOAT16},
+        {ACL_BF16, ACL_BF16, ACL_BF16},
         {ACL_FLOAT8_E4M3FN, ACL_FLOAT8_E4M3FN, ACL_FLOAT16},
         {ACL_FLOAT8_E5M2, ACL_FLOAT8_E5M2, ACL_FLOAT16},
         {ACL_FLOAT8_E4M3FN, ACL_FLOAT8_E5M2, ACL_FLOAT16},
         {ACL_FLOAT8_E5M2, ACL_FLOAT8_E4M3FN, ACL_FLOAT16}};
     for (const auto& pair : pairs) {
         for (int trans = 0; trans < 4; ++trans) {
-            lt_regular_test::RunFloat(ltHandle_, stream_, pair[0], pair[1], pair[2], trans & 1, trans & 2,
-                trans & 1);
+            lt_regular_test::RunFloat(ltHandle_, stream_, pair[0], pair[1], pair[2], trans & 1, trans & 2, trans & 1);
         }
         lt_regular_test::RunFloat(ltHandle_, stream_, pair[0], pair[1], pair[2], false, false, false, true);
     }
@@ -379,6 +379,12 @@ TEST_F(LtMatmulArch35Test, NullHandle)
         16, 16, 1.0f, 0.0f, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, "default", false, true, false, false,
         false); // handleNull=true
     EXPECT_EQ(ret, ACLBLAS_STATUS_NOT_INITIALIZED);
+}
+
+// ── TEST_F: ld=0 非方阵 ROW 布局与显式紧凑 ld 输出一致（issue #1374） ──
+TEST_F(LtMatmulArch35Test, ZeroLdNonSquareRowLayoutMatchesCompactLd)
+{
+    lt_regular_test::RunFloatZeroLd(ltHandle_, stream_);
 }
 
 // ── TEST_F: A/B_SCALE_MODE Set/Get roundtrip (issue #639) ──

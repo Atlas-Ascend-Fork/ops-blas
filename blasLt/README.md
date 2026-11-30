@@ -41,10 +41,13 @@ D = alpha * op(A) * op(B) + beta * C
 | 标量 pointerMode | FP32 HOST；DEVICE 返回 `ACLBLAS_STATUS_INVALID_VALUE` | 原有 FP32/MX 路径支持 HOST/DEVICE；新增普通类型仅支持 HOST |
 | 非 FP32 scaleType | `ACLBLAS_STATUS_NOT_SUPPORTED` | INT8 路径使用 INT32；其余路径使用 FP32 |
 | 空矩阵（m=0 或 n=0）+ 非法描述符 | 空矩阵 no-op 先于布局/类型/枚举校验短路成功（issue #835 补充声明；见[arch22 算子说明](../blas/lt_matmul/README.md)的校验顺序） | 标量校验（转置/epilogue/scaleType）先于 no-op，非法描述符返回对应错误码 |
-| `MatrixLayoutCreate(..., ld=0)` 后读取 LD | 返回原始值 0，执行 ROW 计划时按 `max(1, cols)` 解析 | 创建时归一为 rows，读取返回 rows |
+| `MatrixLayoutCreate(..., ld=0)` 后读取 LD | 返回原始值 0，执行 ROW 计划时按 `max(1, cols)` 解析 | 返回原始值 0，执行 ROW 计划时按 `max(1, cols)` 解析（issue #1374：arch35 对齐 arch22，创建时保留零值） |
 
-`ld=0` 的描述符默认值存在上述差异。需要按 LD 计算实际 stride 的调用方应显式传入
-非零 leading dimension；ROW 布局的非零 LD 必须不小于物理列数。
+`ld=0` 的布局创建两架构均保留原始值 0（issue #1374：arch35 不再在创建时归一化，与 arch22
+语义一致），执行 ROW 计划时按 `max(1, cols)` 解析为紧凑步长。需要按 LD 计算实际 stride 的
+调用方应显式传入非零 leading dimension；ROW 布局的非零 LD 必须不小于物理列数。
+`aclblasLtMatrixTransform` 校验链要求显式满足主序下界的非零 LD（创建期保留的 ld=0 将返回
+`ACLBLAS_STATUS_INVALID_VALUE`），不适用上述零值解析。
 Atlas A2/A3 的四路 LD 相互独立，C/D 原地时要求有效布局一致。
 详细 workspace 与退化输入语义见[arch22 算子说明](../blas/lt_matmul/README.md)。
 

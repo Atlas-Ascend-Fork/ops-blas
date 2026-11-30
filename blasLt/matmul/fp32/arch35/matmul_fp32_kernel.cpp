@@ -129,10 +129,13 @@ __global__ __aicore__ void MatmulFp32Kernel(GM_ADDR aGm, GM_ADDR bGm, GM_ADDR dG
     const uint64_t baseN = tiling.baseN;
     const uint64_t baseK = tiling.baseK;
     const uint64_t kL1 = tiling.kL1;
-    const uint32_t lda = tiling.lda > 0 ? tiling.lda : k;
-    const uint32_t ldb = tiling.ldb > 0 ? tiling.ldb : n;
+    // issue #1374: 创建期保留 ld=0 后，零步长按最终 order 解析为紧凑步长：
+    // ROW 布局的紧凑 ld 为布局列数（op 维度：transA ? m : k / transB ? k : n），与
+    // MatmulRegularLaunch 的 host 侧解析口径一致。
     const bool transA = tiling.transA != 0;
     const bool transB = tiling.transB != 0;
+    const uint32_t lda = tiling.lda > 0 ? tiling.lda : (transA ? tiling.m : k);
+    const uint32_t ldb = tiling.ldb > 0 ? tiling.ldb : (transB ? k : n);
 
     AscendC::GlobalTensor<float> aGlobal;
     AscendC::GlobalTensor<float> bGlobal;

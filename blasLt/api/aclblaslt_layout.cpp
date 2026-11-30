@@ -161,7 +161,9 @@ aclblasStatus_t aclblasLtMatrixLayoutCreate(
 #ifdef OPS_BLASLT_ARCH22
     impl.ld = ld; // Preserve zero until the operation knows the final layout order.
 #else
-    impl.ld = (ld == 0) ? static_cast<int64_t>(rows) : ld;
+    // issue #1374: 对齐 arch22 语义，保留 ld=0 至算子侧按最终 order 解析（matmul 仅接受
+    // ROW 主序，入口与执行侧按 ld==0 解析为紧凑步长），创建时 order 未知，不得替换。
+    impl.ld = ld;
 #endif
     // Step 4: copy impl into capsule and zero the remaining bytes.
     static_assert(sizeof(impl) <= sizeof(*capsule), "aclblasLtMatrixLayoutImpl too large, not fit in capsule!");

@@ -15,7 +15,6 @@
  */
 
 #include "acl/acl.h"
-#include "acl/acl.h"
 #include "cann_ops_blas.h"
 #include "cgeam_kernel.h"
 #include "geam_host_common.h"
