@@ -341,3 +341,12 @@ TEST(CtpsvNullHandle, ReturnsHandleIsNullptr)
     const aclblasStatus_t ret = aclblasCtpsv(nullptr, ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 1, ap, x, 1);
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_HANDLE_IS_NULLPTR));
 }
+
+TEST_F(CtpsvTest, RejectsUint32SpanOverflowBeforeKernelLaunch)
+{
+    aclblasComplex ap[1] = {{1.0f, 0.0f}};
+    aclblasComplex x[1] = {{1.0f, 0.0f}};
+    const aclblasStatus_t ret =
+        aclblasCtpsv(handle_, ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 4, ap, x, 1431655765);
+    EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_NOT_SUPPORTED));
+}

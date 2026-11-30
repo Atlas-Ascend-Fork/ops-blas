@@ -64,6 +64,11 @@ static aclblasStatus_t ValidateCtpsvParams(
               OP_LOGE("aclblasCtpsv", "invalid diag=%d", static_cast<int>(diag));
               return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(incx != 0, OP_LOGE("aclblasCtpsv", "incx must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
+    const int64_t absIncx = (incx >= 0) ? static_cast<int64_t>(incx) : -static_cast<int64_t>(incx);
+    const uint64_t xSpan = static_cast<uint64_t>(n - 1) * static_cast<uint64_t>(absIncx);
+    CHECK_RET(xSpan < 0xFFFFFFFFULL,
+              OP_LOGE("aclblasCtpsv", "x index span %llu overflows uint32", static_cast<unsigned long long>(xSpan));
+              return ACLBLAS_STATUS_NOT_SUPPORTED);
     CHECK_RET(AP != nullptr, OP_LOGE("aclblasCtpsv", "AP must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(x != nullptr, OP_LOGE("aclblasCtpsv", "x must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
     return ACLBLAS_STATUS_SUCCESS;

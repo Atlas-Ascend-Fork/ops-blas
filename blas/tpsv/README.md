@@ -249,11 +249,13 @@ aclblasStatus_t aclblasCtpsv(aclblasHandle_t handle, aclblasFillMode_t uplo, acl
 - trans 必须为 ACLBLAS_OP_N、ACLBLAS_OP_T 或 ACLBLAS_OP_C（复数下 OP_T 纯转置与 OP_C 共轭转置为两个不同语义，host 侧不折叠）
 - diag 必须为 ACLBLAS_NON_UNIT 或 ACLBLAS_UNIT
 - incx != 0（可正可负）
+- arch35（Ascend 950PR / Ascend 950DT）要求 x 索引跨度 `(n - 1) * |incx| < UINT32_MAX`；达到或超过该边界时返回 `ACLBLAS_STATUS_NOT_SUPPORTED`，避免设备侧 uint32 视图长度和元素偏移回绕
 - AP、x 不可为 nullptr
 - packed 存储索引（0 基）：uplo = ACLBLAS_UPPER 时 A(i,j)（i <= j）存于 AP[i + j*(j+1)/2]；uplo = ACLBLAS_LOWER 时 A(i,j)（i >= j）存于 AP[i + (2*n-j-1)*j/2]
 - diag = ACLBLAS_UNIT 时不访问对角元素，假定对角恒为 (1,0)
 - 本算子不做奇异或近奇异检测，diag = ACLBLAS_NON_UNIT 时要求调用方保证对角元素非零；Inf/NaN 输入不提前拦截，按 IEEE 浮点规则沿依赖链传播
 - 非法 uplo/trans/diag 枚举、n < 0、incx == 0、n > 0 时 AP/x 为 nullptr 返回 ACLBLAS_STATUS_INVALID_VALUE；handle 为 nullptr 返回 ACLBLAS_STATUS_HANDLE_IS_NULLPTR
+- arch35（Ascend 950PR / Ascend 950DT）x 索引跨度 `(n - 1) * |incx| >= UINT32_MAX` 返回 `ACLBLAS_STATUS_NOT_SUPPORTED`
 - **arch22（Atlas A2/A3）支持域双层语义**：
   - **索引安全域 n ∈ [1, 65535]**：n(n+1)/2 < 2^31 的 uint32 索引域上限（n > 65535 返回 ACLBLAS_STATUS_INVALID_VALUE）；
   - **UB 能力域**：超向量 Unified Buffer 常驻预算的档位（约 n > 10K，随 trans/incx 组合浮动，host 侧守卫式联合不等式为权威判定，与 kernel 侧同式）返回 ACLBLAS_STATUS_NOT_SUPPORTED；
