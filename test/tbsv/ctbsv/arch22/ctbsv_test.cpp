@@ -440,7 +440,7 @@ struct CtbsvFixture {
             return;
         }
         if (xDev.has_value()) {
-            aclrtSynchronizeDevice();
+            ASSERT_EQ(aclrtSynchronizeDevice(), ACL_SUCCESS);
             xDev->copyToHost(xHost.data(), xSize * sizeof(aclblasComplex));
         }
         aclblasCtbsv_cpu(handle, p.uplo, p.trans, p.diag, p.n, effK, aHost.data(), allocLda, golden.data(), p.incx);
