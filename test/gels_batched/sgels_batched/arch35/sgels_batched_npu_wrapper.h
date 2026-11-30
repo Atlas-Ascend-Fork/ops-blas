@@ -98,26 +98,33 @@ inline aclblasStatus_t buildPtrArrays(
     return ACLBLAS_STATUS_SUCCESS;
 }
 
-inline bool copyResultsBack(
-    const std::vector<void*>& dA, const std::vector<void*>& dC, int batchSize, int lda, int n, int ldc, int solRows,
-    int nrhs, std::vector<std::vector<float>>& Aout, std::vector<std::vector<float>>& Cout)
+inline aclblasStatus_t copyDeviceToHost(void* hostDst, size_t bytes, const void* deviceSrc)
+{
+    const aclError copyRet = aclrtMemcpy(hostDst, bytes, deviceSrc, bytes, ACL_MEMCPY_DEVICE_TO_HOST);
+    return copyRet == ACL_SUCCESS ? ACLBLAS_STATUS_SUCCESS : ACLBLAS_STATUS_INTERNAL_ERROR;
+}
+
+inline aclblasStatus_t copyResultsBack(
+    const std::vector<void*>& dA, const std::vector<void*>& dC, int batchSize, int lda, int n, int ldc, int nrhs,
+    std::vector<std::vector<float>>& Aout, std::vector<std::vector<float>>& Cout)
 {
     Aout.resize(batchSize);
     Cout.resize(batchSize);
     for (int b = 0; b < batchSize; b++) {
         Aout[b].resize(static_cast<size_t>(lda) * n);
         Cout[b].resize(static_cast<size_t>(ldc) * nrhs);
-        size_t aBytes = Aout[b].size() * sizeof(float);
-        aclError aCopyRet = aclrtMemcpy(Aout[b].data(), aBytes, dA[b], aBytes, ACL_MEMCPY_DEVICE_TO_HOST);
-        if (aCopyRet != ACL_SUCCESS) {
-            return false;
+
+        const size_t aBytes = Aout[b].size() * sizeof(float);
+        const size_t cBytes = static_cast<size_t>(ldc) * nrhs * sizeof(float);
+        aclblasStatus_t copyRet = copyDeviceToHost(Aout[b].data(), aBytes, dA[b]);
+        if (copyRet == ACLBLAS_STATUS_SUCCESS) {
+            copyRet = copyDeviceToHost(Cout[b].data(), cBytes, dC[b]);
         }
-        size_t cSolBytes = static_cast<size_t>(ldc) * nrhs * sizeof(float);
-        if (aclrtMemcpy(Cout[b].data(), cSolBytes, dC[b], cSolBytes, ACL_MEMCPY_DEVICE_TO_HOST) != ACL_SUCCESS) {
-            return false;
+        if (copyRet != ACLBLAS_STATUS_SUCCESS) {
+            return copyRet;
         }
     }
-    return true;
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 } // namespace gels_npu
@@ -151,12 +158,17 @@ static inline aclblasStatus_t runKernelAndCollect(
     aclblasStatus_t ret = aclblasSgelsBatched(
         handle, trans, m, n, nrhs, static_cast<float* const*>(dAptrs), lda, static_cast<float* const*>(dCptrs), ldc,
         static_cast<int*>(dInfo), batchSize);
-    // 同步/D2H 失败先以独立标志记录，仅在内核调用成功时映射为 INTERNAL_ERROR，保留具体错误码
-    const bool syncOk = (aclrtSynchronizeStream(stream) == ACL_SUCCESS);
+    const aclError syncRet = aclrtSynchronizeStream(stream);
+    if (ret != ACLBLAS_STATUS_SUCCESS) {
+        return ret;
+    }
+    if (syncRet != ACL_SUCCESS) {
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+
     int infoVal = 0;
-    const bool infoCopyOk =
-        (aclrtMemcpy(&infoVal, sizeof(int), dInfo, sizeof(int), ACL_MEMCPY_DEVICE_TO_HOST) == ACL_SUCCESS);
-    if (ret == ACLBLAS_STATUS_SUCCESS && (!syncOk || !infoCopyOk)) {
+    const aclError copyRet = aclrtMemcpy(&infoVal, sizeof(int), dInfo, sizeof(int), ACL_MEMCPY_DEVICE_TO_HOST);
+    if (copyRet != ACL_SUCCESS) {
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
     hostDevInfo = infoVal;
@@ -181,7 +193,6 @@ inline aclblasStatus_t aclblasSgelsBatched_npu(
 
     const size_t aBytes = static_cast<size_t>(lda) * n * sizeof(float);
     const size_t cUserBytes = static_cast<size_t>(ldc) * nrhs * sizeof(float);
-    const int solRows = (trans == ACLBLAS_OP_N) ? n : m;
     const size_t cBytes = std::max(cUserBytes, static_cast<size_t>(ldc) * std::max({m, n, nrhs}) * sizeof(float));
 
     std::vector<void*> dA, dC;
@@ -196,12 +207,10 @@ inline aclblasStatus_t aclblasSgelsBatched_npu(
 
     aclblasStatus_t ret =
         runKernelAndCollect(handle, trans, m, n, nrhs, lda, ldc, batchSize, dAptrs, dCptrs, dInfo, hostDevInfo);
-
-    const bool copyOk = gels_npu::copyResultsBack(dA, dC, batchSize, lda, n, ldc, solRows, nrhs, Aout, Cout);
-    gels_npu::freeAll(dA, dC, dAptrs, dCptrs, dInfo);
-    if (ret == ACLBLAS_STATUS_SUCCESS && !copyOk) {
-        ret = ACLBLAS_STATUS_INTERNAL_ERROR;
+    if (ret == ACLBLAS_STATUS_SUCCESS) {
+        ret = gels_npu::copyResultsBack(dA, dC, batchSize, lda, n, ldc, nrhs, Aout, Cout);
     }
+    gels_npu::freeAll(dA, dC, dAptrs, dCptrs, dInfo);
     return ret;
 }
 

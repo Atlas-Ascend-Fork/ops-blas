@@ -204,6 +204,9 @@ TEST_P(GelsBatchedArch35Test, CsvDriven)
         Aout, Cout);
 
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(p.expectResult));
+    if (ret != ACLBLAS_STATUS_SUCCESS) {
+        return;
+    }
     if (p.expectResult != ACLBLAS_STATUS_SUCCESS)
         return;
     if (p.m == 0 || p.n == 0 || p.nrhs == 0 || p.batchSize == 0)
@@ -211,8 +214,7 @@ TEST_P(GelsBatchedArch35Test, CsvDriven)
 
     const int cGoldenCols = std::max(p.nrhs, solRows);
     std::vector<std::vector<float>> Cgolden;
-    int goldenDevInfo =
-        computeGolden(GelsBatchedArch35Test::handle_, p, bs, cInputRows, p.nrhs, Ahost, Chost, Cgolden);
+    int goldenDevInfo = computeGolden(GelsBatchedArch35Test::handle_, p, bs, cInputRows, p.nrhs, Ahost, Chost, Cgolden);
 
     const bool isRankDeficient = (p.description.find("rank_deficient") != std::string::npos);
     if (isRankDeficient) {
