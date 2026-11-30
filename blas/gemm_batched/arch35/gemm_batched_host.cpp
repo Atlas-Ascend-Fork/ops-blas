@@ -103,11 +103,26 @@ static aclblasStatus_t CalcGemmTiling(
     // Keep the original minimal-divisible-wave search for the FLOAT32 path.
     constexpr bool useTrailingWaveBalance = false;
     return GemmBatchedCalcGemmTiling(
-        opName, GEMM_BATCHED_DTYPE_FP32, useTrailingWaveBalance, m, n, k, batchCount, lda, ldb, ldc, isTransA,
-        isTransB, cubeCoreNum, tiling);
+        opName, GEMM_BATCHED_DTYPE_FP32, useTrailingWaveBalance, m, n, k, batchCount, lda, ldb, ldc, isTransA, isTransB,
+        cubeCoreNum, tiling);
 }
 
 static void ApplyColumnMajorSwap(GemmBatchedGemmTilingData& tiling) { GemmBatchedApplyColumnMajorSwap(tiling); }
+
+// issue #1096: 主 GEMM kernel 的 launch 返回值不得丢弃，失败须显式上报
+static aclblasStatus_t LaunchGemmKernelChecked(
+    const char* opName, uint32_t numBlocks, void* stream, const void* kernelA, const void* kernelB, const void* carray,
+    const GemmBatchedGemmTilingData& tiling)
+{
+    const aclError launchRet = gemm_batched_gemm_kernel_do(
+        numBlocks, stream, reinterpret_cast<const uint8_t*>(kernelA), reinterpret_cast<const uint8_t*>(kernelB),
+        const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(carray)), tiling);
+    if (launchRet != ACL_SUCCESS) {
+        OP_LOGE(opName, "gemm kernel launch failed, ret=%d", static_cast<int>(launchRet));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
 
 // ============================================================================
 // Workspace helpers
@@ -183,12 +198,14 @@ static aclblasStatus_t ExecuteSgemmBatched(
         "aclblasSgemmBatched", "launching gemm kernel: cores=%u, transA=%d, transB=%d, batch=%d, m=%u, n=%u, k=%u",
         tilingData.usedAicCoreNum, isTransA, isTransB, batchCount, tilingData.m, tilingData.n, tilingData.k);
 
-    const uint8_t* kernelAarray = reinterpret_cast<const uint8_t*>(Barray);
-    const uint8_t* kernelBarray = reinterpret_cast<const uint8_t*>(Aarray);
-    uint8_t* carrayPtr = needPostProcess ? workspace : const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(Carray));
+    const uint8_t* carrayPtr = needPostProcess ? workspace : reinterpret_cast<const uint8_t*>(Carray);
 
-    gemm_batched_gemm_kernel_do(
-        tilingData.usedAicCoreNum, h->stream, kernelAarray, kernelBarray, carrayPtr, tilingData);
+    // issue #1096: 主 GEMM kernel 的 launch 返回值不得丢弃，失败须显式上报
+    const aclblasStatus_t launchStatus = LaunchGemmKernelChecked(
+        SG_OP_NAME, tilingData.usedAicCoreNum, h->stream, Barray, Aarray, carrayPtr, tilingData);
+    if (launchStatus != ACLBLAS_STATUS_SUCCESS) {
+        return launchStatus;
+    }
 
     if (needPostProcess) {
         LaunchAlphaBetaPostProcess(
@@ -376,8 +393,9 @@ static aclblasStatus_t CalcCgemmEarlyExitWorkspace(
     }
     perBatchTempBytes = static_cast<size_t>(perBatchTempU64);
     if (perBatchTempBytes != 0 && static_cast<uint64_t>(batchCount) > SIZE_MAX / perBatchTempBytes) {
-        OP_LOGE("aclblasCgemmBatched", "total temp bytes overflow: batchCount=%d perBatch=%zu", batchCount,
-                perBatchTempBytes);
+        OP_LOGE(
+            "aclblasCgemmBatched", "total temp bytes overflow: batchCount=%d perBatch=%zu", batchCount,
+            perBatchTempBytes);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     totalTempBytes = static_cast<size_t>(batchCount) * perBatchTempBytes;
@@ -387,8 +405,9 @@ static aclblasStatus_t CalcCgemmEarlyExitWorkspace(
     // Early-exit: T1=T2=T3=T4 all zero. Allocate a single pointer array and
     // pass it four times to the combine kernel instead of 4 identical copies.
     if (totalTempBytes > SIZE_MAX - alignedPtrBytes) {
-        OP_LOGE("aclblasCgemmBatched", "total workspace bytes overflow: ptrArray=%zu temp=%zu", alignedPtrBytes,
-                totalTempBytes);
+        OP_LOGE(
+            "aclblasCgemmBatched", "total workspace bytes overflow: ptrArray=%zu temp=%zu", alignedPtrBytes,
+            totalTempBytes);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     totalWorkspace = alignedPtrBytes + totalTempBytes;
@@ -425,8 +444,8 @@ static aclblasStatus_t InitCgemmEarlyExitWorkspace(
 }
 
 static CgemmBatchedCombineTilingData BuildCgemmCombineTiling(
-    int m, int n, int ldc, int batchCount, uint32_t tempRowStride, float alphaR, float alphaI, float betaR,
-    float betaI, uint32_t aivCoreNum)
+    int m, int n, int ldc, int batchCount, uint32_t tempRowStride, float alphaR, float alphaI, float betaR, float betaI,
+    uint32_t aivCoreNum)
 {
     CgemmBatchedCombineTilingData cTiling{};
     cTiling.m = m;
@@ -493,6 +512,51 @@ struct CgemmBatchedWsCtx {
     size_t arOff, aiOff, brOff, biOff, t1Off, t2Off, t3Off, t4Off;
 };
 
+// Four real-GEMM launches in the deinterleave path share one workspace layout:
+// ar/ai/br/bi pointer arrays (inputs) plus t1..t4 temp arrays (outputs).
+// The two-level pointer types are spelled via add_pointer_t (same idiom as
+// CgemmConstPointerArray) so no pointer token sits adjacent to a const
+// qualifier: the literal `const float* const*` form is rejected by the
+// pointer-declaration format check, and clang-format (PointerAlignment: Left)
+// would rewrite the suggested spaced form right back.
+using CgemmQuadrantIn = const float*;
+using CgemmQuadrantInArray = std::add_pointer_t<const CgemmQuadrantIn>;
+using CgemmQuadrantOut = float*;
+using CgemmQuadrantOutArray = std::add_pointer_t<const CgemmQuadrantOut>;
+
+struct CgemmQuadrantArrays {
+    CgemmQuadrantInArray arArr;
+    CgemmQuadrantInArray aiArr;
+    CgemmQuadrantInArray brArr;
+    CgemmQuadrantInArray biArr;
+    CgemmQuadrantOutArray t1Arr;
+    CgemmQuadrantOutArray t2Arr;
+    CgemmQuadrantOutArray t3Arr;
+    CgemmQuadrantOutArray t4Arr;
+};
+
+// One real-GEMM launch descriptor: operand pointer arrays and the temp output.
+struct CgemmQuadrantLaunch {
+    CgemmQuadrantInArray aArr;
+    CgemmQuadrantInArray bArr;
+    CgemmQuadrantOutArray cArr;
+};
+
+static CgemmQuadrantArrays BuildCgemmQuadrantArrays(const CgemmBatchedWsCtx& ctx)
+{
+    auto ptrArrAt = [&ctx](int idx) -> uint8_t* { return ctx.ws + static_cast<size_t>(idx) * ctx.alignedPtrBytes; };
+    CgemmQuadrantArrays q{};
+    q.arArr = reinterpret_cast<const float* const*>(ptrArrAt(0));
+    q.aiArr = reinterpret_cast<const float* const*>(ptrArrAt(1));
+    q.brArr = reinterpret_cast<const float* const*>(ptrArrAt(2));
+    q.biArr = reinterpret_cast<const float* const*>(ptrArrAt(3));
+    q.t1Arr = reinterpret_cast<float* const*>(ptrArrAt(4));
+    q.t2Arr = reinterpret_cast<float* const*>(ptrArrAt(5));
+    q.t3Arr = reinterpret_cast<float* const*>(ptrArrAt(6));
+    q.t4Arr = reinterpret_cast<float* const*>(ptrArrAt(7));
+    return q;
+}
+
 static aclblasStatus_t CopyCgemmPtrArrays(uint8_t* ws, const CgemmBatchedWsCtx& ctx, int batchCount)
 {
     size_t ptrBytes = static_cast<size_t>(batchCount) * sizeof(void*);
@@ -535,8 +599,8 @@ static aclblasStatus_t CheckCgemmWsRegion(CgemmBatchedWsCtx& ctx, int batchCount
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     if (ctx.tPerBatch != 0 && static_cast<uint64_t>(batchCount) > SIZE_MAX / ctx.tPerBatch) {
-        OP_LOGE("aclblasCgemmBatched", "temp total bytes overflow: batchCount=%d perBatch=%zu", batchCount,
-                ctx.tPerBatch);
+        OP_LOGE(
+            "aclblasCgemmBatched", "temp total bytes overflow: batchCount=%d perBatch=%zu", batchCount, ctx.tPerBatch);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     ctx.aTotal = ctx.aPerBatch * batchCount;
@@ -550,8 +614,8 @@ static aclblasStatus_t CheckCgemmWsRegion(CgemmBatchedWsCtx& ctx, int batchCount
     }
     const size_t dataRegion = ctx.aTotal * 2 + ctx.bTotal * 2 + ctx.tTotal * 4;
     if (dataRegion > SIZE_MAX - ctx.ptrRegion) {
-        OP_LOGE("aclblasCgemmBatched", "total workspace bytes overflow: ptrRegion=%zu data=%zu", ctx.ptrRegion,
-                dataRegion);
+        OP_LOGE(
+            "aclblasCgemmBatched", "total workspace bytes overflow: ptrRegion=%zu data=%zu", ctx.ptrRegion, dataRegion);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     totalWorkspace = ctx.ptrRegion + dataRegion;
@@ -633,14 +697,7 @@ static aclblasStatus_t LaunchCgemmDeinterleaveAndGemm(
     cgemm_batched_deinterleave_do(
         static_cast<uint32_t>(dTilingB.usedAivCoreNum), h->stream, bPtrBuf, ptrArrAt(2), ptrArrAt(3), dTilingB);
 
-    const float* const* arArr = reinterpret_cast<const float* const*>(ptrArrAt(0));
-    const float* const* aiArr = reinterpret_cast<const float* const*>(ptrArrAt(1));
-    const float* const* brArr = reinterpret_cast<const float* const*>(ptrArrAt(2));
-    const float* const* biArr = reinterpret_cast<const float* const*>(ptrArrAt(3));
-    float* const* t1Arr = reinterpret_cast<float* const*>(ptrArrAt(4));
-    float* const* t2Arr = reinterpret_cast<float* const*>(ptrArrAt(5));
-    float* const* t3Arr = reinterpret_cast<float* const*>(ptrArrAt(6));
-    float* const* t4Arr = reinterpret_cast<float* const*>(ptrArrAt(7));
+    const CgemmQuadrantArrays qarr = BuildCgemmQuadrantArrays(ctx);
 
     bool isRealTransA = (realTransA != ACLBLAS_OP_N);
     bool isRealTransB = (realTransB != ACLBLAS_OP_N);
@@ -653,16 +710,19 @@ static aclblasStatus_t LaunchCgemmDeinterleaveAndGemm(
     }
     ApplyColumnMajorSwap(realGemmTiling);
 
-    auto launchRealGemm = [&](const float* const* aArr, const float* const* bArr, float* const* cArr) {
-        const uint8_t* kernelA = reinterpret_cast<const uint8_t*>(bArr);
-        const uint8_t* kernelB = reinterpret_cast<const uint8_t*>(aArr);
-        uint8_t* cPtr = const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(cArr));
-        gemm_batched_gemm_kernel_do(realGemmTiling.usedAicCoreNum, h->stream, kernelA, kernelB, cPtr, realGemmTiling);
-    };
-    launchRealGemm(arArr, brArr, t1Arr);
-    launchRealGemm(aiArr, biArr, t2Arr);
-    launchRealGemm(arArr, biArr, t3Arr);
-    launchRealGemm(aiArr, brArr, t4Arr);
+    // issue #1096: 主 GEMM kernel 的 launch 返回值不得丢弃，失败须显式上报
+    const CgemmQuadrantLaunch quads[4] = {
+        {qarr.arArr, qarr.brArr, qarr.t1Arr},
+        {qarr.aiArr, qarr.biArr, qarr.t2Arr},
+        {qarr.arArr, qarr.biArr, qarr.t3Arr},
+        {qarr.aiArr, qarr.brArr, qarr.t4Arr}};
+    for (const CgemmQuadrantLaunch& quad : quads) {
+        const aclblasStatus_t launchStatus = LaunchGemmKernelChecked(
+            CG_OP_NAME, realGemmTiling.usedAicCoreNum, h->stream, quad.bArr, quad.aArr, quad.cArr, realGemmTiling);
+        if (launchStatus != ACLBLAS_STATUS_SUCCESS) {
+            return launchStatus;
+        }
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -1113,8 +1173,9 @@ static aclblasStatus_t CalcRealifiedWorkspaceBytes(
 {
     const uint64_t perBatchA = plan.perBatchABytes + (plan.packB ? plan.perBatchBBytes : 0);
     if (perBatchA != 0 && static_cast<uint64_t>(p.batchCount) > SIZE_MAX / perBatchA) {
-        OP_LOGE("aclblasCgemmBatched", "base workspace bytes overflow: batchCount=%d perBatch=%zu", p.batchCount,
-                perBatchA);
+        OP_LOGE(
+            "aclblasCgemmBatched", "base workspace bytes overflow: batchCount=%d perBatch=%zu", p.batchCount,
+            perBatchA);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     if (static_cast<uint64_t>(plan.alignedPtrBytes) > SIZE_MAX - perBatchA * p.batchCount) {
@@ -1127,8 +1188,9 @@ static aclblasStatus_t CalcRealifiedWorkspaceBytes(
             plan.alignedPtrBytes + plan.perBatchABytes * p.batchCount;
     if (plan.splitWideK) {
         if (plan.splitPerBatchBytes != 0 && static_cast<uint64_t>(p.batchCount) > SIZE_MAX / plan.splitPerBatchBytes) {
-            OP_LOGE("aclblasCgemmBatched", "split workspace bytes overflow: batchCount=%d perBatch=%zu", p.batchCount,
-                    plan.splitPerBatchBytes);
+            OP_LOGE(
+                "aclblasCgemmBatched", "split workspace bytes overflow: batchCount=%d perBatch=%zu", p.batchCount,
+                plan.splitPerBatchBytes);
             return ACLBLAS_STATUS_INVALID_VALUE;
         }
         if (baseWorkspace > SIZE_MAX - (3 * plan.alignedPtrBytes + plan.splitPerBatchBytes * p.batchCount)) {
@@ -1635,8 +1697,7 @@ static void ConfigureRealifiedBalancedSplit(const CgemmRealifiedParams& p, Cgemm
                                                         1)))));
 }
 
-static aclblasStatus_t LaunchMixedRealifiedGemm(
-    const CgemmRealifiedParams& p, const CgemmRealifiedPlan& plan)
+static aclblasStatus_t LaunchMixedRealifiedGemm(const CgemmRealifiedParams& p, const CgemmRealifiedPlan& plan)
 {
     const uint32_t maxMixedBatch = 11 * p.cubeCoreNum;
     const uint32_t mixedLaunches =
@@ -1704,8 +1765,7 @@ static aclblasStatus_t LaunchSplitWideKRealifiedGemm(
     return ACLBLAS_STATUS_SUCCESS;
 }
 
-static aclblasStatus_t DispatchRealifiedGemm(
-    const CgemmRealifiedParams& p, const CgemmRealifiedPlan& plan)
+static aclblasStatus_t DispatchRealifiedGemm(const CgemmRealifiedParams& p, const CgemmRealifiedPlan& plan)
 {
     const uint8_t* kernelA =
         plan.packB ? plan.workspace + plan.alignedPtrBytes : reinterpret_cast<const uint8_t*>(p.bArray);
