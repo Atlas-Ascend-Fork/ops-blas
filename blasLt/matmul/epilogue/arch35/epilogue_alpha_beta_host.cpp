@@ -90,7 +90,10 @@ void epilogue_alpha_beta_do(
     tiling.dtypeD = ToEpilogueDtype(dtypeD);
     tiling.useC = (beta != 0.0f && c != nullptr) ? 1U : 0U;
     tiling.deviceScalarMode = (alphaDevice != nullptr && betaDevice != nullptr) ? 1U : 0U;
-    if (tiling.deviceScalarMode != 0U) {
+    // issue #1310: DEVICE 标量模式不再无视 c 为空强制 useC=1（engine 层已在 C 为空且
+    // device β≠0 时拒绝；β=0 或 c 为空时置 0，kernel 不再解引用 GM 0 地址），
+    // c 非空时保持 useC=1，β 贡献由 kernel 按设备读回值决定
+    if (tiling.deviceScalarMode != 0U && c != nullptr) {
         tiling.useC = 1U;
     }
     epilogue_alpha_beta_kernel_do(dRaw, c, d, tiling, stream, alphaDevice, betaDevice);

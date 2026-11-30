@@ -127,6 +127,31 @@ inline size_t RequiredRawWorkspace(const MatmulProblem& problem)
     return static_cast<size_t>(problem.m) * static_cast<size_t>(problem.n) * elemSize;
 }
 
+// issue #1310: DEVICE 指针模式下 β 的真实值存于设备侧、host 无法静态预判，原实现仅在
+// HOST 模式拒绝 β≠0 且 C 为空，同语义调用在 DEVICE 模式下直达 epilogue kernel 对 GM 0
+// 地址解引用。C 为空时经 stream 异步 D2H 读回 β 后与 HOST 口径对齐：β≠0 显式拒绝；
+// β=0 时 C 不参与计算（epilogue useC=0）、放行既有合法用法。
+inline aclblasStatus_t CheckDeviceNullC(const MatmulProblem& problem, bool needEpilogue)
+{
+    if (!needEpilogue || problem.C != nullptr || !problem.devicePointerMode || problem.betaDevice == nullptr) {
+        return ACLBLAS_STATUS_SUCCESS;
+    }
+    float betaDeviceValue = 0.0f;
+    const aclError copyRet = aclrtMemcpyAsync(
+        &betaDeviceValue, sizeof(betaDeviceValue), problem.betaDevice, sizeof(betaDeviceValue),
+        ACL_MEMCPY_DEVICE_TO_HOST, problem.stream);
+    if (copyRet != ACL_SUCCESS) {
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+    if (aclrtSynchronizeStream(problem.stream) != ACL_SUCCESS) {
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+    if (betaDeviceValue != 0.0f) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 // Step 2: apply the alpha*D_raw + beta*C epilogue, writing the final result into problem.D. When the
 // raw product was staged in workspace (C/D overlap, or raw width differs from D dtype) the workspace
 // budget is validated here.
@@ -205,6 +230,11 @@ aclblasStatus_t MatmulLaunch(const MatmulProblem& problem)
     // MMAD 启动之前，否则 workspace 为空时内核已对设备地址 0 发起写。
     if (rawStaged && (problem.workspace == nullptr || problem.workspaceSize < RequiredRawWorkspace(problem))) {
         return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+
+    const aclblasStatus_t nullCStatus = CheckDeviceNullC(problem, needEpilogue);
+    if (nullCStatus != ACLBLAS_STATUS_SUCCESS) {
+        return nullCStatus;
     }
     void* dRawAddr = rawStaged ? problem.workspace : problem.D;
 
