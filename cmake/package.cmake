@@ -41,6 +41,7 @@ add_custom_target(gen_ops_blas_version_info ALL
     "${ASCEND_INSTALL_DIR}"
     "${CMAKE_BINARY_DIR}"
     "${OPS_BLAS_RUN_VERSION}"
+  VERBATIM
   BYPRODUCTS "${OPS_BLAS_VERSION_INFO}"
   COMMENT "Generating version.info for ops_blas run package"
 )
