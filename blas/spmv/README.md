@@ -232,11 +232,11 @@ aclblasStatus_t aclblasChpmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带 stream，Host 内存 |
 | uplo | 输入 | aclblasFillMode_t | ACLBLAS_UPPER 或 ACLBLAS_LOWER，指定压缩存储的三角，Host 内存 |
 | n | 输入 | int | 方阵阶数，n >= 0，Host 内存 |
-| alpha | 输入 | const aclblasComplex*（complex64） | 复数标量 alpha 的指针，Host 内存 |
+| alpha | 输入 | const aclblasComplex*（complex64） | 复数标量 alpha 的指针；A2/A3 支持 Host 或 Device 内存，950 支持 Host 内存 |
 | AP | 输入 | const aclblasComplex*（complex64） | 按列压缩存储的三角矩阵，共 n(n+1)/2 个元素，Device 内存，只读 |
 | x | 输入 | const aclblasComplex*（complex64） | 输入向量，逻辑长度为 n，Device 内存，只读 |
 | incx | 输入 | int | x 的非零步长，可正可负，Host 内存 |
-| beta | 输入 | const aclblasComplex*（complex64） | 复数标量 beta 的指针，Host 内存 |
+| beta | 输入 | const aclblasComplex*（complex64） | 复数标量 beta 的指针；A2/A3 支持 Host 或 Device 内存，950 支持 Host 内存 |
 | y | 输入/输出 | aclblasComplex*（complex64） | 逻辑长度为 n 的向量，原地更新，Device 内存 |
 | incy | 输入 | int | y 的非零步长，可正可负，Host 内存 |
 
@@ -244,13 +244,14 @@ aclblasStatus_t aclblasChpmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 
 - AP 按列连续存储 UPPER 或 LOWER 三角，没有前导维度参数；另一半矩阵由共轭对称确定，对角元素只使用实部。
 - 向量存储长度至少为 `1+(n-1)*abs(inc)`（n > 0）；负步长时传入地址仍是分配起点。计算容量时应先将步长提升到 64 位再取绝对值。
-- 参数检查依次为：空 handle、负 n、n=0、非法 uplo、零步长及空指针。空 handle 优先返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`；句柄有效时，负 n 返回 `ACLBLAS_STATUS_INVALID_VALUE`，n=0 直接返回成功。
+- 空 handle 返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`，负 n 返回 `ACLBLAS_STATUS_INVALID_VALUE`。A2/A3 在 n=0 返回成功前还会检查 uplo、非零步长和 alpha/beta 非空；950 在检查 handle、n 后对 n=0 直接返回成功。
 - n > 0 时，非法 uplo 返回 `ACLBLAS_STATUS_INVALID_ENUM`；零 incx/incy 或 alpha/beta/AP/x/y 为空返回 `ACLBLAS_STATUS_INVALID_VALUE`。
 - alpha=0 时仍要求上述指针非空；计算路径不读取 AP/x。beta=0 时不读取旧 y。
-- 调用在 handle 绑定的 stream 上异步执行；alpha/beta 必须位于 Host 内存，传入 Device 指针返回
-  `ACLBLAS_STATUS_INVALID_VALUE`（issue #1085：host 解引用前显式校验指针位置）。AP、x 和 y 应使用互不重叠的存储区。
+- 调用在 handle 绑定的 stream 上异步执行。A2/A3 支持 Host/Device 标量及混合位置，Device 标量在该 stream 上由 kernel 读取；950 的 alpha/beta 必须位于 Host 内存。AP、x 和 y 应使用互不重叠的存储区。A2/A3 无需额外 GM 工作区。
 
 #### 自测
+
+Atlas A2/A3 的构建、精度及性能测试步骤见 [Chpmv 测试说明](../../test/spmv/chpmv/README.md)。
 
 在 Ascend 950PR、CANN 9.1.0 环境下，使用 Netlib BLAS/CBLAS 3.10.0 作为数值参考。在仓库根目录执行，参考库路径替换为本机实际路径：
 

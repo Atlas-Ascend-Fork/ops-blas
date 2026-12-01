@@ -22,6 +22,12 @@ inline std::vector<Complex> Generate(size_t count, const std::string& fill, uint
         return {};
     std::vector<Complex> data(count);
     std::mt19937 rng(seed);
+    if (fill == "RANDOM_GAUSS_0_1") {
+        std::normal_distribution<float> normal(0.0f, 1.0f);
+        for (auto& z : data)
+            z = {normal(rng), normal(rng)};
+        return data;
+    }
     if (fill == "GAUSS_NORM_5_2") {
         std::uniform_real_distribution<float> mu(-5, 5), sd(0.1f, 2);
         const float mr = mu(rng), sr = sd(rng), mi = mu(rng), si = sd(rng);
@@ -30,15 +36,15 @@ inline std::vector<Complex> Generate(size_t count, const std::string& fill, uint
                   << " sigma_im=" << si << '\n';
         for (auto& z : data)
             z = {real(rng), imag(rng)};
-    } else {
-        const std::set<std::string> supported{"RANDOM_NORM_5_5", "VALUE_NORM_0",   "RANDOM_ALTER",
-                                              "RANDOM_EXTREME",  "VALUE_NORM_INF", "VALUE_NORM_NAN"};
-        if (!supported.count(fill))
-            throw std::runtime_error("unsupported fill: " + fill);
-        auto generator = createGenerator(BlasFillMode(fill), rng);
-        for (size_t i = 0; i < count; ++i)
-            data[i] = {generator->at(2 * i), generator->at(2 * i + 1)};
+        return data;
     }
+    const std::set<std::string> supported{"RANDOM_NORM_5_5", "VALUE_NORM_0",   "RANDOM_ALTER",    "RANDOM_EXTREME",
+                                          "VALUE_NORM_INF",  "VALUE_NORM_NAN", "RANDOM_DIAG_IMAG"};
+    if (!supported.count(fill))
+        throw std::runtime_error("unsupported fill: " + fill);
+    auto generator = createGenerator(BlasFillMode(fill == "RANDOM_DIAG_IMAG" ? "RANDOM_NORM_5_5" : fill), rng);
+    for (size_t i = 0; i < count; ++i)
+        data[i] = {generator->at(2 * i), generator->at(2 * i + 1)};
     return data;
 }
 

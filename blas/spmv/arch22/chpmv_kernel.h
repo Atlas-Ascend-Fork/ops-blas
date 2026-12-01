@@ -7,23 +7,16 @@
  * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
  * See LICENSE in the root of the software repository for the full text of the License.
  */
-
-/*!
- * \file chpmv_kernel.h
- * \brief Kernel launcher declarations for aclblasChpmv (arch22).
- */
-
 #pragma once
-
-#include <cstdint>
 #include "acl/acl.h"
 #include "chpmv_tiling_data.h"
 
-aclError chpmv_accum_kernel_do(
-    const uint8_t* ap, const uint8_t* x, uint8_t* workSpace, const ChpmvTilingData& tiling, uint32_t numBlocks,
-    void* stream);
+aclError chpmv_kernel_do(uint8_t* ap, uint8_t* x, uint8_t* y, ChpmvTilingData tiling, aclrtStream stream);
 
-aclError chpmv_reduce_kernel_do(
-    const uint8_t* workSpace, uint8_t* y, const ChpmvTilingData& tiling, uint32_t numBlocks, void* stream);
+const void* chpmv_pair_x_symbol(bool shifted);
 
-aclError chpmv_scale_kernel_do(uint8_t* y, const ChpmvTilingData& tiling, uint32_t numBlocks, void* stream);
+const void* chpmv_pair_window_symbol(bool shifted);
+
+const void* chpmv_wide_x_symbol(bool shifted);
+
+const void* chpmv_paired_strided_x_symbol(bool shifted);

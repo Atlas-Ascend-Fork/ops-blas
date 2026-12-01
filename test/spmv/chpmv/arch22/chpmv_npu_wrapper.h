@@ -11,6 +11,7 @@
 #pragma once
 #include <algorithm>
 #include <cstring>
+#include <iomanip>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -52,6 +53,14 @@ public:
         if (ptr != nullptr) {
             Check(aclrtMemcpy(data.data(), bytes_, ptr, bytes_, ACL_MEMCPY_DEVICE_TO_HOST));
         }
+    }
+
+    void Write(const std::vector<Complex>& data)
+    {
+        if (ptr == nullptr || data.size() * sizeof(Complex) != bytes_) {
+            throw std::runtime_error("device buffer size mismatch");
+        }
+        Check(aclrtMemcpy(ptr, bytes_, data.data(), bytes_, ACL_MEMCPY_HOST_TO_DEVICE));
     }
 
     bool GuardsIntact() const
@@ -98,8 +107,33 @@ inline void RunChpmvNpu(
 {
     const auto* a = p.nullAlpha ? nullptr : &p.alpha;
     const auto* b = p.nullBeta ? nullptr : &p.beta;
-    status = aclblasChpmv(handle, p.uplo, p.n, a, dAP.ptr, dX.ptr, p.incx, b, dY.ptr, p.incy);
+    const bool performance = p.caseName.rfind("TC_PF_", 0) == 0;
+    const int warmup = performance ? 5 : 1;
+    for (int iteration = 0; iteration < warmup; ++iteration) {
+        status = aclblasChpmv(handle, p.uplo, p.n, a, dAP.ptr, dX.ptr, p.incx, b, dY.ptr, p.incy);
+        if (status != p.expectResult || status != ACLBLAS_STATUS_SUCCESS)
+            break;
+    }
     ASSERT_EQ(aclrtSynchronizeStream(stream), ACL_SUCCESS);
+    if (!performance || status != ACLBLAS_STATUS_SUCCESS)
+        return;
+    aclrtEvent start = nullptr;
+    aclrtEvent end = nullptr;
+    ASSERT_EQ(aclrtCreateEvent(&start), ACL_SUCCESS);
+    ASSERT_EQ(aclrtCreateEvent(&end), ACL_SUCCESS);
+    ASSERT_EQ(aclrtRecordEvent(start, stream), ACL_SUCCESS);
+    for (int i = 0; i < 10; ++i) {
+        status = aclblasChpmv(handle, p.uplo, p.n, a, dAP.ptr, dX.ptr, p.incx, b, dY.ptr, p.incy);
+        EXPECT_EQ(status, ACLBLAS_STATUS_SUCCESS);
+    }
+    ASSERT_EQ(aclrtRecordEvent(end, stream), ACL_SUCCESS);
+    ASSERT_EQ(aclrtSynchronizeStream(stream), ACL_SUCCESS);
+    float elapsed = 0;
+    ASSERT_EQ(aclrtEventElapsedTime(&elapsed, start, end), ACL_SUCCESS);
+    std::cout << std::setprecision(9) << "[PERF] case=" << p.caseName
+              << " method=aclrtEvent warmup=5 samples=10 avg_us=" << elapsed * 100.0f << '\n';
+    EXPECT_EQ(aclrtDestroyEvent(start), ACL_SUCCESS);
+    EXPECT_EQ(aclrtDestroyEvent(end), ACL_SUCCESS);
 }
 
 } // namespace chpmv_arch22_test
