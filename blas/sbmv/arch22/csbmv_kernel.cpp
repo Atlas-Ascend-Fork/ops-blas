@@ -40,7 +40,7 @@ __aicore__ inline uint64_t BandedIndex(uint32_t row, uint32_t col, uint32_t k, u
 }
 
 // Long reductions can lose several low bits when cancellation is strong. A
-// compensated FP32 sum is used only for wide bands. Non-finite values fall
+// compensated FP32 sum guards every multi-term row. Non-finite values fall
 // back to ordinary IEEE addition so NaN/Inf propagation remains unchanged.
 __aicore__ inline void CompensatedAdd(float value, float& sum, float& correction)
 {
@@ -197,8 +197,11 @@ public:
         float correctionR = 0.0f;
         float correctionI = 0.0f;
         if (!alphaZero) {
-            // kEff is one-sided bandwidth; select Kahan by actual row length.
-            const bool useCompensatedSum = RowTermCount(row, kEff) >= 512U;
+            // kEff is one-sided bandwidth; multi-term rows always use Kahan.
+            // The FP64 golden accumulates without per-term rounding loss, so
+            // medium bands (cancellation to near-zero results) also need the
+            // compensated sum to hold maxRelErr below 10*threshold.
+            const bool useCompensatedSum = RowTermCount(row, kEff) > 1U;
             AccumulateRow(row, kEff, useCompensatedSum, sumR, sumI, correctionR, correctionI);
         }
         WriteRow(row, sumR, sumI, betaZero);

@@ -23,9 +23,13 @@ aclError ssbmv_kernel_do(
     uint8_t* a, uint8_t* x, uint8_t* y, uint8_t* workSpace, uint32_t numBlocks, const SsbmvTilingData& tiling,
     void* stream);
 
+/* |inc| 按 64 位取绝对值：在有符号域内对 INT32_MIN 取负是 UB，先拓宽到无符号域再取负
+ * （arch22 ssbmv 同款写法）。 */
+static uint64_t AbsInc(int64_t inc) { return inc < 0 ? 0U - static_cast<uint64_t>(inc) : static_cast<uint64_t>(inc); }
+
 static aclblasStatus_t ValidateSbmvParams(
-    aclblasFillMode_t uplo, int k, int lda, int incx, int incy, const float* alpha, const float* beta, const float* A,
-    const float* x, const float* y)
+    int n, aclblasFillMode_t uplo, int k, int lda, int incx, int incy, const float* alpha, const float* beta,
+    const float* A, const float* x, const float* y)
 {
     CHECK_RET(uplo == ACLBLAS_UPPER || uplo == ACLBLAS_LOWER,
               OP_LOGE("aclblasSsbmv", "invalid uplo=%d", static_cast<int>(uplo));
@@ -34,8 +38,11 @@ static aclblasStatus_t ValidateSbmvParams(
     // 写成 lda > k 而不是 lda >= k + 1：k == INT_MAX 时 k + 1 在 int 域溢出（UB）；int 域
     // lda 不可能大于 INT_MAX，该比较等价地拒绝这种不存在合法 lda 的带宽场景。
     CHECK_RET(lda > k, OP_LOGE("aclblasSsbmv", "invalid lda=%d, k=%d", lda, k); return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(incx != 0, OP_LOGE("aclblasSsbmv", "incx must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(incy != 0, OP_LOGE("aclblasSsbmv", "incy must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
+    // issue #1370: 对齐 arch22 chbmv 口径显式拒绝 INT32_MIN 步长（步长无合法使用场景）。
+    CHECK_RET(incx != 0 && incx != INT32_MIN, OP_LOGE("aclblasSsbmv", "unsupported incx=%d", incx);
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(incy != 0 && incy != INT32_MIN, OP_LOGE("aclblasSsbmv", "unsupported incy=%d", incy);
+              return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(alpha != nullptr, OP_LOGE("aclblasSsbmv", "alpha must not be nullptr");
               return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(beta != nullptr, OP_LOGE("aclblasSsbmv", "beta must not be nullptr");
@@ -43,6 +50,22 @@ static aclblasStatus_t ValidateSbmvParams(
     CHECK_RET(A != nullptr, OP_LOGE("aclblasSsbmv", "A must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(x != nullptr, OP_LOGE("aclblasSsbmv", "x must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(y != nullptr, OP_LOGE("aclblasSsbmv", "y must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
+    // issue #1370: 跨度上限对齐 arch22 ssbmv（UINT32_MAX）：负步长自向量尾起排，
+    // (n-1)*|inc| 超出 uint32 承载域时拒绝，双架构同输入同返回码。
+    const uint64_t xSpanElems = static_cast<uint64_t>(n - 1) * AbsInc(incx);
+    if (xSpanElems > UINT32_MAX) {
+        OP_LOGE(
+            "aclblasSsbmv", "incx=%d is too large: (n-1)*|incx|=%llu exceeds UINT32_MAX %u", incx,
+            static_cast<unsigned long long>(xSpanElems), UINT32_MAX);
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    const uint64_t ySpanElems = static_cast<uint64_t>(n - 1) * AbsInc(incy);
+    if (ySpanElems > UINT32_MAX) {
+        OP_LOGE(
+            "aclblasSsbmv", "incy=%d is too large: (n-1)*|incy|=%llu exceeds UINT32_MAX %u", incy,
+            static_cast<unsigned long long>(ySpanElems), UINT32_MAX);
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -76,7 +99,7 @@ aclblasStatus_t aclblasSsbmv(
     if (n == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
-    aclblasStatus_t st = ValidateSbmvParams(uplo, k, lda, incx, incy, alpha, beta, A, x, y);
+    aclblasStatus_t st = ValidateSbmvParams(n, uplo, k, lda, incx, incy, alpha, beta, A, x, y);
     if (st != ACLBLAS_STATUS_SUCCESS) {
         return st;
     }

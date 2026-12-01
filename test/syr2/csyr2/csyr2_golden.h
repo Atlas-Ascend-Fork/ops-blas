@@ -313,3 +313,47 @@ inline void aclblasCsyr2_cpu(
         }
     }
 }
+
+// Wide FP64 reference for the arch22 CpuGolden triangle check, returning the
+// untouched region widened from the input matrix. Uses naive component-wise
+// arithmetic with the same grouping the device kernels use: std::complex
+// operator* applies C99 Annex G inf/NaN recovery, which disagrees with the
+// kernels on which special value (inf vs NaN) a degenerate element produces;
+// naive IEEE arithmetic keeps both sides identical and is unchanged for
+// finite inputs.
+inline std::vector<aclblasDoubleComplex> Csyr2GoldenFp64Naive(
+    aclblasFillMode_t uplo, int n, aclblasComplex alpha, const aclblasComplex* x, int incx, const aclblasComplex* y,
+    int incy, const aclblasComplex* original, int lda)
+{
+    std::vector<aclblasDoubleComplex> output(static_cast<size_t>(lda) * static_cast<size_t>(n));
+    for (size_t i = 0; i < output.size(); ++i) {
+        output[i] = {static_cast<double>(original[i].real), static_cast<double>(original[i].imag)};
+    }
+    if (n <= 0 || (alpha.real == 0.0F && alpha.imag == 0.0F)) {
+        return output;
+    }
+    const double scalarR = static_cast<double>(alpha.real);
+    const double scalarI = static_cast<double>(alpha.imag);
+    for (int col = 0; col < n; ++col) {
+        const aclblasComplex xcol = x[Csyr2Index(col, n, incx)];
+        const aclblasComplex ycol = y[Csyr2Index(col, n, incy)];
+        const double xcR = scalarR * static_cast<double>(xcol.real) - scalarI * static_cast<double>(xcol.imag);
+        const double xcI = scalarR * static_cast<double>(xcol.imag) + scalarI * static_cast<double>(xcol.real);
+        const double ycR = scalarR * static_cast<double>(ycol.real) - scalarI * static_cast<double>(ycol.imag);
+        const double ycI = scalarR * static_cast<double>(ycol.imag) + scalarI * static_cast<double>(ycol.real);
+        const int begin = uplo == ACLBLAS_UPPER ? 0 : col;
+        const int end = uplo == ACLBLAS_UPPER ? col + 1 : n;
+        for (int row = begin; row < end; ++row) {
+            const aclblasComplex xrow = x[Csyr2Index(row, n, incx)];
+            const aclblasComplex yrow = y[Csyr2Index(row, n, incy)];
+            const double updateR = (xcR * static_cast<double>(yrow.real) - xcI * static_cast<double>(yrow.imag)) +
+                                   (ycR * static_cast<double>(xrow.real) - ycI * static_cast<double>(xrow.imag));
+            const double updateI = (xcR * static_cast<double>(yrow.imag) + xcI * static_cast<double>(yrow.real)) +
+                                   (ycR * static_cast<double>(xrow.imag) + ycI * static_cast<double>(xrow.real));
+            auto& value = output[static_cast<size_t>(col) * static_cast<size_t>(lda) + static_cast<size_t>(row)];
+            value.real += updateR;
+            value.imag += updateI;
+        }
+    }
+    return output;
+}

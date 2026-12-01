@@ -83,7 +83,7 @@ TEST(TriangleFp64ReferenceTest, KeepsLowOrderTerms)
     const aclblasComplex x[] = {{100000000.0F, 0.0F}, {1.0F, 0.0F}};
     const aclblasComplex y[] = {{1.0F, 0.0F}, {1.0F, 0.0F}};
     const aclblasComplex original[4] = {};
-    const auto golden = Csyr2GoldenFp64(ACLBLAS_UPPER, 2, {1.0F, 0.0F}, x, 1, y, 1, original, 2);
+    const auto golden = Csyr2GoldenFp64Naive(ACLBLAS_UPPER, 2, {1.0F, 0.0F}, x, 1, y, 1, original, 2);
     EXPECT_DOUBLE_EQ(golden[2].real, 100000001.0);
     EXPECT_NE(golden[2].real, static_cast<double>(static_cast<float>(golden[2].real)));
     TrianglePrecisionStats stats;
@@ -238,7 +238,7 @@ static void PrepareAccuracy(const Csyr2Param& p, const aclblasComplex& alpha, Cs
         FillAccuracyVector(original, p.aFill, rng);
     }
     PoisonUntouched(original.data(), p.n, p.lda, p.uplo == ACLBLAS_UPPER);
-    d.golden = Csyr2GoldenFp64(p.uplo, p.n, alpha, x.data(), p.incx, y.data(), p.incy, original.data(), p.lda);
+    d.golden = Csyr2GoldenFp64Naive(p.uplo, p.n, alpha, x.data(), p.incx, y.data(), p.incy, original.data(), p.lda);
 }
 static void RunAccuracy(
     aclblasHandle_t handle, aclrtStream stream, const Csyr2Param& p, const aclblasComplex& alpha, Csyr2AccuracyData& d)

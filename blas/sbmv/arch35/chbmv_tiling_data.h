@@ -16,6 +16,7 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 
 struct ChbmvTilingData {
     uint32_t numThreads = 0;
@@ -34,6 +35,6 @@ struct ChbmvTilingData {
     int64_t incy = 0;
 };
 
-void chbmv_kernel_do(
+aclError chbmv_kernel_do(
     uint8_t* a, uint8_t* x, uint8_t* y, uint8_t* workSpace, uint32_t numBlocks, const ChbmvTilingData& tiling,
     void* stream);

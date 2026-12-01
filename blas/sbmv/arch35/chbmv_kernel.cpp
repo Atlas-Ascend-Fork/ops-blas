@@ -14,6 +14,7 @@
  */
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "cann_ops_blas_common.h"
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
@@ -28,14 +29,12 @@ static constexpr uint32_t UB_X_COMPLEX = 8192U;
 
 template <bool UPLO_IS_UPPER>
 __simt_callee__ __aicore__ inline void AccumulateHermitianBandElem(
-    uint32_t row, uint32_t col, uint32_t k, uint32_t lda, float xr, float xi,
-    float alphaReal, float alphaImag, __gm__ const float* aGm,
-    float& storedReal, float& storedImag, float& mirrorReal, float& mirrorImag)
+    uint32_t row, uint32_t col, uint32_t k, uint32_t lda, float xr, float xi, float alphaReal, float alphaImag,
+    __gm__ const float* aGm, float& storedReal, float& storedImag, float& mirrorReal, float& mirrorImag)
 {
     if (col == row) {
-        int64_t gmIdx = UPLO_IS_UPPER
-                            ? (static_cast<int64_t>(k) + static_cast<int64_t>(lda) * col)
-                            : (static_cast<int64_t>(lda) * col);
+        int64_t gmIdx = UPLO_IS_UPPER ? (static_cast<int64_t>(k) + static_cast<int64_t>(lda) * col) :
+                                        (static_cast<int64_t>(lda) * col);
         float ar = aGm[2 * gmIdx];
         float t1r = alphaReal * xr - alphaImag * xi;
         float t1i = alphaReal * xi + alphaImag * xr;
@@ -79,11 +78,10 @@ __simt_callee__ __aicore__ inline void AccumulateHermitianBandElem(
 }
 
 __simt_callee__ __aicore__ inline void WriteRowResult(
-    uint32_t row, uint32_t n, int64_t incy, bool alphaIsZero, float prodReal, float prodImag,
-    float betaReal, float betaImag, __gm__ float* yGm)
+    uint32_t row, uint32_t n, int64_t incy, bool alphaIsZero, float prodReal, float prodImag, float betaReal,
+    float betaImag, __gm__ float* yGm)
 {
-    int64_t yIdx = (incy >= 0) ? (static_cast<int64_t>(row) * incy)
-                               : (static_cast<int64_t>(n - 1U - row) * (-incy));
+    int64_t yIdx = (incy >= 0) ? (static_cast<int64_t>(row) * incy) : (static_cast<int64_t>(n - 1U - row) * (-incy));
     float axReal = alphaIsZero ? 0.0f : prodReal;
     float axImag = alphaIsZero ? 0.0f : prodImag;
     if (betaReal == 0.0f && betaImag == 0.0f) {
@@ -101,9 +99,8 @@ __simt_callee__ __aicore__ inline void WriteRowResult(
 }
 
 __simt_callee__ __aicore__ inline void ComputeExactNetlibUpperRow(
-    uint32_t row, uint32_t n, uint32_t k, uint32_t lda, int64_t incx,
-    uint32_t colStart, uint32_t colEnd, float dt1r, float dt1i, float diagAr,
-    float alphaReal, float alphaImag, __gm__ const float* aGm, __gm__ const float* xGm,
+    uint32_t row, uint32_t n, uint32_t k, uint32_t lda, int64_t incx, uint32_t colStart, uint32_t colEnd, float dt1r,
+    float dt1i, float diagAr, float alphaReal, float alphaImag, __gm__ const float* aGm, __gm__ const float* xGm,
     float& yReal, float& yImag)
 {
     yReal += dt1r * diagAr;
@@ -111,7 +108,8 @@ __simt_callee__ __aicore__ inline void ComputeExactNetlibUpperRow(
     float mReal = 0.0f;
     float mImag = 0.0f;
     for (uint32_t col = colStart; col < row; ++col) {
-        int64_t xIdx = (incx >= 0) ? (static_cast<int64_t>(col) * incx) : (static_cast<int64_t>(n - 1U - col) * (-incx));
+        int64_t xIdx =
+            (incx >= 0) ? (static_cast<int64_t>(col) * incx) : (static_cast<int64_t>(n - 1U - col) * (-incx));
         float xr = xGm[2 * xIdx];
         float xi = xGm[2 * xIdx + 1];
         int64_t gmIdx = static_cast<int64_t>(k + col - row) + static_cast<int64_t>(lda) * row;
@@ -123,7 +121,8 @@ __simt_callee__ __aicore__ inline void ComputeExactNetlibUpperRow(
     yReal += alphaReal * mReal - alphaImag * mImag;
     yImag += alphaReal * mImag + alphaImag * mReal;
     for (uint32_t col = row + 1U; col < colEnd; ++col) {
-        int64_t xIdx = (incx >= 0) ? (static_cast<int64_t>(col) * incx) : (static_cast<int64_t>(n - 1U - col) * (-incx));
+        int64_t xIdx =
+            (incx >= 0) ? (static_cast<int64_t>(col) * incx) : (static_cast<int64_t>(n - 1U - col) * (-incx));
         float xr = xGm[2 * xIdx];
         float xi = xGm[2 * xIdx + 1];
         float t1r = alphaReal * xr - alphaImag * xi;
@@ -137,14 +136,14 @@ __simt_callee__ __aicore__ inline void ComputeExactNetlibUpperRow(
 }
 
 __simt_callee__ __aicore__ inline void ComputeExactNetlibLowerRow(
-    uint32_t row, uint32_t n, uint32_t k, uint32_t lda, int64_t incx,
-    uint32_t colStart, uint32_t colEnd, float dt1r, float dt1i, float diagAr,
-    float alphaReal, float alphaImag, __gm__ const float* aGm, __gm__ const float* xGm,
+    uint32_t row, uint32_t n, uint32_t k, uint32_t lda, int64_t incx, uint32_t colStart, uint32_t colEnd, float dt1r,
+    float dt1i, float diagAr, float alphaReal, float alphaImag, __gm__ const float* aGm, __gm__ const float* xGm,
     float& yReal, float& yImag)
 {
     (void)k;
     for (uint32_t col = colStart; col < row; ++col) {
-        int64_t xIdx = (incx >= 0) ? (static_cast<int64_t>(col) * incx) : (static_cast<int64_t>(n - 1U - col) * (-incx));
+        int64_t xIdx =
+            (incx >= 0) ? (static_cast<int64_t>(col) * incx) : (static_cast<int64_t>(n - 1U - col) * (-incx));
         float xr = xGm[2 * xIdx];
         float xi = xGm[2 * xIdx + 1];
         float t1r = alphaReal * xr - alphaImag * xi;
@@ -160,7 +159,8 @@ __simt_callee__ __aicore__ inline void ComputeExactNetlibLowerRow(
     float mReal = 0.0f;
     float mImag = 0.0f;
     for (uint32_t col = row + 1U; col < colEnd; ++col) {
-        int64_t xIdx = (incx >= 0) ? (static_cast<int64_t>(col) * incx) : (static_cast<int64_t>(n - 1U - col) * (-incx));
+        int64_t xIdx =
+            (incx >= 0) ? (static_cast<int64_t>(col) * incx) : (static_cast<int64_t>(n - 1U - col) * (-incx));
         float xr = xGm[2 * xIdx];
         float xi = xGm[2 * xIdx + 1];
         int64_t gmIdx = static_cast<int64_t>(col - row) + static_cast<int64_t>(lda) * row;
@@ -175,20 +175,20 @@ __simt_callee__ __aicore__ inline void ComputeExactNetlibLowerRow(
 
 template <bool UPLO_IS_UPPER>
 __simt_callee__ __aicore__ inline void ComputeExactNetlibRowGm(
-    uint32_t row, uint32_t n, uint32_t k, uint32_t lda, int64_t incx,
-    float alphaReal, float alphaImag, __gm__ const float* aGm, __gm__ const float* xGm,
-    float& yReal, float& yImag)
+    uint32_t row, uint32_t n, uint32_t k, uint32_t lda, int64_t incx, float alphaReal, float alphaImag,
+    __gm__ const float* aGm, __gm__ const float* xGm, float& yReal, float& yImag)
 {
     uint32_t colStart = (row >= k) ? (row - k) : 0U;
     uint64_t colEnd64 = static_cast<uint64_t>(row) + static_cast<uint64_t>(k) + 1ULL;
     uint32_t colEnd = (colEnd64 < static_cast<uint64_t>(n)) ? static_cast<uint32_t>(colEnd64) : n;
-    int64_t diagXIdx = (incx >= 0) ? (static_cast<int64_t>(row) * incx) : (static_cast<int64_t>(n - 1U - row) * (-incx));
+    int64_t diagXIdx =
+        (incx >= 0) ? (static_cast<int64_t>(row) * incx) : (static_cast<int64_t>(n - 1U - row) * (-incx));
     float dxr = xGm[2 * diagXIdx];
     float dxi = xGm[2 * diagXIdx + 1];
     float dt1r = alphaReal * dxr - alphaImag * dxi;
     float dt1i = alphaReal * dxi + alphaImag * dxr;
-    int64_t diagGmIdx = UPLO_IS_UPPER ? (static_cast<int64_t>(k) + static_cast<int64_t>(lda) * row)
-                                      : (static_cast<int64_t>(lda) * row);
+    int64_t diagGmIdx =
+        UPLO_IS_UPPER ? (static_cast<int64_t>(k) + static_cast<int64_t>(lda) * row) : (static_cast<int64_t>(lda) * row);
     float diagAr = aGm[2 * diagGmIdx];
     if constexpr (UPLO_IS_UPPER) {
         ComputeExactNetlibUpperRow(
@@ -201,13 +201,13 @@ __simt_callee__ __aicore__ inline void ComputeExactNetlibRowGm(
 
 template <bool UPLO_IS_UPPER>
 __simt_callee__ __aicore__ inline void RunExactNetlibRowRange(
-    uint32_t rowStart, uint32_t rowEnd, uint32_t n, uint32_t k, uint32_t lda,
-    int64_t incx, int64_t incy, bool alphaIsZero, float alphaReal, float alphaImag,
-    float betaReal, float betaImag, __gm__ const float* aGm, __gm__ const float* xGm, __gm__ float* yGm)
+    uint32_t rowStart, uint32_t rowEnd, uint32_t n, uint32_t k, uint32_t lda, int64_t incx, int64_t incy,
+    bool alphaIsZero, float alphaReal, float alphaImag, float betaReal, float betaImag, __gm__ const float* aGm,
+    __gm__ const float* xGm, __gm__ float* yGm)
 {
     for (uint32_t row = rowStart + threadIdx.x; row < rowEnd; row += blockDim.x) {
-        int64_t yIdx = (incy >= 0) ? (static_cast<int64_t>(row) * incy)
-                                   : (static_cast<int64_t>(n - 1U - row) * (-incy));
+        int64_t yIdx =
+            (incy >= 0) ? (static_cast<int64_t>(row) * incy) : (static_cast<int64_t>(n - 1U - row) * (-incy));
         float yReal = 0.0f;
         float yImag = 0.0f;
         if (betaReal == 1.0f && betaImag == 0.0f) {
@@ -220,8 +220,7 @@ __simt_callee__ __aicore__ inline void RunExactNetlibRowRange(
             yImag = betaReal * yi + betaImag * yr;
         }
         if (!alphaIsZero) {
-            ComputeExactNetlibRowGm<UPLO_IS_UPPER>(
-                row, n, k, lda, incx, alphaReal, alphaImag, aGm, xGm, yReal, yImag);
+            ComputeExactNetlibRowGm<UPLO_IS_UPPER>(row, n, k, lda, incx, alphaReal, alphaImag, aGm, xGm, yReal, yImag);
         }
         yGm[2 * yIdx] = yReal;
         yGm[2 * yIdx + 1] = yImag;
@@ -231,8 +230,8 @@ __simt_callee__ __aicore__ inline void RunExactNetlibRowRange(
 template <bool UPLO_IS_UPPER>
 __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void ChbmvGm(
     uint32_t n, uint32_t k, uint32_t lda, float alphaReal, float alphaImag, float betaReal, float betaImag,
-    int64_t incx, int64_t incy, __gm__ const float* aGm, __gm__ const float* xGm, __gm__ float* yGm,
-    uint32_t rowStart, uint32_t rowEnd)
+    int64_t incx, int64_t incy, __gm__ const float* aGm, __gm__ const float* xGm, __gm__ float* yGm, uint32_t rowStart,
+    uint32_t rowEnd)
 {
     const bool alphaIsZero = (alphaReal == 0.0f && alphaImag == 0.0f);
     RunExactNetlibRowRange<UPLO_IS_UPPER>(
@@ -241,9 +240,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void ChbmvGm(
 
 template <bool UPLO_IS_UPPER>
 __simt_callee__ __aicore__ inline void ComputeUbRowRange(
-    uint32_t row, uint32_t n, uint32_t k, uint32_t lda, int32_t xBase, uint32_t subTid, uint32_t tpr,
-    float alphaReal, float alphaImag, __gm__ const float* aGm, __ubuf__ const float* xUb,
-    float& outReal, float& outImag)
+    uint32_t row, uint32_t n, uint32_t k, uint32_t lda, int32_t xBase, uint32_t subTid, uint32_t tpr, float alphaReal,
+    float alphaImag, __gm__ const float* aGm, __ubuf__ const float* xUb, float& outReal, float& outImag)
 {
     float storedReal = 0.0f;
     float storedImag = 0.0f;
@@ -255,16 +253,16 @@ __simt_callee__ __aicore__ inline void ComputeUbRowRange(
     for (uint32_t col = colStart + subTid; col < colEnd; col += tpr) {
         uint32_t ubOff = 2U * (col - static_cast<uint32_t>(xBase));
         AccumulateHermitianBandElem<UPLO_IS_UPPER>(
-            row, col, k, lda, xUb[ubOff], xUb[ubOff + 1U], alphaReal, alphaImag, aGm,
-            storedReal, storedImag, mirrorReal, mirrorImag);
+            row, col, k, lda, xUb[ubOff], xUb[ubOff + 1U], alphaReal, alphaImag, aGm, storedReal, storedImag,
+            mirrorReal, mirrorImag);
     }
     outReal = storedReal + (alphaReal * mirrorReal - alphaImag * mirrorImag);
     outImag = storedImag + (alphaReal * mirrorImag + alphaImag * mirrorReal);
 }
 
 __simt_callee__ __aicore__ inline uint32_t SelectCooperativeTpr(
-    uint32_t k, uint32_t rowsInBlk, uint32_t blockDimX,
-    float alphaReal, float alphaImag, float betaReal, float betaImag)
+    uint32_t k, uint32_t rowsInBlk, uint32_t blockDimX, float alphaReal, float alphaImag, float betaReal,
+    float betaImag)
 {
     uint32_t tpr = 1U;
     bool isPerfUnitScalar = (alphaReal == 1.0f && alphaImag == 0.0f && betaReal == 0.0f && betaImag == 0.0f);
@@ -275,7 +273,6 @@ __simt_callee__ __aicore__ inline uint32_t SelectCooperativeTpr(
     }
     return tpr;
 }
-
 
 template <bool UPLO_IS_UPPER>
 __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void ChbmvUb(
@@ -299,8 +296,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void ChbmvUb(
 
     if (tpr == 1U) {
         RunExactNetlibRowRange<UPLO_IS_UPPER>(
-            rowStart, rowEnd, n, k, lda, 1, incy, alphaIsZero,
-            alphaReal, alphaImag, betaReal, betaImag, aGm, xGm, yGm);
+            rowStart, rowEnd, n, k, lda, 1, incy, alphaIsZero, alphaReal, alphaImag, betaReal, betaImag, aGm, xGm, yGm);
         return;
     }
 
@@ -330,8 +326,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void ChbmvUb(
 }
 
 __aicore__ inline void LaunchChbmvGm(
-    __gm__ const float* aGm, __gm__ const float* xGm, __gm__ float* yGm,
-    const ChbmvTilingData& tiling, uint32_t rowStart, uint32_t rowEnd)
+    __gm__ const float* aGm, __gm__ const float* xGm, __gm__ float* yGm, const ChbmvTilingData& tiling,
+    uint32_t rowStart, uint32_t rowEnd)
 {
     if (tiling.uplo == ACLBLAS_UPPER) {
         asc_vf_call<ChbmvGm<true>>(
@@ -390,9 +386,11 @@ __global__ __aicore__ void chbmv_kernel(
     }
 }
 
-void chbmv_kernel_do(
-    GM_ADDR a, GM_ADDR x, GM_ADDR y, GM_ADDR workSpace, uint32_t numBlocks, const ChbmvTilingData& tiling,
-    void* stream)
+aclError chbmv_kernel_do(
+    GM_ADDR a, GM_ADDR x, GM_ADDR y, GM_ADDR workSpace, uint32_t numBlocks, const ChbmvTilingData& tiling, void* stream)
 {
+    // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     chbmv_kernel<<<numBlocks, nullptr, stream>>>(a, x, y, workSpace, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

@@ -11,6 +11,7 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 
 struct Cher2TilingData {
     uint32_t n;
@@ -23,7 +24,7 @@ struct Cher2TilingData {
     int64_t incy;
 };
 
-void cher2_kernel_do(
+aclError cher2_kernel_do(
     uint8_t* x, uint8_t* y, uint8_t* a, const Cher2TilingData& tiling, uint32_t numBlocks, void* stream);
-void cher2_aiv_kernel_do(
+aclError cher2_aiv_kernel_do(
     uint8_t* x, uint8_t* y, uint8_t* a, const Cher2TilingData& tiling, uint32_t numBlocks, void* stream);

@@ -276,7 +276,7 @@ static aclblasStatus_t AllocateTempBuffer(const _aclblas_handle* h, int m, int n
 // This is an AIV-only kernel; on arch35 AIC:AIV = 1:2, so use GetAivCoreCount()
 // as the upper bound to utilize twice as many vector cores as the cube kernel.
 // A per-core workload cap avoids launching excessive cores for small matrices.
-static void LaunchAlphaBetaKernel(
+static aclblasStatus_t LaunchAlphaBetaKernel(
     const _aclblas_handle* h, uint8_t* tempDevice, float* C, const Gemm3MTilingData& abTilingData, int m, int n,
     int ldc, float alphaVal, float betaVal, uint32_t aivCoreNum)
 {
@@ -288,7 +288,30 @@ static void LaunchAlphaBetaKernel(
         "aclblasSgemm3m", "launching alpha/beta kernel: alpha=%.4f, beta=%.4f, m=%d, n=%d, ldcOrig=%d, blocks=%u",
         alphaVal, betaVal, m, n, ldc, alphaBetaCores);
     uint8_t* cOrigPtr = reinterpret_cast<uint8_t*>(C);
-    gemm3m_alpha_beta_do(alphaBetaCores, h->stream, tempDevice, cOrigPtr, cOrigPtr, abTilingData);
+    const aclError launchErr =
+        gemm3m_alpha_beta_do(alphaBetaCores, h->stream, tempDevice, cOrigPtr, cOrigPtr, abTilingData);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasSgemm3m", "gemm3m_alpha_beta_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+// After swap + rounding, mBlocks*singleCoreM may exceed m (round-up to baseM).
+// Recompute usedCoreNum to only count cores with actual work, avoiding
+// out-of-bounds GM access from idle cores with mOff >= m or nOff >= n.
+static void FinalizeGemm3mTilingForCube(Gemm3MTilingData& tilingData)
+{
+    std::swap(tilingData.m, tilingData.n);
+    std::swap(tilingData.lda, tilingData.ldb);
+    std::swap(tilingData.isTransA, tilingData.isTransB);
+    std::swap(tilingData.singleCoreM, tilingData.singleCoreN);
+    std::swap(tilingData.mBlocks, tilingData.nBlocks);
+    const int32_t effMBlocks = static_cast<int32_t>(CeilDiv<int64_t>(tilingData.m, tilingData.singleCoreM));
+    const int32_t effNBlocks = static_cast<int32_t>(CeilDiv<int64_t>(tilingData.n, tilingData.singleCoreN));
+    tilingData.mBlocks = effMBlocks;
+    tilingData.nBlocks = effNBlocks;
+    tilingData.usedCoreNum = effMBlocks * effNBlocks;
 }
 
 static aclblasStatus_t LaunchGemm3mKernel(
@@ -313,19 +336,7 @@ static aclblasStatus_t LaunchGemm3mKernel(
         tilingData.ldc = m;
     }
     Gemm3MTilingData abTilingData = tilingData;
-    std::swap(tilingData.m, tilingData.n);
-    std::swap(tilingData.lda, tilingData.ldb);
-    std::swap(tilingData.isTransA, tilingData.isTransB);
-    std::swap(tilingData.singleCoreM, tilingData.singleCoreN);
-    std::swap(tilingData.mBlocks, tilingData.nBlocks);
-    // After swap + rounding, mBlocks*singleCoreM may exceed m (round-up to baseM).
-    // Recompute usedCoreNum to only count cores with actual work, avoiding
-    // out-of-bounds GM access from idle cores with mOff >= m or nOff >= n.
-    int32_t effMBlocks = static_cast<int32_t>(CeilDiv<int64_t>(tilingData.m, tilingData.singleCoreM));
-    int32_t effNBlocks = static_cast<int32_t>(CeilDiv<int64_t>(tilingData.n, tilingData.singleCoreN));
-    tilingData.mBlocks = effMBlocks;
-    tilingData.nBlocks = effNBlocks;
-    tilingData.usedCoreNum = effMBlocks * effNBlocks;
+    FinalizeGemm3mTilingForCube(tilingData);
     auto* h = static_cast<_aclblas_handle*>(handle);
     uint8_t* tempDevice = nullptr;
     if (needPostProcess) {
@@ -340,9 +351,17 @@ static aclblasStatus_t LaunchGemm3mKernel(
     OP_LOGI(
         "aclblasSgemm3m", "launching cube kernel: blocks=%u, needPostProcess=%d, lda=%d, ldb=%d, ldc=%d",
         tilingData.usedCoreNum, needPostProcess, tilingData.lda, tilingData.ldb, tilingData.ldc);
-    gemm3m_kernel_do(tilingData.usedCoreNum, h->stream, aPtr, bPtr, cPtr, tilingData);
+    const aclError launchErr = gemm3m_kernel_do(tilingData.usedCoreNum, h->stream, aPtr, bPtr, cPtr, tilingData);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasSgemm3m", "gemm3m_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     if (needPostProcess) {
-        LaunchAlphaBetaKernel(h, tempDevice, C, abTilingData, m, n, ldc, alphaVal, betaVal, aivCoreNum);
+        const aclblasStatus_t abStatus =
+            LaunchAlphaBetaKernel(h, tempDevice, C, abTilingData, m, n, ldc, alphaVal, betaVal, aivCoreNum);
+        if (abStatus != ACLBLAS_STATUS_SUCCESS) {
+            return abStatus;
+        }
     }
     return ACLBLAS_STATUS_SUCCESS;
 }

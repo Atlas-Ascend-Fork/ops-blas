@@ -55,7 +55,8 @@ aclblasStatus_t aclblasSsbmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 
 - n >= 0, k >= 0
 - lda >= k + 1
-- incx != 0, incy != 0
+- incx != 0, incy != 0，且不为 INT32_MIN（步长无合法使用场景，返回 `ACLBLAS_STATUS_INVALID_VALUE`，issue #1370：arch35 对齐 arch22 口径）
+- (n-1)*|incx|、(n-1)*|incy| 不超过 UINT32_MAX（跨度超出 uint32 承载域返回 `ACLBLAS_STATUS_INVALID_VALUE`，issue #1370：arch35 对齐 arch22 口径）
 
 ### aclblasCsbmv
 
@@ -299,7 +300,8 @@ aclblasStatus_t aclblasChbmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 - n >= 0（n == 0 时在校验 handle 非空后直接返回 `ACLBLAS_STATUS_SUCCESS`）
 - k >= 0
 - lda >= k + 1
-- incx != 0，incy != 0
+- incx != 0，incy != 0，且不为 INT32_MIN（步长无合法使用场景，返回 `ACLBLAS_STATUS_INVALID_VALUE`，issue #1370：arch35 对齐 arch22 口径）
+- (n-1)*|incx|、(n-1)*|incy| 不超过 INT32_MAX（跨度超出 int32 索引承载域返回 `ACLBLAS_STATUS_INVALID_VALUE`，issue #1370：arch35 对齐 arch22 口径）
 - uplo 仅支持 `ACLBLAS_UPPER` 和 `ACLBLAS_LOWER`
 - 对角线元素仅实部参与计算，虚部忽略（按 0 处理）；非对角对称位置自动取复共轭 `conj(A[j, i])`
 

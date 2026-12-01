@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "cann_ops_blas_common.h"
 #include "cher2_tiling_data.h"
@@ -243,8 +244,11 @@ __global__ __aicore__ void cher2_aiv_kernel(GM_ADDR x, GM_ADDR y, GM_ADDR a, con
     kernel.Run(x, y, a, tiling);
 }
 
-void cher2_aiv_kernel_do(
+aclError cher2_aiv_kernel_do(
     GM_ADDR x, GM_ADDR y, GM_ADDR a, const Cher2TilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cher2_aiv_kernel<<<numBlocks, nullptr, stream>>>(x, y, a, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

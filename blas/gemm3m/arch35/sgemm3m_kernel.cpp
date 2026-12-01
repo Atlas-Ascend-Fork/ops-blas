@@ -20,6 +20,7 @@
  * Alpha/Beta Kernel (AIV, SIMD): post-processing C = alpha*temp + beta*C
  */
 
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "tensor_api/tensor.h"
 #include "cann_ops_blas_common.h"
@@ -67,8 +68,9 @@ constexpr uint64_t L0C_C0 = 16;
 // Bundle of shared resources created once per core and reused across tiles.
 // GmBT and GmAT use separate type parameters because their layout patterns
 // (NDExt vs DNExt) differ depending on IS_TRANS_A/IS_TRANS_B.
-template <typename CopyGM2L1T, typename CopyL12L0AT, typename CopyL12L0BT,
-          typename CopyL0C2GMT, typename MmadT, typename GmBT, typename GmAT, typename GmCTT>
+template <
+    typename CopyGM2L1T, typename CopyL12L0AT, typename CopyL12L0BT, typename CopyL0C2GMT, typename MmadT,
+    typename GmBT, typename GmAT, typename GmCTT>
 struct Gemm3MShared {
     CopyGM2L1T copyGM2L1Atom;
     CopyL12L0AT copyL12L0AAtom;
@@ -102,13 +104,15 @@ __aicore__ inline uint64_t GetSecondOpL1Offset(uint32_t pair, uint32_t slot)
 // Second op (A): L1 = ZN(K_L1, curN), matches L0B = ZN(BASE_K, curN).
 __aicore__ inline auto MakeL1BTensor(uint64_t offset, uint64_t curM)
 {
-    return Te::MakeTensor(Te::MakeMemPtr<Te::Location::L1, float>(offset),
+    return Te::MakeTensor(
+        Te::MakeMemPtr<Te::Location::L1, float>(offset),
         Te::MakeFrameLayout<Te::NZLayoutPtn, AscendC::Std::Int<FP32_C0>>(curM, K_L1));
 }
 
 __aicore__ inline auto MakeL1ATensor(uint64_t offset, uint64_t curN)
 {
-    return Te::MakeTensor(Te::MakeMemPtr<Te::Location::L1, float>(offset),
+    return Te::MakeTensor(
+        Te::MakeMemPtr<Te::Location::L1, float>(offset),
         Te::MakeFrameLayout<Te::ZNLayoutPtn, AscendC::Std::Int<FP32_C0>>(K_L1, curN));
 }
 
@@ -122,11 +126,9 @@ template <bool IS_TRANS>
 __aicore__ inline auto MakeGmBTensor(__gm__ float* ptr, uint64_t m, uint64_t lda, uint64_t k)
 {
     if constexpr (IS_TRANS) {
-        return Te::MakeTensor(Te::MakeMemPtr<Te::Location::GM>(ptr),
-            Te::MakeFrameLayout<Te::DNExtLayoutPtn>(lda, k));
+        return Te::MakeTensor(Te::MakeMemPtr<Te::Location::GM>(ptr), Te::MakeFrameLayout<Te::DNExtLayoutPtn>(lda, k));
     } else {
-        return Te::MakeTensor(Te::MakeMemPtr<Te::Location::GM>(ptr),
-            Te::MakeFrameLayout<Te::NDExtLayoutPtn>(m, lda));
+        return Te::MakeTensor(Te::MakeMemPtr<Te::Location::GM>(ptr), Te::MakeFrameLayout<Te::NDExtLayoutPtn>(m, lda));
     }
 }
 
@@ -134,11 +136,9 @@ template <bool IS_TRANS>
 __aicore__ inline auto MakeGmATensor(__gm__ float* ptr, uint64_t k, uint64_t ldb, uint64_t n)
 {
     if constexpr (IS_TRANS) {
-        return Te::MakeTensor(Te::MakeMemPtr<Te::Location::GM>(ptr),
-            Te::MakeFrameLayout<Te::DNExtLayoutPtn>(ldb, n));
+        return Te::MakeTensor(Te::MakeMemPtr<Te::Location::GM>(ptr), Te::MakeFrameLayout<Te::DNExtLayoutPtn>(ldb, n));
     } else {
-        return Te::MakeTensor(Te::MakeMemPtr<Te::Location::GM>(ptr),
-            Te::MakeFrameLayout<Te::NDExtLayoutPtn>(k, ldb));
+        return Te::MakeTensor(Te::MakeMemPtr<Te::Location::GM>(ptr), Te::MakeFrameLayout<Te::NDExtLayoutPtn>(k, ldb));
     }
 }
 
@@ -158,24 +158,32 @@ struct TileTensors {
     __aicore__ inline L1BT& SelL1B(uint64_t slot, uint32_t pair)
     {
         if (slot == 0) {
-            if (pair == 0) return l1B_00;
-            if (pair == 1) return l1B_01;
+            if (pair == 0)
+                return l1B_00;
+            if (pair == 1)
+                return l1B_01;
             return l1B_02;
         }
-        if (pair == 0) return l1B_10;
-        if (pair == 1) return l1B_11;
+        if (pair == 0)
+            return l1B_10;
+        if (pair == 1)
+            return l1B_11;
         return l1B_12;
     }
 
     __aicore__ inline L1AT& SelL1A(uint64_t slot, uint32_t pair)
     {
         if (slot == 0) {
-            if (pair == 0) return l1A_00;
-            if (pair == 1) return l1A_01;
+            if (pair == 0)
+                return l1A_00;
+            if (pair == 1)
+                return l1A_01;
             return l1A_02;
         }
-        if (pair == 0) return l1A_10;
-        if (pair == 1) return l1A_11;
+        if (pair == 0)
+            return l1A_10;
+        if (pair == 1)
+            return l1A_11;
         return l1A_12;
     }
 
@@ -187,15 +195,20 @@ struct TileTensors {
 // Returned by value; NRVO / Guaranteed Copy Elision avoids extra stack overhead.
 __aicore__ inline auto MakeTileTensors(uint64_t curM, uint64_t curN)
 {
-    auto l0C = Te::MakeTensor(Te::MakeMemPtr<Te::Location::L0C, float>(0),
+    auto l0C = Te::MakeTensor(
+        Te::MakeMemPtr<Te::Location::L0C, float>(0),
         Te::MakeFrameLayout<Te::NZLayoutPtn, AscendC::Std::Int<L0C_C0>>(curM, curN));
-    auto l0A0 = Te::MakeTensor(Te::MakeMemPtr<Te::Location::L0A, float>(0),
+    auto l0A0 = Te::MakeTensor(
+        Te::MakeMemPtr<Te::Location::L0A, float>(0),
         Te::MakeFrameLayout<Te::NZLayoutPtn, AscendC::Std::Int<FP32_C0>>(curM, BASE_K));
-    auto l0A1 = Te::MakeTensor(Te::MakeMemPtr<Te::Location::L0A, float>(L0_HALF_SIZE),
+    auto l0A1 = Te::MakeTensor(
+        Te::MakeMemPtr<Te::Location::L0A, float>(L0_HALF_SIZE),
         Te::MakeFrameLayout<Te::NZLayoutPtn, AscendC::Std::Int<FP32_C0>>(curM, BASE_K));
-    auto l0B0 = Te::MakeTensor(Te::MakeMemPtr<Te::Location::L0B, float>(0),
+    auto l0B0 = Te::MakeTensor(
+        Te::MakeMemPtr<Te::Location::L0B, float>(0),
         Te::MakeFrameLayout<Te::ZNLayoutPtn, AscendC::Std::Int<FP32_C0>>(BASE_K, curN));
-    auto l0B1 = Te::MakeTensor(Te::MakeMemPtr<Te::Location::L0B, float>(L0_HALF_SIZE),
+    auto l0B1 = Te::MakeTensor(
+        Te::MakeMemPtr<Te::Location::L0B, float>(L0_HALF_SIZE),
         Te::MakeFrameLayout<Te::ZNLayoutPtn, AscendC::Std::Int<FP32_C0>>(BASE_K, curN));
 
     auto l1B_00 = MakeL1BTensor(GetFirstOpL1Offset(0, 0), curM);
@@ -217,11 +230,9 @@ __aicore__ inline auto MakeTileTensors(uint64_t curM, uint64_t curN)
     using L1BT = decltype(l1B_00);
     using L1AT = decltype(l1A_00);
 
-    return TileTensors<L0CT, L0AT, L0BT, L1BT, L1AT>{
-        l0C, l0A0, l0A1, l0B0, l0B1,
-        l1B_00, l1B_01, l1B_02, l1B_10, l1B_11, l1B_12,
-        l1A_00, l1A_01, l1A_02, l1A_10, l1A_11, l1A_12
-    };
+    return TileTensors<L0CT, L0AT, L0BT, L1BT, L1AT>{l0C,    l0A0,   l0A1,   l0B0,   l0B1,   l1B_00,
+                                                     l1B_01, l1B_02, l1B_10, l1B_11, l1B_12, l1A_00,
+                                                     l1A_01, l1A_02, l1A_10, l1A_11, l1A_12};
 }
 
 // GM -> L1 copy for one K-L1 iteration.
@@ -229,9 +240,8 @@ __aicore__ inline auto MakeTileTensors(uint64_t curM, uint64_t curN)
 // Tail K-L1: on-the-fly construction with curKL1 (rare, once per tile).
 template <typename SharedT, typename TileT>
 __aicore__ inline void CopyGm2L1Tile(
-    const SharedT& shared, TileT& tensors,
-    uint64_t mOff, uint64_t nOff, uint64_t curM, uint64_t curN,
-    uint64_t kOff, uint64_t curKL1, uint64_t l1Slot)
+    const SharedT& shared, TileT& tensors, uint64_t mOff, uint64_t nOff, uint64_t curM, uint64_t curN, uint64_t kOff,
+    uint64_t curKL1, uint64_t l1Slot)
 {
     const auto& copyGM2L1Atom = shared.copyGM2L1Atom;
     bool isTailKL1 = (curKL1 < K_L1);
@@ -272,42 +282,43 @@ __aicore__ inline void CopyGm2L1Tile(
 // tensors; tail K-L0 constructs on-the-fly with curKL0).
 template <typename SharedT, typename TileT>
 __aicore__ inline void CopyL1ToL0(
-    const SharedT& shared, TileT& tensors,
-    uint64_t curM, uint64_t curN, uint64_t curKL1, uint64_t curKL0,
-    uint64_t kL0Off, uint64_t l1Slot, uint32_t pairIdx,
-    bool isTailKL0, uint64_t l0BufId, uint64_t l0Off)
+    const SharedT& shared, TileT& tensors, uint64_t curM, uint64_t curN, uint64_t curKL1, uint64_t curKL0,
+    uint64_t kL0Off, uint64_t l1Slot, uint32_t pairIdx, bool isTailKL0, uint64_t l0BufId, uint64_t l0Off)
 {
     const auto& copyL12L0AAtom = shared.copyL12L0AAtom;
     const auto& copyL12L0BAtom = shared.copyL12L0BAtom;
 
     if (!isTailKL0) {
-        Te::Copy(copyL12L0AAtom, tensors.SelL0A(l0BufId),
+        Te::Copy(
+            copyL12L0AAtom, tensors.SelL0A(l0BufId),
             tensors.SelL1B(l1Slot, pairIdx).Slice(Te::MakeCoord(0, kL0Off), Te::MakeShape(curM, BASE_K)));
-        Te::Copy(copyL12L0BAtom, tensors.SelL0B(l0BufId),
+        Te::Copy(
+            copyL12L0BAtom, tensors.SelL0B(l0BufId),
             tensors.SelL1A(l1Slot, pairIdx).Slice(Te::MakeCoord(kL0Off, 0), Te::MakeShape(BASE_K, curN)));
     } else {
-        auto l0ATail = Te::MakeTensor(Te::MakeMemPtr<Te::Location::L0A, float>(l0Off),
+        auto l0ATail = Te::MakeTensor(
+            Te::MakeMemPtr<Te::Location::L0A, float>(l0Off),
             Te::MakeFrameLayout<Te::NZLayoutPtn, AscendC::Std::Int<FP32_C0>>(curM, curKL0));
-        auto l1BTail = Te::MakeTensor(Te::MakeMemPtr<Te::Location::L1, float>(GetFirstOpL1Offset(pairIdx, l1Slot)),
+        auto l1BTail = Te::MakeTensor(
+            Te::MakeMemPtr<Te::Location::L1, float>(GetFirstOpL1Offset(pairIdx, l1Slot)),
             Te::MakeFrameLayout<Te::NZLayoutPtn, AscendC::Std::Int<FP32_C0>>(curM, curKL1));
-        Te::Copy(copyL12L0AAtom, l0ATail,
-            l1BTail.Slice(Te::MakeCoord(0, kL0Off), Te::MakeShape(curM, curKL0)));
-        auto l0BTail = Te::MakeTensor(Te::MakeMemPtr<Te::Location::L0B, float>(l0Off),
+        Te::Copy(copyL12L0AAtom, l0ATail, l1BTail.Slice(Te::MakeCoord(0, kL0Off), Te::MakeShape(curM, curKL0)));
+        auto l0BTail = Te::MakeTensor(
+            Te::MakeMemPtr<Te::Location::L0B, float>(l0Off),
             Te::MakeFrameLayout<Te::ZNLayoutPtn, AscendC::Std::Int<FP32_C0>>(curKL0, curN));
-        auto l1ATail = Te::MakeTensor(Te::MakeMemPtr<Te::Location::L1, float>(GetSecondOpL1Offset(pairIdx, l1Slot)),
+        auto l1ATail = Te::MakeTensor(
+            Te::MakeMemPtr<Te::Location::L1, float>(GetSecondOpL1Offset(pairIdx, l1Slot)),
             Te::MakeFrameLayout<Te::ZNLayoutPtn, AscendC::Std::Int<FP32_C0>>(curKL1, curN));
-        Te::Copy(copyL12L0BAtom, l0BTail,
-            l1ATail.Slice(Te::MakeCoord(kL0Off, 0), Te::MakeShape(curKL0, curN)));
+        Te::Copy(copyL12L0BAtom, l0BTail, l1ATail.Slice(Te::MakeCoord(kL0Off, 0), Te::MakeShape(curKL0, curN)));
     }
 }
 
 // K-L0 inner loop body: CopyL1ToL0 + Mmad for one pair.
 template <typename SharedT, typename TileT>
 __aicore__ inline void ProcessKL0Pair(
-    const SharedT& shared, TileT& tensors,
-    uint64_t curM, uint64_t curN, uint64_t curKL1, uint64_t curKL0,
-    uint64_t kL0Off, uint64_t l1Slot, uint32_t pairIdx,
-    uint64_t iter0, uint64_t iter1, bool isTailKL0, uint64_t& l0PingPong)
+    const SharedT& shared, TileT& tensors, uint64_t curM, uint64_t curN, uint64_t curKL1, uint64_t curKL0,
+    uint64_t kL0Off, uint64_t l1Slot, uint32_t pairIdx, uint64_t iter0, uint64_t iter1, bool isTailKL0,
+    uint64_t& l0PingPong)
 {
     const auto& mmadAtom = shared.mmadAtom;
 
@@ -315,23 +326,23 @@ __aicore__ inline void ProcessKL0Pair(
     uint64_t l0Off = l0BufId * L0_HALF_SIZE;
     WaitFlag<HardEvent::M_MTE1>(l0BufId);
 
-    CopyL1ToL0(shared, tensors, curM, curN, curKL1, curKL0,
-               kL0Off, l1Slot, pairIdx, isTailKL0, l0BufId, l0Off);
+    CopyL1ToL0(shared, tensors, curM, curN, curKL1, curKL0, kL0Off, l1Slot, pairIdx, isTailKL0, l0BufId, l0Off);
 
     SetFlag<HardEvent::MTE1_M>(l0BufId);
     WaitFlag<HardEvent::MTE1_M>(l0BufId);
 
     bool isFirstK = (iter0 == 0 && iter1 == 0 && pairIdx == 0);
     Te::MmadParams mmadParams{
-        static_cast<uint16_t>(curM), static_cast<uint16_t>(curN),
-        static_cast<uint16_t>(curKL0), 0, isFirstK};
+        static_cast<uint16_t>(curM), static_cast<uint16_t>(curN), static_cast<uint16_t>(curKL0), 0, isFirstK};
 
     if (!isTailKL0) {
         Te::Mmad(mmadAtom.with(mmadParams), tensors.l0C, tensors.SelL0A(l0BufId), tensors.SelL0B(l0BufId));
     } else {
-        auto l0ATail = Te::MakeTensor(Te::MakeMemPtr<Te::Location::L0A, float>(l0Off),
+        auto l0ATail = Te::MakeTensor(
+            Te::MakeMemPtr<Te::Location::L0A, float>(l0Off),
             Te::MakeFrameLayout<Te::NZLayoutPtn, AscendC::Std::Int<FP32_C0>>(curM, curKL0));
-        auto l0BTail = Te::MakeTensor(Te::MakeMemPtr<Te::Location::L0B, float>(l0Off),
+        auto l0BTail = Te::MakeTensor(
+            Te::MakeMemPtr<Te::Location::L0B, float>(l0Off),
             Te::MakeFrameLayout<Te::ZNLayoutPtn, AscendC::Std::Int<FP32_C0>>(curKL0, curN));
         Te::Mmad(mmadAtom.with(mmadParams), tensors.l0C, l0ATail, l0BTail);
     }
@@ -344,9 +355,8 @@ __aicore__ inline void ProcessKL0Pair(
 // to ProcessKL0Pair.
 template <typename SharedT, typename TileT>
 __aicore__ inline void ProcessKL0Loop(
-    const SharedT& shared, TileT& tensors,
-    uint64_t curM, uint64_t curN, uint64_t curKL1,
-    uint64_t l1Slot, uint64_t iter0, uint64_t& l0PingPong)
+    const SharedT& shared, TileT& tensors, uint64_t curM, uint64_t curN, uint64_t curKL1, uint64_t l1Slot,
+    uint64_t iter0, uint64_t& l0PingPong)
 {
     uint64_t kL0Iter = CeilDiv<uint64_t>(curKL1, BASE_K);
     for (uint64_t iter1 = 0; iter1 < kL0Iter; ++iter1) {
@@ -355,8 +365,9 @@ __aicore__ inline void ProcessKL0Loop(
         bool isTailKL0 = (curKL0 < BASE_K);
 
         for (uint32_t pairIdx = 0; pairIdx < GEMM3M_NUM_PAIRS; ++pairIdx) {
-            ProcessKL0Pair(shared, tensors, curM, curN, curKL1, curKL0,
-                           kL0Off, l1Slot, pairIdx, iter0, iter1, isTailKL0, l0PingPong);
+            ProcessKL0Pair(
+                shared, tensors, curM, curN, curKL1, curKL0, kL0Off, l1Slot, pairIdx, iter0, iter1, isTailKL0,
+                l0PingPong);
         }
     }
 }
@@ -374,10 +385,7 @@ __aicore__ inline void ProcessKL0Loop(
 //   kernel's lda = API's ldb, kernel's ldb = API's lda
 template <bool IS_TRANS_A, bool IS_TRANS_B, typename SharedT>
 __aicore__ inline void ProcessTileT(
-    const SharedT& shared,
-    int32_t k,
-    uint64_t mOff, uint64_t nOff, uint64_t curM, uint64_t curN,
-    uint64_t& l0PingPong)
+    const SharedT& shared, int32_t k, uint64_t mOff, uint64_t nOff, uint64_t curM, uint64_t curN, uint64_t& l0PingPong)
 {
     auto tensors = MakeTileTensors(curM, curN);
 
@@ -406,7 +414,6 @@ __aicore__ inline void ProcessTileT(
     SetFlag<HardEvent::FIX_M>(EVENT_ID0);
 }
 
-
 // Compute sub-matrix pointers from merged A and B (3 pairs each).
 // b pointer (API's B, kernel's first operand):
 //   IS_TRANS_A=true  (API transB=T): B is Nx(3K), column offsets with stride lda
@@ -416,9 +423,8 @@ __aicore__ inline void ProcessTileT(
 //   IS_TRANS_B=false (API transA=N): A is Mx(3K), column offsets with stride ldb
 template <bool IS_TRANS_A, bool IS_TRANS_B>
 __aicore__ inline void ComputeSubMatrixPtrs(
-    __gm__ float* a, __gm__ float* b, int32_t k, int32_t lda, int32_t ldb,
-    __gm__ float*& b1, __gm__ float*& b2, __gm__ float*& b3,
-    __gm__ float*& a1, __gm__ float*& a2, __gm__ float*& a3)
+    __gm__ float* a, __gm__ float* b, int32_t k, int32_t lda, int32_t ldb, __gm__ float*& b1, __gm__ float*& b2,
+    __gm__ float*& b3, __gm__ float*& a1, __gm__ float*& a2, __gm__ float*& a3)
 {
     if constexpr (IS_TRANS_A) {
         b1 = b;
@@ -446,9 +452,8 @@ __aicore__ inline void ComputeSubMatrixPtrs(
 // passing to ProcessTileT by const reference.
 template <bool IS_TRANS_A, bool IS_TRANS_B>
 __aicore__ inline void ProcessAllTiles(
-    __gm__ float* a, __gm__ float* b,
-    __gm__ float* c, const Gemm3MTilingData& tiling,
-    uint64_t mOff, uint64_t nOff, uint64_t actualM, uint64_t actualN)
+    __gm__ float* a, __gm__ float* b, __gm__ float* c, const Gemm3MTilingData& tiling, uint64_t mOff, uint64_t nOff,
+    uint64_t actualM, uint64_t actualN)
 {
     int32_t m = tiling.m;
     int32_t n = tiling.n;
@@ -465,11 +470,11 @@ __aicore__ inline void ProcessAllTiles(
     __gm__ float* a3;
     ComputeSubMatrixPtrs<IS_TRANS_A, IS_TRANS_B>(a, b, k, lda, ldb, b1, b2, b3, a1, a2, a3);
 
-    auto copyGM2L1Atom  = Te::MakeCopy(Te::CopyGM2L1{},   Te::CopyGM2L1TraitDefault{});
-    auto copyL12L0AAtom = Te::MakeCopy(Te::CopyL12L0A{},  Te::CopyL12L0ATraitDefault{});
-    auto copyL12L0BAtom = Te::MakeCopy(Te::CopyL12L0B{},  Te::CopyL12L0BTraitDefault{});
-    auto copyL0C2GMAtom = Te::MakeCopy(Te::CopyL0C2GM{},  Te::CopyL0C2GMTraitDefault{});
-    auto mmadAtom       = Te::MakeMmad(Te::MmadOperation{}, Te::MmadTraitDefault{});
+    auto copyGM2L1Atom = Te::MakeCopy(Te::CopyGM2L1{}, Te::CopyGM2L1TraitDefault{});
+    auto copyL12L0AAtom = Te::MakeCopy(Te::CopyL12L0A{}, Te::CopyL12L0ATraitDefault{});
+    auto copyL12L0BAtom = Te::MakeCopy(Te::CopyL12L0B{}, Te::CopyL12L0BTraitDefault{});
+    auto copyL0C2GMAtom = Te::MakeCopy(Te::CopyL0C2GM{}, Te::CopyL0C2GMTraitDefault{});
+    auto mmadAtom = Te::MakeMmad(Te::MmadOperation{}, Te::MmadTraitDefault{});
 
     auto gmB1 = MakeGmBTensor<IS_TRANS_A>(b1, m, lda, k);
     auto gmB2 = MakeGmBTensor<IS_TRANS_A>(b2, m, lda, k);
@@ -477,32 +482,29 @@ __aicore__ inline void ProcessAllTiles(
     auto gmA1 = MakeGmATensor<IS_TRANS_B>(a1, k, ldb, n);
     auto gmA2 = MakeGmATensor<IS_TRANS_B>(a2, k, ldb, n);
     auto gmA3 = MakeGmATensor<IS_TRANS_B>(a3, k, ldb, n);
-    auto gmCT = Te::MakeTensor(Te::MakeMemPtr<Te::Location::GM>(c),
-                               Te::MakeFrameLayout<Te::NDExtLayoutPtn>(static_cast<uint64_t>(m), ldc));
+    auto gmCT = Te::MakeTensor(
+        Te::MakeMemPtr<Te::Location::GM>(c), Te::MakeFrameLayout<Te::NDExtLayoutPtn>(static_cast<uint64_t>(m), ldc));
 
-    using SharedT = Gemm3MShared<decltype(copyGM2L1Atom), decltype(copyL12L0AAtom),
-                                 decltype(copyL12L0BAtom), decltype(copyL0C2GMAtom),
-                                 decltype(mmadAtom), decltype(gmB1), decltype(gmA1), decltype(gmCT)>;
-    SharedT shared{copyGM2L1Atom, copyL12L0AAtom, copyL12L0BAtom, copyL0C2GMAtom, mmadAtom,
-                   gmB1, gmB2, gmB3, gmA1, gmA2, gmA3, gmCT};
+    using SharedT = Gemm3MShared<
+        decltype(copyGM2L1Atom), decltype(copyL12L0AAtom), decltype(copyL12L0BAtom), decltype(copyL0C2GMAtom),
+        decltype(mmadAtom), decltype(gmB1), decltype(gmA1), decltype(gmCT)>;
+    SharedT shared{copyGM2L1Atom, copyL12L0AAtom, copyL12L0BAtom, copyL0C2GMAtom, mmadAtom, gmB1,
+                   gmB2,          gmB3,           gmA1,           gmA2,           gmA3,     gmCT};
 
     uint64_t l0PingPong = 0;
     for (uint64_t mi = 0; mi < actualM; mi += BASE_M) {
         uint64_t curM = Min(actualM - mi, BASE_M);
         for (uint64_t ni = 0; ni < actualN; ni += BASE_N) {
             uint64_t curN = Min(actualN - ni, BASE_N);
-            ProcessTileT<IS_TRANS_A, IS_TRANS_B>(shared, k,
-                                                  mOff + mi, nOff + ni, curM, curN, l0PingPong);
+            ProcessTileT<IS_TRANS_A, IS_TRANS_B>(shared, k, mOff + mi, nOff + ni, curM, curN, l0PingPong);
         }
     }
 }
 
-
 // Dispatch tile processing based on runtime transpose flags
 __aicore__ inline void DispatchTiles(
-    __gm__ float* a, __gm__ float* b,
-    __gm__ float* c, const Gemm3MTilingData& tiling,
-    uint64_t mOff, uint64_t nOff, uint64_t actualM, uint64_t actualN)
+    __gm__ float* a, __gm__ float* b, __gm__ float* c, const Gemm3MTilingData& tiling, uint64_t mOff, uint64_t nOff,
+    uint64_t actualM, uint64_t actualN)
 {
     if (tiling.isTransA) {
         if (tiling.isTransB) {
@@ -520,8 +522,7 @@ __aicore__ inline void DispatchTiles(
 }
 
 extern "C" __global__ __aicore__ __cube__ void gemm3m_kernel(
-    __gm__ uint8_t* a, __gm__ uint8_t* b,
-    __gm__ uint8_t* c, Gemm3MTilingData tiling)
+    __gm__ uint8_t* a, __gm__ uint8_t* b, __gm__ uint8_t* c, Gemm3MTilingData tiling)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIC_ONLY);
     AscendC::InitSocState();
@@ -548,12 +549,12 @@ extern "C" __global__ __aicore__ __cube__ void gemm3m_kernel(
 
     // Bounds check prevents uint64 underflow when mOff/nOff exceed tiling.m/n
     // (can happen due to singleCoreM rounding to baseM)
-    uint64_t actualM = (mOff < static_cast<uint64_t>(tiling.m))
-        ? Min(static_cast<uint64_t>(tiling.m) - mOff, static_cast<uint64_t>(tiling.singleCoreM))
-        : 0;
-    uint64_t actualN = (nOff < static_cast<uint64_t>(tiling.n))
-        ? Min(static_cast<uint64_t>(tiling.n) - nOff, static_cast<uint64_t>(tiling.singleCoreN))
-        : 0;
+    uint64_t actualM = (mOff < static_cast<uint64_t>(tiling.m)) ?
+                           Min(static_cast<uint64_t>(tiling.m) - mOff, static_cast<uint64_t>(tiling.singleCoreM)) :
+                           0;
+    uint64_t actualN = (nOff < static_cast<uint64_t>(tiling.n)) ?
+                           Min(static_cast<uint64_t>(tiling.n) - nOff, static_cast<uint64_t>(tiling.singleCoreN)) :
+                           0;
 
     auto aGm = reinterpret_cast<__gm__ float*>(a);
     auto bGm = reinterpret_cast<__gm__ float*>(b);
@@ -587,8 +588,7 @@ template <bool HAS_BETA>
 class Gemm3MAlphaBetaKernel {
 public:
     __aicore__ inline void Init(
-        __gm__ uint8_t* tempAB, __gm__ uint8_t* cOrig, __gm__ uint8_t* cOut,
-        Gemm3MTilingData tiling, TPipe* pipe)
+        __gm__ uint8_t* tempAB, __gm__ uint8_t* cOrig, __gm__ uint8_t* cOut, Gemm3MTilingData tiling, TPipe* pipe)
     {
         m_ = tiling.m;
         n_ = tiling.n;
@@ -596,12 +596,9 @@ public:
         ldcOrig_ = tiling.ldcOrig;
         alpha_ = tiling.alpha;
         beta_ = tiling.beta;
-        tempGlobal_.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(tempAB),
-                                    static_cast<uint64_t>(ldcTemp_) * n_);
-        cOrigGlobal_.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(cOrig),
-                                     static_cast<uint64_t>(ldcOrig_) * n_);
-        cOutGlobal_.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(cOut),
-                                    static_cast<uint64_t>(ldcOrig_) * n_);
+        tempGlobal_.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(tempAB), static_cast<uint64_t>(ldcTemp_) * n_);
+        cOrigGlobal_.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(cOrig), static_cast<uint64_t>(ldcOrig_) * n_);
+        cOutGlobal_.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(cOut), static_cast<uint64_t>(ldcOrig_) * n_);
         pipe->InitBuffer(tempQue_, AB_BUF_NUM, AB_TILE_SIZE * sizeof(float));
         pipe->InitBuffer(outQue_, AB_BUF_NUM, AB_TILE_SIZE * sizeof(float));
         if constexpr (HAS_BETA) {
@@ -714,20 +711,20 @@ extern "C" __global__ __aicore__ void gemm3m_alpha_beta_kernel(
 // kernel_do implementations
 // ============================================================================
 
-void gemm3m_kernel_do(
-    uint32_t numBlocks, void* stream,
-    GM_ADDR a, GM_ADDR b,
-    GM_ADDR c, const Gemm3MTilingData& tilingData)
+aclError gemm3m_kernel_do(
+    uint32_t numBlocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, const Gemm3MTilingData& tilingData)
 {
-    gemm3m_kernel<<<numBlocks, nullptr, stream>>>(
-        a, b, c, tilingData);
+    // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    gemm3m_kernel<<<numBlocks, nullptr, stream>>>(a, b, c, tilingData);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void gemm3m_alpha_beta_do(
-    uint32_t numBlocks, void* stream,
-    GM_ADDR tempAB, GM_ADDR cOrig, GM_ADDR cOut,
-    const Gemm3MTilingData& abTilingData)
+aclError gemm3m_alpha_beta_do(
+    uint32_t numBlocks, void* stream, GM_ADDR tempAB, GM_ADDR cOrig, GM_ADDR cOut, const Gemm3MTilingData& abTilingData)
 {
-    gemm3m_alpha_beta_kernel<<<numBlocks, nullptr, stream>>>(
-        tempAB, cOrig, cOut, abTilingData);
+    // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    gemm3m_alpha_beta_kernel<<<numBlocks, nullptr, stream>>>(tempAB, cOrig, cOut, abTilingData);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

@@ -177,6 +177,16 @@ static AxpyExTilingData CalAxpyExTilingDataStrided(
     return tiling;
 }
 
+static void SetAxpyExAlphaTiling(AxpyExTilingData& tiling, const void* alpha, bool alphaIsDevice)
+{
+    tiling.alphaIsDevice = alphaIsDevice ? 1u : 0u;
+    if (!alphaIsDevice) {
+        tiling.alpha = *reinterpret_cast<const float*>(alpha);
+    } else {
+        tiling.alpha = 0.0f; // Kernel reads from GM when alphaIsDevice==1
+    }
+}
+
 static aclblasStatus_t LaunchAxpyExKernel(
     int n, int incx, int incy, uint32_t aivCoreNum, const void* alpha, bool alphaIsDevice, uint32_t xType, void* x,
     void* y, aclrtStream stream)
@@ -205,12 +215,7 @@ static aclblasStatus_t LaunchAxpyExKernel(
     }
 
     // Alpha Host/Device handling
-    tiling.alphaIsDevice = alphaIsDevice ? 1u : 0u;
-    if (!alphaIsDevice) {
-        tiling.alpha = *reinterpret_cast<const float*>(alpha);
-    } else {
-        tiling.alpha = 0.0f; // Kernel reads from GM when alphaIsDevice==1
-    }
+    SetAxpyExAlphaTiling(tiling, alpha, alphaIsDevice);
 
     OP_LOGD(
         "aclblasAxpyEx",
@@ -230,8 +235,12 @@ static aclblasStatus_t LaunchAxpyExKernel(
 
     void* alphaPtr = alphaIsDevice ? const_cast<void*>(alpha) : nullptr;
 
-    axpy_ex_kernel_do(
+    const aclError launchErr = axpy_ex_kernel_do(
         reinterpret_cast<uint8_t*>(x), reinterpret_cast<uint8_t*>(y), alphaPtr, tiling, numBlocks, stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasAxpyEx", "axpy_ex_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }

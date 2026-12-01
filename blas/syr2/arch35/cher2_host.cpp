@@ -19,17 +19,12 @@
 
 namespace {
 bool HasZeroStride(int incx, int incy) { return incx == 0 || incy == 0; }
-} // namespace
 
-extern "C" aclblasStatus_t aclblasCher2(
-    aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const aclblasComplex* alpha, const aclblasComplex* x,
-    int incx, const aclblasComplex* y, int incy, aclblasComplex* a, int lda)
+// The supplied negative-dimension case also has an invalid enum: reject the
+// dimension first. All structural checks precede either quick return.
+aclblasStatus_t ValidateCher2Args(
+    aclblasFillMode_t uplo, int n, const aclblasComplex* alpha, int incx, int incy, int lda)
 {
-    if (handle == nullptr) {
-        return ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
-    }
-    // The supplied negative-dimension case also has an invalid enum: reject
-    // the dimension first. All structural checks precede either quick return.
     if (n < 0) {
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
@@ -39,15 +34,40 @@ extern "C" aclblasStatus_t aclblasCher2(
     if (HasZeroStride(incx, incy) || incx == INT_MIN || incy == INT_MIN || lda < std::max(1, n) || alpha == nullptr) {
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (n == 0 || (alpha->real == 0.0f && alpha->imag == 0.0f)) {
-        return ACLBLAS_STATUS_SUCCESS;
-    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+aclblasStatus_t ValidateCher2Buffers(
+    int n, int lda, const aclblasComplex* x, const aclblasComplex* y, aclblasComplex* a)
+{
     if (x == nullptr || y == nullptr || a == nullptr) {
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     const uint64_t maxElements = std::numeric_limits<size_t>::max() / sizeof(aclblasComplex);
     if (static_cast<uint64_t>(n) * static_cast<uint64_t>(lda) > maxElements) {
         return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+} // namespace
+
+extern "C" aclblasStatus_t aclblasCher2(
+    aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const aclblasComplex* alpha, const aclblasComplex* x,
+    int incx, const aclblasComplex* y, int incy, aclblasComplex* a, int lda)
+{
+    if (handle == nullptr) {
+        return ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
+    }
+    const aclblasStatus_t argStatus = ValidateCher2Args(uplo, n, alpha, incx, incy, lda);
+    if (argStatus != ACLBLAS_STATUS_SUCCESS) {
+        return argStatus;
+    }
+    if (n == 0 || (alpha->real == 0.0f && alpha->imag == 0.0f)) {
+        return ACLBLAS_STATUS_SUCCESS;
+    }
+    const aclblasStatus_t bufferStatus = ValidateCher2Buffers(n, lda, x, y, a);
+    if (bufferStatus != ACLBLAS_STATUS_SUCCESS) {
+        return bufferStatus;
     }
     const uint32_t cores = GetAivCoreCount();
     if (cores == 0) {
@@ -66,9 +86,13 @@ extern "C" aclblasStatus_t aclblasCher2(
         incx,
         incy};
     auto launch = useAiv ? cher2_aiv_kernel_do : cher2_kernel_do;
-    launch(
+    const aclError launchErr = launch(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(y)), reinterpret_cast<uint8_t*>(a), tiling, blocks,
         handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCher2", "cher2 kernel launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }

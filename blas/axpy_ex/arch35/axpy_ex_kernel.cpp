@@ -302,7 +302,7 @@ extern "C" __global__ __aicore__ void axpy_ex_simt_kernel(GM_ADDR x, GM_ADDR y, 
     }
 }
 
-void axpy_ex_kernel_do(
+aclError axpy_ex_kernel_do(
     uint8_t* x, uint8_t* y, void* alpha, const AxpyExTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     auto aclStream = static_cast<aclrtStream>(stream);
@@ -310,9 +310,12 @@ void axpy_ex_kernel_do(
     GM_ADDR yGm = y;
     GM_ADDR alphaGm = static_cast<uint8_t*>(alpha);
 
+    // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (tiling.incx == 1 && tiling.incy == 1) {
         axpy_ex_aiv_kernel<<<numBlocks, nullptr, aclStream>>>(xGm, yGm, alphaGm, tiling);
     } else {
         axpy_ex_simt_kernel<<<numBlocks, nullptr, aclStream>>>(xGm, yGm, alphaGm, tiling);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

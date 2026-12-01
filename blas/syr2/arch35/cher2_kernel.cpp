@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
 #include "cann_ops_blas_common.h"
@@ -110,7 +111,10 @@ __global__ __aicore__ void cher2_kernel(GM_ADDR x, GM_ADDR y, GM_ADDR a, const C
     }
 }
 
-void cher2_kernel_do(uint8_t* x, uint8_t* y, uint8_t* a, const Cher2TilingData& t, uint32_t blocks, void* stream)
+aclError cher2_kernel_do(uint8_t* x, uint8_t* y, uint8_t* a, const Cher2TilingData& t, uint32_t blocks, void* stream)
 {
+    // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cher2_kernel<<<blocks, nullptr, stream>>>(x, y, a, t);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

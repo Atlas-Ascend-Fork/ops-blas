@@ -30,33 +30,44 @@ namespace {
 
 static constexpr uint32_t UB_X_COMPLEX_LIMIT = 8192U;
 
+// |inc| 按 64 位取绝对值：在有符号域内对 INT32_MIN 取负是 UB，先拓宽到无符号域再取负
+// （arch22 ssbmv 同款写法）。
+uint64_t AbsInc(int64_t inc) { return inc < 0 ? 0U - static_cast<uint64_t>(inc) : static_cast<uint64_t>(inc); }
+
 aclblasStatus_t ValidateChbmvParams(
     aclblasFillMode_t uplo, int n, int k, int lda, int incx, int incy, const aclblasComplex* alpha,
     const aclblasComplex* beta, const aclblasComplex* A, const aclblasComplex* x, const aclblasComplex* y)
 {
-    CHECK_RET(
-        uplo == ACLBLAS_UPPER || uplo == ACLBLAS_LOWER,
-        OP_LOGE("aclblasChbmv", "invalid uplo=%d", static_cast<int>(uplo));
-        return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(uplo == ACLBLAS_UPPER || uplo == ACLBLAS_LOWER,
+              OP_LOGE("aclblasChbmv", "invalid uplo=%d", static_cast<int>(uplo));
+              return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(k >= 0, OP_LOGE("aclblasChbmv", "invalid k=%d", k); return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        static_cast<int64_t>(lda) >= static_cast<int64_t>(k) + 1,
-        OP_LOGE("aclblasChbmv", "invalid lda=%d, k=%d", lda, k);
-        return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(incx != 0, OP_LOGE("aclblasChbmv", "incx must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(incy != 0, OP_LOGE("aclblasChbmv", "incy must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        alpha != nullptr && beta != nullptr,
-        OP_LOGE("aclblasChbmv", "alpha or beta must not be nullptr");
-        return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(static_cast<int64_t>(lda) >= static_cast<int64_t>(k) + 1,
+              OP_LOGE("aclblasChbmv", "invalid lda=%d, k=%d", lda, k);
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    // issue #1370: 对齐 arch22 chbmv 口径显式拒绝 INT32_MIN 步长（步长无合法使用场景）。
+    CHECK_RET(incx != 0 && incx != INT32_MIN, OP_LOGE("aclblasChbmv", "unsupported incx=%d", incx);
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(incy != 0 && incy != INT32_MIN, OP_LOGE("aclblasChbmv", "unsupported incy=%d", incy);
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(alpha != nullptr && beta != nullptr, OP_LOGE("aclblasChbmv", "alpha or beta must not be nullptr");
+              return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(A != nullptr, OP_LOGE("aclblasChbmv", "A must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(x != nullptr, OP_LOGE("aclblasChbmv", "x must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(y != nullptr, OP_LOGE("aclblasChbmv", "y must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
     const uint64_t maxElements = std::numeric_limits<size_t>::max() / sizeof(aclblasComplex);
-    CHECK_RET(
-        static_cast<uint64_t>(lda) * static_cast<uint64_t>(n) <= maxElements,
-        OP_LOGE("aclblasChbmv", "lda * n overflows");
-        return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(static_cast<uint64_t>(lda) * static_cast<uint64_t>(n) <= maxElements,
+              OP_LOGE("aclblasChbmv", "lda * n overflows");
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    // issue #1370: 跨度上限对齐 arch22 chbmv（INT32_MAX）：负步长自向量尾起排，
+    // (n-1)*|inc| 超出 int32 索引承载域时拒绝，双架构同输入同返回码。
+    // CHECK_RET 第一参数为合法条件（!cond 时进入 return_expr），对齐 arch22 chbmv 写法。
+    CHECK_RET(static_cast<uint64_t>(n - 1) * AbsInc(incx) <= static_cast<uint64_t>(INT32_MAX),
+              OP_LOGE("aclblasChbmv", "x span exceeds index range: n=%d, incx=%d", n, incx);
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(static_cast<uint64_t>(n - 1) * AbsInc(incy) <= static_cast<uint64_t>(INT32_MAX),
+              OP_LOGE("aclblasChbmv", "y span exceeds index range: n=%d, incy=%d", n, incy);
+              return ACLBLAS_STATUS_INVALID_VALUE);
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -70,11 +81,10 @@ ChbmvTilingData CalChbmvTilingData(
     if (useNumBlocks == 0U) {
         return tilingData;
     }
-    uint32_t rowsPerBlock =
-        static_cast<uint32_t>((static_cast<uint64_t>(n) + useNumBlocks - 1ULL) / useNumBlocks);
+    uint32_t rowsPerBlock = static_cast<uint32_t>((static_cast<uint64_t>(n) + useNumBlocks - 1ULL) / useNumBlocks);
     uint64_t band = static_cast<uint64_t>(std::min(k, n - 1));
-    uint64_t maxBlockXLen = std::min<uint64_t>(
-        static_cast<uint64_t>(n), static_cast<uint64_t>(rowsPerBlock) + 2ULL * band);
+    uint64_t maxBlockXLen =
+        std::min<uint64_t>(static_cast<uint64_t>(n), static_cast<uint64_t>(rowsPerBlock) + 2ULL * band);
     bool alphaZero = (alpha.real == 0.0f && alpha.imag == 0.0f);
     bool canUseUb = (incx == 1 && n >= 32 && !alphaZero && maxBlockXLen <= UB_X_COMPLEX_LIMIT);
 
@@ -83,8 +93,7 @@ ChbmvTilingData CalChbmvTilingData(
         uint32_t tpr = (k >= 256) ? 16U : (k >= 64 ? 8U : 4U);
         targetThreads = rowsPerBlock * tpr;
     }
-    tilingData.numThreads =
-        std::min(CeilAlign<uint32_t>(targetThreads, SIMT_MIN_THREAD_NUM), SIMT_MAX_THREAD_NUM);
+    tilingData.numThreads = std::min(CeilAlign<uint32_t>(targetThreads, SIMT_MIN_THREAD_NUM), SIMT_MAX_THREAD_NUM);
     tilingData.numBlocks = useNumBlocks;
     tilingData.rowsPerBlock = rowsPerBlock;
     tilingData.useUb = canUseUb ? 1U : 0U;
@@ -134,10 +143,13 @@ aclblasStatus_t aclblasChbmv(
 
     ChbmvTilingData tiling = CalChbmvTilingData(useNumBlocks, n, k, lda, uplo, *alpha, *beta, incx, incy);
 
-    chbmv_kernel_do(
+    const aclError launchErr = chbmv_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)),
-        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)),
-        reinterpret_cast<uint8_t*>(y), nullptr, useNumBlocks, tiling, useStream);
-
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(y), nullptr,
+        useNumBlocks, tiling, useStream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasChbmv", "chbmv_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }

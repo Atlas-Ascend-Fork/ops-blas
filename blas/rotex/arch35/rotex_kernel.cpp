@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <type_traits>
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
 #include "common/helper/kernel_constant.h"
@@ -28,12 +29,10 @@ constexpr uint32_t ROTEX_BUFFER_NUM = 1;
 // ==========================================================================
 template <typename XType>
 __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void RotExSimt(
-    uint32_t n, int64_t incx, int64_t incy, int64_t kx, int64_t ky,
-    float c, float s,
-    __gm__ XType* xGm, __gm__ XType* yGm)
+    uint32_t n, int64_t incx, int64_t incy, int64_t kx, int64_t ky, float c, float s, __gm__ XType* xGm,
+    __gm__ XType* yGm)
 {
-    for (uint32_t idx = blockIdx.x * blockDim.x + threadIdx.x;
-         idx < n; idx += gridDim.x * blockDim.x) {
+    for (uint32_t idx = blockIdx.x * blockDim.x + threadIdx.x; idx < n; idx += gridDim.x * blockDim.x) {
         int64_t xi = kx + static_cast<int64_t>(idx) * incx;
         int64_t yi = ky + static_cast<int64_t>(idx) * incy;
         float xVal = static_cast<float>(xGm[xi]);
@@ -54,8 +53,7 @@ template <typename XType>
 class RotExSimdKernelS {
 public:
     __aicore__ inline RotExSimdKernelS() {}
-    __aicore__ inline void Init(TPipe* pipe, GM_ADDR x, GM_ADDR y,
-                                 const RotExTilingData& t);
+    __aicore__ inline void Init(TPipe* pipe, GM_ADDR x, GM_ADDR y, const RotExTilingData& t);
     __aicore__ inline void Process();
 
 private:
@@ -87,8 +85,7 @@ private:
 };
 
 template <typename XType>
-__aicore__ inline void RotExSimdKernelS<XType>::Init(
-    TPipe* pipe, GM_ADDR x, GM_ADDR y, const RotExTilingData& t)
+__aicore__ inline void RotExSimdKernelS<XType>::Init(TPipe* pipe, GM_ADDR x, GM_ADDR y, const RotExTilingData& t)
 {
     pipe_ = pipe;
     cVal = t.cReal;
@@ -107,7 +104,8 @@ __aicore__ inline void RotExSimdKernelS<XType>::Init(
         startOffset += remain;
     }
     calCount = (perCore > 0) ? perCore : 0;
-    if (calCount == 0) return;
+    if (calCount == 0)
+        return;
 
     // 设置 GM 缓存
     xGM.SetGlobalBuffer(reinterpret_cast<__gm__ XType*>(x));
@@ -227,7 +225,8 @@ __aicore__ inline void RotExSimdKernelS<XType>::CopyOut(uint32_t offset, uint32_
 template <typename XType>
 __aicore__ inline void RotExSimdKernelS<XType>::Process()
 {
-    if (calCount == 0) return;
+    if (calCount == 0)
+        return;
 
     for (uint32_t i = 0; i < tileNum; i++) {
         uint32_t offset = i * tileSize;
@@ -276,35 +275,28 @@ extern "C" __global__ __aicore__ void rotex_kernel(GM_ADDR x, GM_ADDR y, RotExTi
 
         if (t.xType == DT_FLOAT) {
             asc_vf_call<RotExSimt<float>>(
-                dim3{t.nthreads, 1, 1},
-                static_cast<uint32_t>(t.n), static_cast<int64_t>(t.incx),
-                static_cast<int64_t>(t.incy), t.kx, t.ky,
-                cVal, sVal,
-                reinterpret_cast<__gm__ float*>(x),
+                dim3{t.nthreads, 1, 1}, static_cast<uint32_t>(t.n), static_cast<int64_t>(t.incx),
+                static_cast<int64_t>(t.incy), t.kx, t.ky, cVal, sVal, reinterpret_cast<__gm__ float*>(x),
                 reinterpret_cast<__gm__ float*>(y));
         } else if (t.xType == DT_FLOAT16) {
             asc_vf_call<RotExSimt<half>>(
-                dim3{t.nthreads, 1, 1},
-                static_cast<uint32_t>(t.n), static_cast<int64_t>(t.incx),
-                static_cast<int64_t>(t.incy), t.kx, t.ky,
-                cVal, sVal,
-                reinterpret_cast<__gm__ half*>(x),
+                dim3{t.nthreads, 1, 1}, static_cast<uint32_t>(t.n), static_cast<int64_t>(t.incx),
+                static_cast<int64_t>(t.incy), t.kx, t.ky, cVal, sVal, reinterpret_cast<__gm__ half*>(x),
                 reinterpret_cast<__gm__ half*>(y));
         } else {
             // xType = BF16
             asc_vf_call<RotExSimt<bfloat16_t>>(
-                dim3{t.nthreads, 1, 1},
-                static_cast<uint32_t>(t.n), static_cast<int64_t>(t.incx),
-                static_cast<int64_t>(t.incy), t.kx, t.ky,
-                cVal, sVal,
-                reinterpret_cast<__gm__ bfloat16_t*>(x),
+                dim3{t.nthreads, 1, 1}, static_cast<uint32_t>(t.n), static_cast<int64_t>(t.incx),
+                static_cast<int64_t>(t.incy), t.kx, t.ky, cVal, sVal, reinterpret_cast<__gm__ bfloat16_t*>(x),
                 reinterpret_cast<__gm__ bfloat16_t*>(y));
         }
     }
 }
 
-void rotex_kernel_do(GM_ADDR x, GM_ADDR y, const RotExTilingData& tilingData,
-                     uint32_t numBlocks, void* stream)
+aclError rotex_kernel_do(GM_ADDR x, GM_ADDR y, const RotExTilingData& tilingData, uint32_t numBlocks, void* stream)
 {
+    // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     rotex_kernel<<<numBlocks, nullptr, stream>>>(x, y, tilingData);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

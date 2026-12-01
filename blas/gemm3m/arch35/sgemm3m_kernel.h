@@ -16,6 +16,7 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "sgemm3m_tiling_data.h"
 
 #ifndef GM_ADDR
@@ -25,13 +26,10 @@
 // Cube kernel launcher: receives swapped tilingData (const ref, launch by value)
 // Sub-matrix pointers (a1/a2/a3, b1/b2/b3) are computed inside the kernel from
 // the merged A and B matrices.
-void gemm3m_kernel_do(
-    uint32_t numBlocks, void* stream,
-    GM_ADDR a, GM_ADDR b,
-    GM_ADDR c, const Gemm3MTilingData& tilingData);
+aclError gemm3m_kernel_do(
+    uint32_t numBlocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, const Gemm3MTilingData& tilingData);
 
 // Alpha/beta vector kernel launcher: receives unswapped abTilingData (const ref)
-void gemm3m_alpha_beta_do(
-    uint32_t numBlocks, void* stream,
-    GM_ADDR tempAB, GM_ADDR cOrig, GM_ADDR cOut,
+aclError gemm3m_alpha_beta_do(
+    uint32_t numBlocks, void* stream, GM_ADDR tempAB, GM_ADDR cOrig, GM_ADDR cOut,
     const Gemm3MTilingData& abTilingData);
