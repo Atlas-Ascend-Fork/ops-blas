@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <vector>
@@ -40,6 +41,30 @@ TEST_F(CtpmvArch22Test, NullHandle)
         aclblasCtpmv_npu(
             nullptr, CtpmvArch22Test::stream_, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 1, nullptr, nullptr, 1),
         ACLBLAS_STATUS_HANDLE_IS_NULLPTR);
+}
+
+// issue #1401: incx=INT32_MIN 必须在 host 校验被拒绝（取负有符号溢出 UB，ctpsv 同口径）；
+// 极大步长使 2*span 超 uint32 寻址域时必须返回 NOT_SUPPORTED（stpsv/ctpsv span 守卫同
+// 口径）。哑设备缓冲直调公开接口，绕过按 (n-1)*|inc|+1 生成 host 数据的 npu 包装路径；
+// 期望值写死，保证防护被移除时用例失败。
+TEST_F(CtpmvArch22Test, IncxInt32MinAndSpanGuard)
+{
+    void* dAp = nullptr;
+    void* dX = nullptr;
+    ASSERT_EQ(aclrtMalloc(&dAp, 64 * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dX, 16 * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    EXPECT_EQ(
+        aclblasCtpmv(
+            CtpmvArch22Test::handle_, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 4,
+            static_cast<const aclblasComplex*>(dAp), static_cast<aclblasComplex*>(dX), INT32_MIN),
+        ACLBLAS_STATUS_INVALID_VALUE);
+    EXPECT_EQ(
+        aclblasCtpmv(
+            CtpmvArch22Test::handle_, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 4,
+            static_cast<const aclblasComplex*>(dAp), static_cast<aclblasComplex*>(dX), 1431655765),
+        ACLBLAS_STATUS_NOT_SUPPORTED);
+    aclrtFree(dAp);
+    aclrtFree(dX);
 }
 
 INSTANTIATE_TEST_SUITE_P(

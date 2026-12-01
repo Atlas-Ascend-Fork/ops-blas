@@ -61,6 +61,16 @@ CtpmvPath SelectCtpmvPath(int n, int incx, aclblasFillMode_t uplo, aclblasOperat
     return CTPMV_PATH_COLUMN_PARTIALS;
 }
 
+// issue #1401: x 物理跨度 uint32 域守卫（ctpsv CtpsvSpanFeasible 同口径）：span =
+// 1+(n-1)*|incx| 个复数元素（每元素 2 float，int64 中间积防上溢）。kernel 按 float 粒度
+// uint32 寻址（2*span 上界），极大 |incx| 时乘积回绕 → 越界读写，host 前置拒绝。
+static bool CtpmvSpanFeasible(int n, int incx)
+{
+    const int64_t absIncx = (incx >= 0) ? static_cast<int64_t>(incx) : -static_cast<int64_t>(incx);
+    const int64_t span = (n <= 1) ? 1 : 1 + static_cast<int64_t>(n - 1) * absIncx;
+    return 2LL * span <= static_cast<int64_t>(UINT32_MAX);
+}
+
 aclblasStatus_t ValidateCtpmv(
     aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag, int n,
     const aclblasComplex* ap, aclblasComplex* x, int incx, bool& quickReturn)
@@ -81,6 +91,11 @@ aclblasStatus_t ValidateCtpmv(
     if (n < 0 || incx == 0) {
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
+    // issue #1401: incx == INT32_MIN 无合法使用场景（取负有符号溢出 UB，元素偏移越界），
+    // 对齐 ctpsv arch22 的显式拒绝口径。
+    if (incx == INT32_MIN) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
     if (static_cast<uint32_t>(n) > CTPMV_MAX_N) {
         return ACLBLAS_STATUS_NOT_SUPPORTED;
     }
@@ -90,6 +105,12 @@ aclblasStatus_t ValidateCtpmv(
     }
     if (ap == nullptr || x == nullptr) {
         return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    // issue #1401: kernel 以 uint32 float 粒度寻址 x（物理元素偏移 ×2）。span =
+    // 1+(n-1)*|incx| 个复数元素，2*span > UINT32_MAX 时寻址回绕/截断产生越界读写，
+    // host 前置拒绝（ctpsv span 守卫 / stpsv span 守卫同口径，能力域 NOT_SUPPORTED）。
+    if (!CtpmvSpanFeasible(n, incx)) {
+        return ACLBLAS_STATUS_NOT_SUPPORTED;
     }
     return ACLBLAS_STATUS_SUCCESS;
 }

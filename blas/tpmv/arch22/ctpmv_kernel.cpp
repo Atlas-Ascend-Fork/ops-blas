@@ -166,10 +166,14 @@ __aicore__ inline uint64_t LowerColumnBase(uint32_t n, uint32_t column)
     return static_cast<uint64_t>(column) * (2ULL * n - column + 1ULL) / 2ULL;
 }
 
-__aicore__ inline uint32_t XPhysicalPos(uint32_t logical, uint32_t n, int64_t incx)
+__aicore__ inline uint64_t XPhysicalPos(uint32_t logical, uint32_t n, int64_t incx)
 {
-    const uint32_t absIncx = incx >= 0 ? static_cast<uint32_t>(incx) : static_cast<uint32_t>(-incx);
-    return incx >= 0 ? logical * absIncx : (n - 1U - logical) * absIncx;
+    // issue #1401: 64-bit addressing domain. The |incx| negation and the (n-1)*|incx| product
+    // must stay wrap-free; host validation rejects incx == INT32_MIN and 2*span > UINT32_MAX
+    // inputs, so the float-granularity index derived from this offset always fits uint32.
+    const uint64_t absIncx = incx >= 0 ? static_cast<uint64_t>(incx) : static_cast<uint64_t>(-incx);
+    const uint64_t tail = incx >= 0 ? logical : static_cast<uint64_t>(n - 1U - logical);
+    return tail * absIncx;
 }
 
 __aicore__ inline uint64_t PackedIndex(uint32_t row, uint32_t column, uint32_t n, uint32_t uplo)
@@ -278,7 +282,7 @@ __aicore__ inline void CtpmvStrictComplexAxpy(
 __aicore__ inline void CtpmvStrictLoad(
     GlobalTensor<float> x, uint32_t logical, const CtpmvTilingData& tiling, float& real, float& imag)
 {
-    const uint32_t pos = XPhysicalPos(logical, tiling.n, tiling.incx) * FLOATS_PER_COMPLEX;
+    const uint32_t pos = static_cast<uint32_t>(XPhysicalPos(logical, tiling.n, tiling.incx) * FLOATS_PER_COMPLEX);
     real = x.GetValue(pos);
     imag = x.GetValue(pos + 1U);
 }
@@ -286,7 +290,7 @@ __aicore__ inline void CtpmvStrictLoad(
 __aicore__ inline void CtpmvStrictStore(
     GlobalTensor<float> x, uint32_t logical, const CtpmvTilingData& tiling, float real, float imag)
 {
-    const uint32_t pos = XPhysicalPos(logical, tiling.n, tiling.incx) * FLOATS_PER_COMPLEX;
+    const uint32_t pos = static_cast<uint32_t>(XPhysicalPos(logical, tiling.n, tiling.incx) * FLOATS_PER_COMPLEX);
     x.SetValue(pos, real);
     x.SetValue(pos + 1U, imag);
 }

@@ -236,7 +236,8 @@ aclblasStatus_t aclblasCtpmv(aclblasHandle_t handle, aclblasFillMode_t uplo, acl
 #### 约束说明
 
 - n >= 0（n = 0 为合法 no-op，直接返回成功）
-- incx != 0
+- incx != 0 且 incx 不可为 INT32_MIN（步长无合法使用场景，对齐 ctpsv 口径显式拒绝，issue #1401）
+- x 物理跨度须满足 2×(1+(n-1)×|incx|) <= UINT32_MAX（kernel 按 uint32 float 粒度寻址 x，超限返回 ACLBLAS_STATUS_NOT_SUPPORTED，issue #1401）
 - diag = ACLBLAS_UNIT 时不读取 AP 的对角位置（对角元素按 1 参与计算）
 - 接口在 `handle` 绑定的 stream 上异步提交清零、拷贝和计算，返回成功不表示 Device 计算已完成。读取或释放 `AP`、`x` 前须同步该 stream，并检查同步返回值。
 - 临时存储复用 handle 的 workspace，算子内不分配、不释放，也不隐式同步。连续调用须在同一 stream 上有序提交；跨 stream 共享数据须由调用方建立依赖。
