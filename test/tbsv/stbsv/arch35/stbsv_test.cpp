@@ -118,7 +118,7 @@ struct StbsvFixture {
             return;
         }
         if (xDev.has_value()) {
-            aclrtSynchronizeDevice();
+            ASSERT_EQ(aclrtSynchronizeDevice(), ACL_SUCCESS);
             xDev->copyToHost(xHost.data(), xSize * sizeof(float));
         }
         aclblasStbsv_cpu(handle, p.uplo, p.trans, p.diag, p.n, effK,
