@@ -165,8 +165,10 @@ private:
                 yr.SetValue(i, value.real);
                 yi.SetValue(i, value.imag);
             }
-            Sync<AscendC::HardEvent::S_V>();
         }
+        // xCache may be staged by scalar stores (CacheWords / wide-stride
+        // fallback); publish them to the vector pipe before the gathers read it.
+        Sync<AscendC::HardEvent::S_V>();
         AscendC::Duplicate(mr, 0.0f, ROWS);
         AscendC::Duplicate(mi, 0.0f, ROWS);
         AscendC::PipeBarrier<PIPE_V>();
