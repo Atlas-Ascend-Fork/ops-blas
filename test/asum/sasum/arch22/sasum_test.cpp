@@ -135,6 +135,30 @@ static int32_t RunSasumNegativeCases(aclblasHandle_t handle, float* xDevice, flo
     return 0;
 }
 
+static int32_t InitSasumRuntime(int32_t deviceId, aclblasHandle_t& handle, aclrtStream& stream)
+{
+    aclError initRet = aclInit(nullptr);
+    if (initRet != ACL_SUCCESS) {
+        LOG_PRINT("aclInit failed. ERROR: %d\n", initRet);
+        return initRet;
+    }
+    initRet = aclrtSetDevice(deviceId);
+    if (initRet != ACL_SUCCESS) {
+        LOG_PRINT("aclrtSetDevice failed. ERROR: %d\n", initRet);
+        return initRet;
+    }
+    auto ret = aclblasCreate(&handle);
+    CHECK_RET(ret == ACLBLAS_STATUS_SUCCESS, LOG_PRINT("aclblasCreate failed. ERROR: %d\n", ret); return ret);
+    initRet = aclrtCreateStream(&stream);
+    if (initRet != ACL_SUCCESS) {
+        LOG_PRINT("aclrtCreateStream failed. ERROR: %d\n", initRet);
+        return initRet;
+    }
+    ret = aclblasSetStream(handle, stream);
+    CHECK_RET(ret == ACLBLAS_STATUS_SUCCESS, LOG_PRINT("aclblasSetStream failed. ERROR: %d\n", ret); return ret);
+    return 0;
+}
+
 int32_t main(int32_t argc, char* argv[])
 {
     int32_t deviceId = 0;
@@ -147,17 +171,13 @@ int32_t main(int32_t argc, char* argv[])
     float result = 0.0f;
     float stridedResult = 0.0f;
 
-    aclInit(nullptr);
-    aclrtSetDevice(deviceId);
-
     aclblasHandle_t handle = nullptr;
-    auto ret = aclblasCreate(&handle);
-    CHECK_RET(ret == ACLBLAS_STATUS_SUCCESS, LOG_PRINT("aclblasCreate failed. ERROR: %d\n", ret); return ret);
-
     aclrtStream stream = nullptr;
-    aclrtCreateStream(&stream);
-    ret = aclblasSetStream(handle, stream);
-    CHECK_RET(ret == ACLBLAS_STATUS_SUCCESS, LOG_PRINT("aclblasSetStream failed. ERROR: %d\n", ret); return ret);
+    int32_t initStatus = InitSasumRuntime(deviceId, handle, stream);
+    if (initStatus != 0) {
+        return initStatus;
+    }
+    aclblasStatus_t ret = ACLBLAS_STATUS_SUCCESS;
 
     float* xDevice = nullptr;
     float* resultDevice = nullptr;
