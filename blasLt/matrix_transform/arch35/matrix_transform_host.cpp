@@ -572,7 +572,11 @@ inline aclblasStatus_t MatLaunch(
         matrix_transform_kernel_do(
             aDev, bDev, cDev, idxDev, idxADev, idxBDev, ndADev, ndBDev, codeA, codeB, codeC, delayoutTiling, numBlocks,
             stream);
-        aclrtSynchronizeStream(stream); // de-layout must finish before the main phase reads ND
+        // de-layout must finish before the main phase reads ND
+        if (aclrtSynchronizeStream(stream) != ACL_SUCCESS) {
+            MatFreeTransformWorkspaces(ws);
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
 
         // Rewrite the staged operand to a COL linear input read from its ND workspace; the main
         // phase then applies op=T over the logical ND matrix.
