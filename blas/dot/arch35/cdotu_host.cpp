@@ -84,12 +84,14 @@ static aclblasStatus_t ValidateCdotuParams(
     // Stride validation: incx/incy == 0 is illegal. cdotu aligns with Netlib semantics and
     // supports negative strides (a negative stride is a valid input, not a no-op), so the
     // generic ops-blas "incx<=0 is a no-op" convention (scalex/asum) does NOT apply here.
-    if (incx == 0) {
-        OP_LOGE("aclblasCdotu", "incx must not be zero");
+    // issue #1404: INT32_MIN has no legitimate use (negation is signed-overflow UB and the
+    // element offsets it produces address outside the vector), reject it like sdot arch35.
+    if (incx == 0 || incx == INT32_MIN) {
+        OP_LOGE("aclblasCdotu", "incx must not be zero or INT32_MIN");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (incy == 0) {
-        OP_LOGE("aclblasCdotu", "incy must not be zero");
+    if (incy == 0 || incy == INT32_MIN) {
+        OP_LOGE("aclblasCdotu", "incy must not be zero or INT32_MIN");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     // Align with the existing arch22 cdot: result must never be nullptr, even when n == 0

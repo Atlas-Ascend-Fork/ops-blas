@@ -49,7 +49,8 @@ aclblasStatus_t aclblasSaxpy(aclblasHandle_t handle, int n, const float* alpha, 
 
 - handle 为空时返回 ACLBLAS_STATUS_HANDLE_IS_NULLPTR；n <= 0 为合法 no-op（不访问 alpha/x/y，y 保持不变）
 - n > 0 时 alpha、x、y 均不可为空，incx、incy 不可为 0，否则返回 ACLBLAS_STATUS_INVALID_VALUE
-- **arch22（Atlas A2/A3）额外校验**：incx、incy 不可为 INT32_MIN，且 (n-1)×|incx| 或 (n-1)×|incy| 超出 INT32_MAX 时返回 ACLBLAS_STATUS_INVALID_VALUE；arch35（Ascend 950）实现目前仅拒绝 0，如需要两端行为一致可另行同步
+- **arch22（Atlas A2/A3）额外校验**：incx、incy 不可为 INT32_MIN，且 (n-1)×|incx| 或 (n-1)×|incy| 超出 INT32_MAX 时返回 ACLBLAS_STATUS_INVALID_VALUE
+- **arch35（Ascend 950）**：incx、incy 不可为 0 或 INT32_MIN，行为与 arch22 一致（issue #1405）
 - 支持正、负步长：负步长按 BLAS 语义从物理 span 尾端起算；alpha == 0 时 y 不变且不读取 x（对齐 Netlib saxpy.f）
 - alpha 为 Host 内存标量，由算子 Host 侧同步解引用后下发
 

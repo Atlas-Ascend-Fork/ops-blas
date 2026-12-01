@@ -33,6 +33,28 @@ TEST_F(CaxpyArch35Test, ZeroLengthDoesNotAccessVectors)
     EXPECT_EQ(aclblasCaxpy_npu(CaxpyArch35Test::handle_, 0, nullptr, nullptr, 0, nullptr, 0), ACLBLAS_STATUS_SUCCESS);
 }
 
+// issue #1405: INT32_MIN 步长必须在 host 校验被拒绝。哑设备缓冲直调公开接口，绕过按
+// (n-1)*|inc|+1 计算跨度生成 host 数据的路径；期望值写死 INVALID_VALUE，保证该校验被
+// 移除时用例失败。
+TEST_F(CaxpyArch35Test, IncxIncyInt32MinRejected)
+{
+    void* dX = nullptr;
+    void* dY = nullptr;
+    ASSERT_EQ(aclrtMalloc(&dX, 8 * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dY, 8 * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    aclblasComplex alpha{1.0f, 0.0f};
+    aclblasStatus_t incxRet = aclblasCaxpy(
+        CaxpyArch35Test::handle_, 8, &alpha, static_cast<const aclblasComplex*>(dX), INT32_MIN,
+        static_cast<aclblasComplex*>(dY), 1);
+    EXPECT_EQ(static_cast<int>(incxRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclblasStatus_t incyRet = aclblasCaxpy(
+        CaxpyArch35Test::handle_, 8, &alpha, static_cast<const aclblasComplex*>(dX), 1,
+        static_cast<aclblasComplex*>(dY), INT32_MIN);
+    EXPECT_EQ(static_cast<int>(incyRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclrtFree(dX);
+    aclrtFree(dY);
+}
+
 INSTANTIATE_TEST_SUITE_P(
     Caxpy, CaxpyArch35Test, ::testing::ValuesIn(GetCasesFromCsv<CaxpyParam>(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<CaxpyParam>);

@@ -54,7 +54,7 @@ aclblasStatus_t aclblasStrsv(aclblasHandle_t handle, aclblasFillMode_t uplo, acl
 - trans 必须为 ACLBLAS_OP_N、ACLBLAS_OP_T 或 ACLBLAS_OP_C
 - diag 必须为 ACLBLAS_NON_UNIT 或 ACLBLAS_UNIT
 - lda >= max(1, n)
-- incx != 0（可正可负）
+- incx != 0 且 incx 不可为 INT32_MIN（可正可负；INT32_MIN 步长无合法使用场景，issue #1406）
 - A、x 不可为 nullptr
 
 #### 调用示例

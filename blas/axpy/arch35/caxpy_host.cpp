@@ -29,8 +29,10 @@ aclblasStatus_t ValidateCaxpyParams(
         OP_LOGE("aclblasCaxpy", "alpha, x and y must not be nullptr when n is positive");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (incx == 0 || incy == 0) {
-        OP_LOGE("aclblasCaxpy", "incx and incy must not be zero, got incx=%d incy=%d", incx, incy);
+    // issue #1405: INT32_MIN has no legitimate use (negation is signed-overflow UB and the
+    // element offsets it produces address outside the vector), reject it like sdot arch35.
+    if (incx == 0 || incy == 0 || incx == INT32_MIN || incy == INT32_MIN) {
+        OP_LOGE("aclblasCaxpy", "incx and incy must not be zero or INT32_MIN, got incx=%d incy=%d", incx, incy);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     return ACLBLAS_STATUS_SUCCESS;

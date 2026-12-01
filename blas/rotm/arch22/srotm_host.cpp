@@ -62,7 +62,9 @@ static aclblasStatus_t CheckSrotmParams(
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     // 步长不能为 0，否则逻辑向量元素会重复映射到同一地址。
-    if (incx == 0 || incy == 0) {
+    // issue #1407: INT32_MIN 属非法步长（取负有符号溢出 UB，元素偏移越界），对齐同仓
+    // 已修口径（sdot arch35 等）显式拒绝；负步长本身仍是合法输入。
+    if (incx == 0 || incy == 0 || incx == INT32_MIN || incy == INT32_MIN) {
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     // 当前实现将 n 下发为 uint32_t，超出范围时拒绝继续执行。

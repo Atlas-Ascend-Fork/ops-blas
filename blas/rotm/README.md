@@ -47,5 +47,5 @@ aclblasStatus_t aclblasSrotm(aclblasHandle_t handle, int n, float *x, int incx, 
 #### 约束说明
 
 - n >= 0
-- incx != 0
-- incy != 0
+- incx != 0，incx 不可为 INT32_MIN（步长无合法使用场景，对齐同仓已修口径显式拒绝，issue #1407）
+- incy != 0，incy 不可为 INT32_MIN（同上）

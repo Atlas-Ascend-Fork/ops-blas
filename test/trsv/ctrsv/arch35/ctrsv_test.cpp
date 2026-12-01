@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
@@ -9,6 +9,7 @@
  */
 
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <iostream>
 #include <vector>
@@ -59,6 +60,23 @@ protected:
 };
 
 INSTANTIATE_TEST_SUITE_P(Ctrsv, CtrsvTest, ::testing::ValuesIn(Cases()), PrintCaseInfoString<CtrsvParam>);
+
+// issue #1406: INT32_MIN 步长必须在 host 校验被拒绝（int64 stride 算术下小 n 的跨度校验
+// 不拦截，仅新分支拒绝）。哑设备缓冲直调公开接口，期望值写死 INVALID_VALUE，保证该校验
+// 被移除时用例失败。
+TEST_F(CtrsvTest, IncxInt32MinRejected)
+{
+    void* dA = nullptr;
+    void* dX = nullptr;
+    ASSERT_EQ(aclrtMalloc(&dA, 4 * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dX, 4 * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    aclblasStatus_t minRet = aclblasCtrsv(
+        handle_, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 2, static_cast<const aclblasComplex*>(dA), 2,
+        static_cast<aclblasComplex*>(dX), INT32_MIN);
+    EXPECT_EQ(static_cast<int>(minRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclrtFree(dA);
+    aclrtFree(dX);
+}
 
 // Keep direct API checks under the same prefix used by ctrsv:ALL.
 class CtrsvDirectTest : public CtrsvTest {

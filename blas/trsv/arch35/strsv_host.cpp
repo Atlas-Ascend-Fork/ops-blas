@@ -42,7 +42,10 @@ static aclblasStatus_t ValidateTrsvParams(
     CHECK_RET(diag == ACLBLAS_NON_UNIT || diag == ACLBLAS_UNIT,
               OP_LOGE("aclblasStrsv", "invalid diag=%d", static_cast<int>(diag));
               return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(incx != 0, OP_LOGE("aclblasStrsv", "incx must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
+    // issue #1406: INT32_MIN 步长无合法使用场景（取负有符号溢出 UB，且 n=2 时下方
+    // int64 跨度守卫放行 2^31 而 kernel 按 uint32 寻址回绕），对齐 arch22 strsv 口径。
+    CHECK_RET(incx != 0 && incx != INT32_MIN, OP_LOGE("aclblasStrsv", "incx must not be zero or INT32_MIN");
+              return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(lda >= std::max<int>(1, n), OP_LOGE("aclblasStrsv", "invalid lda=%d, n=%d", lda, n);
               return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(A != nullptr, OP_LOGE("aclblasStrsv", "A must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);

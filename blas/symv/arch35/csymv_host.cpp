@@ -120,8 +120,10 @@ aclblasStatus_t ValidateFixedParams(
         OP_LOGE("aclblasCsymv", "invalid lda=%d, n=%d", lda, n);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (incx == 0 || incy == 0) {
-        OP_LOGE("aclblasCsymv", "incx and incy must not be zero");
+    // issue #1408: INT32_MIN has no legitimate use (negation is signed-overflow UB and the
+    // element offsets it produces address outside the vector), reject it like chemv arch35.
+    if (incx == 0 || incy == 0 || incx == INT32_MIN || incy == INT32_MIN) {
+        OP_LOGE("aclblasCsymv", "incx and incy must not be zero or INT32_MIN");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     if (alpha == nullptr || beta == nullptr) {
@@ -230,8 +232,8 @@ aclblasStatus_t BuildLaunchPlan(
     static_assert(UB_SIZE > regReduceOutputBytes);
     const bool hasRegReduceUb = tileCount <= (UB_SIZE - regReduceOutputBytes) / regReduceOutputBytes;
     constexpr uint32_t regPathMinN = 384U;
-    const bool useRegPath = fastPathCandidate && static_cast<uint32_t>(args.n) >= regPathMinN && hasRegWorkspace &&
-                            hasRegReduceUb;
+    const bool useRegPath =
+        fastPathCandidate && static_cast<uint32_t>(args.n) >= regPathMinN && hasRegWorkspace && hasRegReduceUb;
     if (useRegPath) {
         constexpr uint32_t rowTilesPerTask = 4U;
         const uint32_t tileCount32 = static_cast<uint32_t>(tileCount);
@@ -244,11 +246,10 @@ aclblasStatus_t BuildLaunchPlan(
         plan.numBlocks = std::min(taskCount, aivCoreNum);
     } else if (fastPathCandidate) {
         constexpr uint32_t cooperativeWarpsPerBlock = SIMT_MIN_THREAD_NUM / 32U;
-        plan.numBlocks = std::min(
-            CeilDiv<uint32_t>(static_cast<uint32_t>(args.n), cooperativeWarpsPerBlock), aivCoreNum);
-    } else {
         plan.numBlocks =
-            std::min(CeilDiv<uint32_t>(static_cast<uint32_t>(args.n), SIMT_MIN_THREAD_NUM), aivCoreNum);
+            std::min(CeilDiv<uint32_t>(static_cast<uint32_t>(args.n), cooperativeWarpsPerBlock), aivCoreNum);
+    } else {
+        plan.numBlocks = std::min(CeilDiv<uint32_t>(static_cast<uint32_t>(args.n), SIMT_MIN_THREAD_NUM), aivCoreNum);
     }
     plan.tiling =
         MakeTilingData(plan.numBlocks, args.n, args.lda, args.uplo, alphaSource, betaSource, args.incx, args.incy);

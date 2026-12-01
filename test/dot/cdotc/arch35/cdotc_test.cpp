@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <cstdint>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -96,6 +97,29 @@ TEST_F(CdotcArch35Test, ZeroLengthNullResult)
 {
     aclblasStatus_t ret = aclblasCdotc_npu(handle_, stream_, 0, nullptr, 1, nullptr, 1, nullptr);
     EXPECT_EQ(ret, ACLBLAS_STATUS_INVALID_VALUE);
+}
+
+// issue #1404: INT32_MIN 步长必须在 host 校验被拒绝。哑设备缓冲直调公开接口，绕过按
+// (n-1)*|inc|+1 分配的 npu 包装路径；期望值写死 INVALID_VALUE，保证该校验被移除时用例失败。
+TEST_F(CdotcArch35Test, IncxIncyInt32MinRejected)
+{
+    void* dX = nullptr;
+    void* dY = nullptr;
+    void* dResult = nullptr;
+    ASSERT_EQ(aclrtMalloc(&dX, 8 * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dY, 8 * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dResult, sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    aclblasStatus_t incxRet = aclblasCdotc(
+        handle_, 8, static_cast<const aclblasComplex*>(dX), INT32_MIN, static_cast<const aclblasComplex*>(dY), 1,
+        static_cast<aclblasComplex*>(dResult));
+    EXPECT_EQ(static_cast<int>(incxRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclblasStatus_t incyRet = aclblasCdotc(
+        handle_, 8, static_cast<const aclblasComplex*>(dX), 1, static_cast<const aclblasComplex*>(dY), INT32_MIN,
+        static_cast<aclblasComplex*>(dResult));
+    EXPECT_EQ(static_cast<int>(incyRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclrtFree(dX);
+    aclrtFree(dY);
+    aclrtFree(dResult);
 }
 
 INSTANTIATE_TEST_SUITE_P(

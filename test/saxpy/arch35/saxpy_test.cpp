@@ -61,6 +61,25 @@ TEST_F(SaxpyArch35Test, AlphaZeroQuickReturnKeepsYUntouched)
     }
 }
 
+// issue #1405: INT32_MIN 步长必须在 host 校验被拒绝。哑设备缓冲直调公开接口，绕过按
+// (n-1)*|inc|+1 分配的 npu 包装路径；期望值写死 INVALID_VALUE，保证该校验被移除时用例失败。
+TEST_F(SaxpyArch35Test, IncxIncyInt32MinRejected)
+{
+    void* dX = nullptr;
+    void* dY = nullptr;
+    ASSERT_EQ(aclrtMalloc(&dX, 8 * sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dY, 8 * sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    float alpha = 1.0f;
+    aclblasStatus_t incxRet = aclblasSaxpy(
+        SaxpyArch35Test::handle_, 8, &alpha, static_cast<float*>(dX), INT32_MIN, static_cast<float*>(dY), 1);
+    EXPECT_EQ(static_cast<int>(incxRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclblasStatus_t incyRet = aclblasSaxpy(
+        SaxpyArch35Test::handle_, 8, &alpha, static_cast<float*>(dX), 1, static_cast<float*>(dY), INT32_MIN);
+    EXPECT_EQ(static_cast<int>(incyRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclrtFree(dX);
+    aclrtFree(dY);
+}
+
 INSTANTIATE_TEST_SUITE_P(
     Saxpy, SaxpyArch35Test, ::testing::ValuesIn(GetCasesFromCsv<SaxpyParam>(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<SaxpyParam>);

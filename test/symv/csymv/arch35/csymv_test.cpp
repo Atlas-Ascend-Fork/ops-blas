@@ -364,6 +364,32 @@ TEST_F(CsymvArch35Test, BetaOnePreservesInfiniteY)
     EXPECT_FLOAT_EQ(npuY.imag, 2.0f);
 }
 
+// issue #1408: INT32_MIN 步长必须在 host 校验被拒绝。哑设备缓冲直调公开接口，绕过按
+// StorageLength((n-1)*|inc|+1) 生成 host 数据的路径；期望值写死 INVALID_VALUE，保证
+// 该校验被移除时用例失败。
+TEST_F(CsymvArch35Test, IncxIncyInt32MinRejected)
+{
+    void* dA = nullptr;
+    void* dX = nullptr;
+    void* dY = nullptr;
+    ASSERT_EQ(aclrtMalloc(&dA, 64 * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dX, 8 * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dY, 8 * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    const aclblasComplex alpha{1.0f, 0.0f};
+    const aclblasComplex beta{0.0f, 0.0f};
+    aclblasStatus_t incxRet = aclblasCsymv(
+        handle_, ACLBLAS_UPPER, 8, &alpha, static_cast<const aclblasComplex*>(dA), 8,
+        static_cast<const aclblasComplex*>(dX), INT32_MIN, &beta, static_cast<aclblasComplex*>(dY), 1);
+    EXPECT_EQ(static_cast<int>(incxRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclblasStatus_t incyRet = aclblasCsymv(
+        handle_, ACLBLAS_UPPER, 8, &alpha, static_cast<const aclblasComplex*>(dA), 8,
+        static_cast<const aclblasComplex*>(dX), 1, &beta, static_cast<aclblasComplex*>(dY), INT32_MIN);
+    EXPECT_EQ(static_cast<int>(incyRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclrtFree(dA);
+    aclrtFree(dX);
+    aclrtFree(dY);
+}
+
 INSTANTIATE_TEST_SUITE_P(
     Csymv, CsymvArch35Test, ::testing::ValuesIn(LoadCsymvCases(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<CsymvParam>);
@@ -393,7 +419,6 @@ TEST_P(CsymvArch35Test, CsvDriven)
     } catch (const std::bad_alloc&) {
         GTEST_SKIP() << "Host allocation exceeds available memory";
     }
-
     const aclblasComplex* alpha = param.nullAlpha ? nullptr : &param.alpha;
     const aclblasComplex* beta = param.nullBeta ? nullptr : &param.beta;
     const aclblasComplex* A = data.A.empty() ? nullptr : data.A.data();

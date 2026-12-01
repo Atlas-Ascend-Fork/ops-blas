@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <cstdint>
 #include <vector>
 
 #include "verify.h"
@@ -36,7 +37,7 @@ TEST_F(CdotuArch35Test, MisalignedBase)
     void* raw = nullptr;
     ASSERT_EQ(aclrtMalloc(&raw, (n + 1) * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
     auto* base = static_cast<aclblasComplex*>(raw);
-    aclblasComplex* misX = base + 1;  // 8B-aligned, not 16B-aligned
+    aclblasComplex* misX = base + 1; // 8B-aligned, not 16B-aligned
     aclblasComplex* y = base;
 
     aclblasStatus_t ret = aclblasCdotu(CdotuArch35Test::handle_, n, misX, 1, y, 1, base);
@@ -49,14 +50,34 @@ TEST_F(CdotuArch35Test, MisalignedBase)
     aclrtFree(raw);
 }
 
+// issue #1404: INT32_MIN 步长必须在 host 校验被拒绝。哑设备缓冲直调公开接口，绕过按
+// (n-1)*|inc|+1 分配的 npu 包装路径；期望值写死 INVALID_VALUE，保证该校验被移除时用例失败。
+TEST_F(CdotuArch35Test, IncxIncyInt32MinRejected)
+{
+    void* dX = nullptr;
+    void* dY = nullptr;
+    void* dResult = nullptr;
+    ASSERT_EQ(aclrtMalloc(&dX, 8 * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dY, 8 * sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dResult, sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    aclblasStatus_t incxRet = aclblasCdotu(
+        CdotuArch35Test::handle_, 8, static_cast<const aclblasComplex*>(dX), INT32_MIN,
+        static_cast<const aclblasComplex*>(dY), 1, static_cast<aclblasComplex*>(dResult));
+    EXPECT_EQ(static_cast<int>(incxRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclblasStatus_t incyRet = aclblasCdotu(
+        CdotuArch35Test::handle_, 8, static_cast<const aclblasComplex*>(dX), 1, static_cast<const aclblasComplex*>(dY),
+        INT32_MIN, static_cast<aclblasComplex*>(dResult));
+    EXPECT_EQ(static_cast<int>(incyRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclrtFree(dX);
+    aclrtFree(dY);
+    aclrtFree(dResult);
+}
+
 INSTANTIATE_TEST_SUITE_P(
     Cdotu, CdotuArch35Test, ::testing::ValuesIn(GetCasesFromCsv<CdotuParam>(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<CdotuParam>);
 
-static bool IsSpecialScalar(float v)
-{
-    return std::isinf(v) || std::isnan(v);
-}
+static bool IsSpecialScalar(float v) { return std::isinf(v) || std::isnan(v); }
 
 static void VerifyCdotuScalar(float outVal, float goldVal, const std::string& tag)
 {
@@ -98,8 +119,8 @@ TEST_P(CdotuArch35Test, CsvDriven)
     // single-call to avoid 105 repeated executions slowing the precision regression.
     const bool perfCase = (p.caseName.rfind("TC_PF_", 0) == 0);
     float kernelMs = 0.0f;
-    aclblasStatus_t ret = aclblasCdotu_npu(CdotuArch35Test::handle_, p.n, xPtr, p.incx, yPtr, p.incy, resultPtr,
-                                           perfCase ? &kernelMs : nullptr);
+    aclblasStatus_t ret = aclblasCdotu_npu(
+        CdotuArch35Test::handle_, p.n, xPtr, p.incx, yPtr, p.incy, resultPtr, perfCase ? &kernelMs : nullptr);
     if (perfCase) {
         printf("[CDOTU_KERNEL_MS] %s %.6f\n", p.caseName.c_str(), kernelMs);
     }

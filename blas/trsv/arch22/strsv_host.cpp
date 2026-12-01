@@ -75,7 +75,7 @@ static bool HasStrsvSpanOverflow(int n, int lda, int incx)
 }
 
 // issue #1098: kernel 侧按 BUFFER_NUM × n × sizeof(float) 字节申请 UB
-//（strsv_kernel.cpp UB_SIZE=192KB），n 超过 24572 时 InitBuffer 触发设备侧失败。
+// （strsv_kernel.cpp UB_SIZE=192KB），n 超过 24572 时 InitBuffer 触发设备侧失败。
 // host 侧提前拒绝，返回参数错误而非执行期错误。
 static bool HasStrsvUbOverflow(int n)
 {
@@ -115,8 +115,10 @@ static aclblasStatus_t ValidateStrsvParams(
             static_cast<int>(diag));
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (incx == 0) {
-        OP_LOGE("aclblasStrsv", "incx must not be zero");
+    // issue #1406: INT32_MIN is an illegal stride (negation is signed-overflow UB, and the
+    // n==2 span slips through the uint32 extent check), reject it like the trsv family guard.
+    if (incx == 0 || incx == INT32_MIN) {
+        OP_LOGE("aclblasStrsv", "incx must not be zero or INT32_MIN");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     if (lda < std::max(1, n)) {

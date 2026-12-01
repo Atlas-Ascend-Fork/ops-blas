@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <cstdint>
 #include <vector>
 
 #include "verify.h"
@@ -33,6 +34,23 @@ TEST_F(TrsvArch22Test, NullHandle)
         nullptr, ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 5, static_cast<const float*>(aDev.ptr()), 5,
         static_cast<float*>(xDev.ptr()), 1);
     EXPECT_EQ(ret, ACLBLAS_STATUS_HANDLE_IS_NULLPTR);
+}
+
+// issue #1406: INT32_MIN 步长必须在 host 校验被拒绝（n=2 时 uint32 跨度校验不拦截，
+// 仅新分支拒绝）。哑设备缓冲直调公开接口，期望值写死 INVALID_VALUE，保证该校验被
+// 移除时用例失败。
+TEST_F(TrsvArch22Test, IncxInt32MinRejected)
+{
+    void* dA = nullptr;
+    void* dX = nullptr;
+    ASSERT_EQ(aclrtMalloc(&dA, 4 * sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dX, 4 * sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    aclblasStatus_t minRet = aclblasStrsv(
+        TrsvArch22Test::handle_, ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 2, static_cast<const float*>(dA), 2,
+        static_cast<float*>(dX), INT32_MIN);
+    EXPECT_EQ(static_cast<int>(minRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclrtFree(dA);
+    aclrtFree(dX);
 }
 
 INSTANTIATE_TEST_SUITE_P(

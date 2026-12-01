@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <cstdint>
 #include <vector>
 
 #include "verify.h"
@@ -50,6 +51,30 @@ TEST_F(SrotmArch22Test, DeviceParam)
         ASSERT_EQ(devX[i], hostX[i]) << "device-param x mismatch at " << i;
         ASSERT_EQ(devY[i], hostY[i]) << "device-param y mismatch at " << i;
     }
+}
+
+// issue #1407: INT32_MIN 步长必须在 host 校验被拒绝。哑设备缓冲直调公开接口（param 为
+// device 指针，校验在 param 解析前返回），期望值写死 INVALID_VALUE，保证该校验被移除时
+// 用例失败。
+TEST_F(SrotmArch22Test, IncxIncyInt32MinRejected)
+{
+    void* dX = nullptr;
+    void* dY = nullptr;
+    void* dParam = nullptr;
+    ASSERT_EQ(aclrtMalloc(&dX, 8 * sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dY, 8 * sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dParam, 5 * sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    aclblasStatus_t incxRet = aclblasSrotm(
+        SrotmArch22Test::handle_, 8, static_cast<float*>(dX), INT32_MIN, static_cast<float*>(dY), 1,
+        static_cast<const float*>(dParam));
+    EXPECT_EQ(static_cast<int>(incxRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclblasStatus_t incyRet = aclblasSrotm(
+        SrotmArch22Test::handle_, 8, static_cast<float*>(dX), 1, static_cast<float*>(dY), INT32_MIN,
+        static_cast<const float*>(dParam));
+    EXPECT_EQ(static_cast<int>(incyRet), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclrtFree(dX);
+    aclrtFree(dY);
+    aclrtFree(dParam);
 }
 
 INSTANTIATE_TEST_SUITE_P(

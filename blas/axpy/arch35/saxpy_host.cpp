@@ -31,12 +31,14 @@ static aclblasStatus_t ValidateSaxpyParams(const float* alpha, const float* x, i
         OP_LOGE("aclblasSaxpy", "y must not be nullptr");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (incx == 0) {
-        OP_LOGE("aclblasSaxpy", "incx must not be zero, got %d", incx);
+    // issue #1405: INT32_MIN has no legitimate use (negation is signed-overflow UB and the
+    // element offsets it produces address outside the vector), reject it like sdot arch35.
+    if (incx == 0 || incx == INT32_MIN) {
+        OP_LOGE("aclblasSaxpy", "incx must not be zero or INT32_MIN, got %d", incx);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (incy == 0) {
-        OP_LOGE("aclblasSaxpy", "incy must not be zero, got %d", incy);
+    if (incy == 0 || incy == INT32_MIN) {
+        OP_LOGE("aclblasSaxpy", "incy must not be zero or INT32_MIN, got %d", incy);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     return ACLBLAS_STATUS_SUCCESS;

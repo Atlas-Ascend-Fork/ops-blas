@@ -33,12 +33,14 @@ static uint32_t AlignWorkspace(uint32_t value)
 static aclblasStatus_t ValidateCdotcParams(
     int incx, int incy, const aclblasComplex* x, const aclblasComplex* y, const aclblasComplex* result)
 {
-    if (incx == 0) {
-        OP_LOGE("aclblasCdotc", "incx must not be zero");
+    // issue #1404: INT32_MIN has no legitimate use (negation is signed-overflow UB and the
+    // element offsets it produces address outside the vector), reject it like sdot arch35.
+    if (incx == 0 || incx == INT32_MIN) {
+        OP_LOGE("aclblasCdotc", "incx must not be zero or INT32_MIN");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (incy == 0) {
-        OP_LOGE("aclblasCdotc", "incy must not be zero");
+    if (incy == 0 || incy == INT32_MIN) {
+        OP_LOGE("aclblasCdotc", "incy must not be zero or INT32_MIN");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     CHECK_RET(x != nullptr, OP_LOGE("aclblasCdotc", "x must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);

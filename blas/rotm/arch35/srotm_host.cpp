@@ -103,8 +103,10 @@ aclblasStatus_t aclblasSrotm(aclblasHandle_t handle, int n, float* x, int incx, 
         OP_LOGE("aclblasSrotm", "input pointers contain a nullptr");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (incx == 0 || incy == 0) {
-        OP_LOGE("aclblasSrotm", "incx or incy is 0");
+    // issue #1407: INT32_MIN has no legitimate use (negation is signed-overflow UB and the
+    // element offsets it produces address outside the vector), reject it like sdot arch35.
+    if (incx == 0 || incy == 0 || incx == INT32_MIN || incy == INT32_MIN) {
+        OP_LOGE("aclblasSrotm", "incx or incy is 0 or INT32_MIN");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
 
