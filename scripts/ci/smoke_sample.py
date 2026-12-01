@@ -57,8 +57,8 @@ def is_negative(row):
 
 def group_prefix(case_name):
     # TC_EX_001 -> TC_EX；Ssymm_Basic_12 -> Ssymm_Basic
-    idx = case_name.rfind("_")
-    return case_name[:idx] if idx > 0 else case_name
+    prefix, _, suffix = case_name.rpartition("_")
+    return prefix if prefix and suffix.isascii() and suffix.isdigit() else case_name
 
 
 def sample_group(names):

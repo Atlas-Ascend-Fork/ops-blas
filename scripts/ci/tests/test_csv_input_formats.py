@@ -139,6 +139,14 @@ int main(int argc, char** argv) {
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, "sample:" + ",".join(expected) + ";")
 
+    def test_descriptive_suffixes_remain_distinct_smoke_cases(self):
+        names = ["layout_" + chr(ord("a") + i) for i in range(16)]
+        self.write_status_cases(["SUCCESS"], [(name, "SUCCESS") for name in names])
+        result = self.run_sampler()
+        expected = sorted(names + [f"positive_{i:03d}" for i in (0, 5, 10, 15)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "sample:" + ",".join(expected) + ";")
+
     def test_native_csv_failures_are_nonfatal_but_fail_the_reader(self):
         cases = (
             ("broken", "malformed csv row (fields=1, header=2)", ["after"]),
