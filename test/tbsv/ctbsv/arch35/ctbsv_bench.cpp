@@ -297,19 +297,23 @@ int main(int argc, char** argv)
     BenchOpts opts;
     ParseArgs(argc, argv, opts);
 
-    aclInit(nullptr);
-    aclrtSetDevice(0);
+    if (aclInit(nullptr) != ACL_SUCCESS || aclrtSetDevice(0) != ACL_SUCCESS) {
+        return 1;
+    }
     aclblasHandle_t handle = nullptr;
-    aclblasCreate(&handle);
     aclrtStream stream = nullptr;
-    aclrtCreateStream(&stream);
-    aclblasSetStream(handle, stream);
-
-    const int fail = RunCases(handle, stream, opts);
-
-    aclrtDestroyStream(stream);
-    aclblasDestroy(handle);
-    aclrtResetDevice(0);
-    aclFinalize();
+    int fail = 1;
+    if (aclblasCreate(&handle) == ACLBLAS_STATUS_SUCCESS && aclrtCreateStream(&stream) == ACL_SUCCESS &&
+        aclblasSetStream(handle, stream) == ACLBLAS_STATUS_SUCCESS) {
+        fail = RunCases(handle, stream, opts);
+    }
+    if (stream != nullptr) {
+        (void)aclrtDestroyStream(stream);
+    }
+    if (handle != nullptr) {
+        (void)aclblasDestroy(handle);
+    }
+    (void)aclrtResetDevice(0);
+    (void)aclFinalize();
     return fail == 0 ? 0 : 1;
 }
