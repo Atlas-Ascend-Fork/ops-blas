@@ -27,10 +27,11 @@ C[i] = alpha * op(A[i]) * op(B[i]) + beta * C[i],  for i ∈ [0, batchCount - 1]
 #### 产品支持情况
 
 - Ascend 950PR / Ascend 950DT：支持
-- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：不支持
-- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：不支持
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持
+- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持
 
 > Ascend 950PR/Ascend 950DT 上的 sgemmBatched 依赖 CANN asc-devkit >= 9.1（`ASC_DEVKIT_MAJOR >= 9 && ASC_DEVKIT_MINOR >= 1`），低于该版本时编译与运行将跳过此算子。
+> Atlas A2/A3 架构（`arch22`）实现位于 `blas/gemm_batched/arch22/`，依赖 CANN >= 9.1.0。
 
 #### 函数原型
 
@@ -365,10 +366,11 @@ aclFinalize();
 
 - Ascend 950PR：支持
 - Ascend 950DT：不支持
-- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：不支持
-- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：不支持
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持
+- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持
 
 > Ascend 950PR 上的 hgemmBatched 依赖 CANN asc-devkit >= 9.1（`ASC_DEVKIT_MAJOR > 9 || (ASC_DEVKIT_MAJOR == 9 && ASC_DEVKIT_MINOR > 0)`），低于该版本时编译与运行将跳过此算子。
+> Atlas A2/A3 架构（`arch22`）实现位于 `blas/gemm_batched/arch22/`，依赖 CANN >= 9.1.0。
 > 该接口对齐 cuBLAS `cublasHgemmBatched` 参数序列，与其他产品线共用同一 API，不定义产品线私有平行接口。
 
 #### 函数原型

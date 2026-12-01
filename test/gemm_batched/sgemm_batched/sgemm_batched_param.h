@@ -8,11 +8,11 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#ifndef SGEMM_BATCHED_PARAM_H
-#define SGEMM_BATCHED_PARAM_H
+#pragma once
 
-#include <string>
 #include <algorithm>
+#include <string>
+
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
 #include "csv_loader.h"
@@ -28,17 +28,27 @@ inline int sgemmBatchedPhysCols(int logicalRows, int logicalCols, aclblasOperati
     return (trans == ACLBLAS_OP_N) ? logicalCols : logicalRows;
 }
 
-#define SGEMM_BATCHED_SIGNATURE(name) \
-    aclblasStatus_t name( \
-        aclblasHandle_t handle, \
-        aclblasOperation_t transA, aclblasOperation_t transB, \
-        int m, int n, int k, \
-        const float* alpha, \
-        const float* const Aarray[], int lda, \
-        const float* const Barray[], int ldb, \
-        const float* beta, \
-        float* const Carray[], int ldc, \
-        int batchCount)
+inline bool sgemmBatchedIsNullToken(const std::string& token)
+{
+    return token == "null" || token == "NULL" || token == "nullptr";
+}
+
+inline std::string sgemmBatchedReadCol(
+    const csv_map& map, const char* primary, const char* fallback, const std::string& defVal)
+{
+    const std::string v = ReadMap(map, primary, "");
+    if (!v.empty()) {
+        return v;
+    }
+    const std::string f = ReadMap(map, fallback, "");
+    return f.empty() ? defVal : f;
+}
+
+#define SGEMM_BATCHED_SIGNATURE(name)                                                                      \
+    aclblasStatus_t name(                                                                                  \
+        aclblasHandle_t handle, aclblasOperation_t transA, aclblasOperation_t transB, int m, int n, int k, \
+        const float* alpha, const float* const Aarray[], int lda, const float* const Barray[], int ldb,    \
+        const float* beta, float* const Carray[], int ldc, int batchCount)
 
 struct SgemmBatchedParam : public BlasTestParamBase {
     aclblasOperation_t transA = ACLBLAS_OP_N;
@@ -61,34 +71,45 @@ struct SgemmBatchedParam : public BlasTestParamBase {
     bool barrayNull = false;
     bool carrayNull = false;
 
-    SgemmBatchedParam(const csv_map& map) : BlasTestParamBase(map)
+    explicit SgemmBatchedParam(const csv_map& map) : BlasTestParamBase(map)
     {
         transA = parseOpTrans(ReadMap(map, "transA", "N"));
         transB = parseOpTrans(ReadMap(map, "transB", "N"));
         m = parseInt(ReadMap(map, "m", "0"));
         n = parseInt(ReadMap(map, "n", "0"));
         k = parseInt(ReadMap(map, "k", "0"));
-        alpha = parseFloat(ReadMap(map, "alpha", "1.0"));
-        beta  = parseFloat(ReadMap(map, "beta", "0.0"));
+        InitScalarsAndLds(map);
+        InitFillAndNullFlags(map);
+    }
 
-        int physRowsA = sgemmBatchedPhysRows(m, k, transA);
-        lda = parseInt(ReadMap(map, "lda", std::to_string(std::max(1, physRowsA))));
-        int physRowsB = sgemmBatchedPhysRows(k, n, transB);
-        ldb = parseInt(ReadMap(map, "ldb", std::to_string(std::max(1, physRowsB))));
-        ldc = parseInt(ReadMap(map, "ldc", std::to_string(std::max(1, m))));
+    void InitScalarsAndLds(const csv_map& map)
+    {
+        const std::string aStr = ReadMap(map, "alpha", "1.0");
+        const std::string bStr = ReadMap(map, "beta", "0.0");
+        alphaNull = sgemmBatchedIsNullToken(aStr) || (ReadMap(map, "alpha_null", "false") == "true");
+        betaNull = sgemmBatchedIsNullToken(bStr) || (ReadMap(map, "beta_null", "false") == "true");
+        alpha = sgemmBatchedIsNullToken(aStr) ? 0.0f : parseFloat(aStr, 1.0f);
+        beta = sgemmBatchedIsNullToken(bStr) ? 0.0f : parseFloat(bStr, 0.0f);
 
+        const int defLda = std::max(1, sgemmBatchedPhysRows(m, k, transA));
+        const int defLdb = std::max(1, sgemmBatchedPhysRows(k, n, transB));
+        const int defLdc = std::max(1, m);
+        const std::string ldaStr = ReadMap(map, "lda", "");
+        const std::string ldbStr = ReadMap(map, "ldb", "");
+        const std::string ldcStr = ReadMap(map, "ldc", "");
+        lda = ldaStr.empty() ? defLda : parseInt(ldaStr);
+        ldb = ldbStr.empty() ? defLdb : parseInt(ldbStr);
+        ldc = ldcStr.empty() ? defLdc : parseInt(ldcStr);
         batchCount = parseInt(ReadMap(map, "batchCount", "1"));
+    }
 
-        aFill = parseFill(ReadMap(map, "a_fill", "RANDOM"));
-        bFill = parseFill(ReadMap(map, "b_fill", "RANDOM"));
-        cFill = parseFill(ReadMap(map, "c_fill", "VALUE_NORM_0"));
-
-        alphaNull = (ReadMap(map, "alpha_null", "false") == "true");
-        betaNull  = (ReadMap(map, "beta_null", "false") == "true");
-        aarrayNull = (ReadMap(map, "aarray_null", "false") == "true");
-        barrayNull = (ReadMap(map, "barray_null", "false") == "true");
-        carrayNull = (ReadMap(map, "carray_null", "false") == "true");
+    void InitFillAndNullFlags(const csv_map& map)
+    {
+        aFill = parseFill(sgemmBatchedReadCol(map, "a_fill", "aarray_fill", "RANDOM"));
+        bFill = parseFill(sgemmBatchedReadCol(map, "b_fill", "barray_fill", "RANDOM"));
+        cFill = parseFill(sgemmBatchedReadCol(map, "c_fill", "carray_fill", "VALUE_NORM_0"));
+        aarrayNull = (ReadMap(map, "aarray_null", "false") == "true") || (aFill.method == BlasFillMode::M_NULLPTR);
+        barrayNull = (ReadMap(map, "barray_null", "false") == "true") || (bFill.method == BlasFillMode::M_NULLPTR);
+        carrayNull = (ReadMap(map, "carray_null", "false") == "true") || (cFill.method == BlasFillMode::M_NULLPTR);
     }
 };
-
-#endif // SGEMM_BATCHED_PARAM_H
