@@ -413,7 +413,9 @@ static inline double CsymmPerfSampleLoop(
             }
         }
         if (pfEventPoll) {
-            aclrtRecordEvent(pollEvt, stream);
+            if (aclrtRecordEvent(pollEvt, stream) != ACL_SUCCESS) {
+                return -1.0;
+            }
             aclrtEventStatus evtStatus = ACL_EVENT_STATUS_NOT_READY;
             while (evtStatus != ACL_EVENT_STATUS_COMPLETE) {
 #if defined(__x86_64__) || defined(__i386__)
