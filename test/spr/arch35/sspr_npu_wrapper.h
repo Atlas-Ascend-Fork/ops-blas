@@ -16,6 +16,7 @@
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
+#include "../spr_npu_wrapper_common.h"
 
 // NPU wrapper for aclblasSspr — same signature as the API.
 // For n <= 0 or null handle, passes through directly to hit host-side
@@ -23,13 +24,7 @@
 // Otherwise, allocates device memory, copies H2D, invokes kernel,
 // synchronises, copies D2H, and frees.
 inline aclblasStatus_t aclblasSspr_npu(
-    aclblasHandle_t handle,
-    aclblasFillMode_t uplo,
-    int n,
-    const float* alpha,
-    const float* x,
-    int incx,
-    float* ap)
+    aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const float* alpha, const float* x, int incx, float* ap)
 {
     if (handle == nullptr || n <= 0) {
         return aclblasSspr(handle, uplo, n, alpha, x, incx, ap);
@@ -46,29 +41,32 @@ inline aclblasStatus_t aclblasSspr_npu(
 
     if (x != nullptr) {
         aclRet = aclrtMalloc(&dX, xBytes, ACL_MEM_MALLOC_HUGE_FIRST);
-        if (aclRet != ACL_SUCCESS) return ACLBLAS_STATUS_ALLOC_FAILED;
+        if (aclRet != ACL_SUCCESS)
+            return ACLBLAS_STATUS_ALLOC_FAILED;
         aclRet = aclrtMemcpy(dX, xBytes, x, xBytes, ACL_MEMCPY_HOST_TO_DEVICE);
-        if (aclRet != ACL_SUCCESS) { aclrtFree(dX); return ACLBLAS_STATUS_INTERNAL_ERROR; }
+        if (aclRet != ACL_SUCCESS) {
+            aclrtFree(dX);
+            return ACLBLAS_STATUS_INTERNAL_ERROR;
+        }
     }
     if (ap != nullptr) {
         aclRet = aclrtMalloc(&dAP, apBytes, ACL_MEM_MALLOC_HUGE_FIRST);
-        if (aclRet != ACL_SUCCESS) { if (dX) aclrtFree(dX); return ACLBLAS_STATUS_ALLOC_FAILED; }
+        if (aclRet != ACL_SUCCESS) {
+            SsprFreeDeviceBuffers(dX, nullptr);
+            return ACLBLAS_STATUS_ALLOC_FAILED;
+        }
         aclRet = aclrtMemcpy(dAP, apBytes, ap, apBytes, ACL_MEMCPY_HOST_TO_DEVICE);
-        if (aclRet != ACL_SUCCESS) { if (dX) aclrtFree(dX); aclrtFree(dAP); return ACLBLAS_STATUS_INTERNAL_ERROR; }
-    }
-
-    aclblasStatus_t ret = aclblasSspr(handle, uplo, n, alpha,
-        static_cast<const float*>(dX), incx, static_cast<float*>(dAP));
-
-    if (aclrtSynchronizeDevice() != ACL_SUCCESS) {
-        ret = ACLBLAS_STATUS_INTERNAL_ERROR;
-    } else if (ret == ACLBLAS_STATUS_SUCCESS && ap != nullptr) {
-        if (aclrtMemcpy(ap, apBytes, dAP, apBytes, ACL_MEMCPY_DEVICE_TO_HOST) != ACL_SUCCESS) {
-            ret = ACLBLAS_STATUS_INTERNAL_ERROR;
+        if (aclRet != ACL_SUCCESS) {
+            SsprFreeDeviceBuffers(dX, dAP);
+            return ACLBLAS_STATUS_INTERNAL_ERROR;
         }
     }
 
-    if (dX) aclrtFree(dX);
-    if (dAP) aclrtFree(dAP);
+    aclblasStatus_t ret =
+        aclblasSspr(handle, uplo, n, alpha, static_cast<const float*>(dX), incx, static_cast<float*>(dAP));
+
+    ret = SsprSynchronizeAndCopy(ret, ap, dAP, apBytes);
+
+    SsprFreeDeviceBuffers(dX, dAP);
     return ret;
 }

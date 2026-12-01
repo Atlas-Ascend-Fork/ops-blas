@@ -17,6 +17,7 @@
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
+#include "../spr_npu_wrapper_common.h"
 
 /**
  * aclblasSspr 测试调度包装：Host 侧打包向量拷贝至 Device，调用 aclblasSspr
@@ -42,8 +43,7 @@ inline aclblasStatus_t SsprAllocCopyToDevice(void** dst, const void* src, size_t
 }
 
 inline aclblasStatus_t aclblasSspr_npu(
-    aclblasHandle_t handle, aclblasFillMode_t uplo, int n,
-    const float* alpha, const float* x, int incx, float* ap)
+    aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const float* alpha, const float* x, int incx, float* ap)
 {
     if (handle == nullptr || n <= 0) {
         return aclblasSspr(handle, uplo, n, alpha, x, incx, ap);
@@ -62,28 +62,15 @@ inline aclblasStatus_t aclblasSspr_npu(
     }
     st = SsprAllocCopyToDevice(&dAP, ap, apBytes);
     if (st != ACLBLAS_STATUS_SUCCESS) {
-        if (dX != nullptr) {
-            aclrtFree(dX);
-        }
+        SsprFreeDeviceBuffers(dX, nullptr);
         return st;
     }
 
-    aclblasStatus_t ret = aclblasSspr(handle, uplo, n, alpha, static_cast<const float*>(dX), incx,
-        static_cast<float*>(dAP));
+    aclblasStatus_t ret =
+        aclblasSspr(handle, uplo, n, alpha, static_cast<const float*>(dX), incx, static_cast<float*>(dAP));
 
-    if (aclrtSynchronizeDevice() != ACL_SUCCESS) {
-        ret = ACLBLAS_STATUS_INTERNAL_ERROR;
-    } else if (ret == ACLBLAS_STATUS_SUCCESS && ap != nullptr) {
-        if (aclrtMemcpy(ap, apBytes, dAP, apBytes, ACL_MEMCPY_DEVICE_TO_HOST) != ACL_SUCCESS) {
-            ret = ACLBLAS_STATUS_INTERNAL_ERROR;
-        }
-    }
+    ret = SsprSynchronizeAndCopy(ret, ap, dAP, apBytes);
 
-    if (dX != nullptr) {
-        aclrtFree(dX);
-    }
-    if (dAP != nullptr) {
-        aclrtFree(dAP);
-    }
+    SsprFreeDeviceBuffers(dX, dAP);
     return ret;
 }
