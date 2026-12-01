@@ -155,7 +155,11 @@ static int TestSsyrCase(const char* label, aclblasFillMode_t uplo)
         goto cleanup;
     }
 
-    aclrtCreateStream(&stream);
+    ret = aclrtCreateStream(&stream);
+    if (ret != ACL_SUCCESS) {
+        std::cout << "aclrtCreateStream failed. ERROR: " << ret << std::endl;
+        goto cleanup;
+    }
     ret = aclblasSetStream(handle, stream);
     if (ret != ACLBLAS_STATUS_SUCCESS) {
         std::cout << "aclblasSetStream failed. ERROR: " << ret << std::endl;
