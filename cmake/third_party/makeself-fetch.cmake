@@ -9,7 +9,11 @@
 # ----------------------------------------------------------------------------
 
 set(MAKESELF_NAME "makeself")
-set(MAKESELF_PATH ${CANN_3RD_LIB_PATH}/makeself)
+if(FETCHCONTENT_SOURCE_DIR_MAKESELF)
+    set(MAKESELF_PATH "${FETCHCONTENT_SOURCE_DIR_MAKESELF}")
+else()
+    set(MAKESELF_PATH "${CANN_3RD_LIB_PATH}/makeself")
+endif()
 
 if (POLICY CMP0135)
     cmake_policy(SET CMP0135 NEW)
@@ -17,6 +21,9 @@ endif()
 
 # 默认配置的makeself还是不存在则下载
 if (NOT EXISTS "${MAKESELF_PATH}/makeself-header.sh" OR NOT EXISTS "${MAKESELF_PATH}/makeself.sh")
+    if(FETCHCONTENT_SOURCE_DIR_MAKESELF)
+        message(FATAL_ERROR "Provided makeself source directory must contain makeself.sh and makeself-header.sh: ${MAKESELF_PATH}")
+    endif()
     set(MAKESELF_URL "https://gitcode.com/cann-src-third-party/makeself/releases/download/release-2.5.0-patch1.0/makeself-release-2.5.0-patch1.tar.gz")
     message(STATUS "Downloading ${MAKESELF_NAME} from ${MAKESELF_URL}")
 
