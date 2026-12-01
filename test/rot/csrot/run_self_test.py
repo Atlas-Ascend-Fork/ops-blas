@@ -12,6 +12,7 @@ from collections import Counter
 import csv
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -48,15 +49,32 @@ def validate_xml(xml, cases):
     expected_total = len(cases) + len(contract_cases)
     if int(root.attrib.get('tests', -1)) != expected_total:
         raise ValueError('Unexpected test count: expected %d' % expected_total)
+    # GTest root <testsuites> always emits failures/disabled/errors but never
+    # emits skipped at root level, so the four keys need separate default
+    # semantics: missing mandatory keys are anomalies, missing skipped means 0.
     if any(int(root.attrib.get(key, -1)) != 0 for key in ('failures', 'disabled', 'errors')):
         raise ValueError('Accuracy XML reports failures, disabled tests, or errors')
+    if int(root.attrib.get('skipped', 0)) != 0:
+        raise ValueError('Accuracy XML reports skipped tests')
     seen = []
     for case in root.iter('testcase'):
         seen.append(case.attrib.get('name', '').split('/')[-1])
-        if case.attrib.get('status') != 'run' or case.attrib.get('result') != 'completed':
+        not_completed = (case.attrib.get('status') != 'run'
+                         or case.attrib.get('result') != 'completed')
+        has_flag = (case.find('failure') is not None
+                    or case.find('error') is not None)
+        if not_completed or has_flag or case.find('skipped') is not None:
             raise ValueError('An accuracy test did not complete')
     if Counter(seen) != expected:
         raise ValueError('CSV or contract test coverage mismatch')
+
+
+def build_environment():
+    env = dict(os.environ)
+    for key in [key for key in env if key.startswith("GTEST_")]:
+        env.pop(key, None)
+    env.pop("BLAS_TEST_CASES", None)
+    return env
 
 
 def accuracy_summary(log, returncode, csv_cases):
@@ -78,6 +96,7 @@ def main():
     cases = read_cases()
     with log.open('w') as output:
         result = subprocess.run([str(args.binary.resolve()), '--gtest_output=xml:' + str(xml)],
+                                env=build_environment(),
                                 stdout=output, stderr=subprocess.STDOUT, timeout=3600)
     if result.returncode != 0:
         raise RuntimeError(f'Tests failed: see {log}')
