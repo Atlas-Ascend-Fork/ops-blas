@@ -333,13 +333,19 @@ static double CrotgTimedBatchLaunch(void* dA, void* dB, void* dC, void* dS,
     auto t0 = std::chrono::steady_clock::now();
     for (int i = 0; i < nLaunch; ++i) {
         if ((i & 0xFF) == 0 && i > 0) {
-            aclrtMemcpy(dA, cBytes, &aHost, cBytes, ACL_MEMCPY_HOST_TO_DEVICE);
-            aclrtMemcpy(dB, cBytes, &bHost, cBytes, ACL_MEMCPY_HOST_TO_DEVICE);
+            if (aclrtMemcpy(dA, cBytes, &aHost, cBytes, ACL_MEMCPY_HOST_TO_DEVICE) != ACL_SUCCESS ||
+                aclrtMemcpy(dB, cBytes, &bHost, cBytes, ACL_MEMCPY_HOST_TO_DEVICE) != ACL_SUCCESS) {
+                return -1.0;
+            }
         }
-        aclblasCrotg(handle, static_cast<aclblasComplex*>(dA), static_cast<aclblasComplex*>(dB),
-                     static_cast<float*>(dC), static_cast<aclblasComplex*>(dS));
+        if (aclblasCrotg(handle, static_cast<aclblasComplex*>(dA), static_cast<aclblasComplex*>(dB),
+                         static_cast<float*>(dC), static_cast<aclblasComplex*>(dS)) != ACLBLAS_STATUS_SUCCESS) {
+            return -1.0;
+        }
     }
-    aclrtSynchronizeStream(stream);
+    if (aclrtSynchronizeStream(stream) != ACL_SUCCESS) {
+        return -1.0;
+    }
     auto t1 = std::chrono::steady_clock::now();
     if (nLaunch > 0) {
         return std::chrono::duration<double, std::milli>(t1 - t0).count() / nLaunch;
