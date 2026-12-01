@@ -156,27 +156,32 @@ bool TimedRepeats(
 
     aclrtEvent start = nullptr;
     aclrtEvent stop = nullptr;
-    aclrtCreateEvent(&start);
-    aclrtCreateEvent(&stop);
-    aclrtRecordEvent(start, stream);
+    auto cleanupEvents = [&]() {
+        if (start != nullptr) {
+            (void)aclrtDestroyEvent(start);
+        }
+        if (stop != nullptr) {
+            (void)aclrtDestroyEvent(stop);
+        }
+        return false;
+    };
+    if (aclrtCreateEvent(&start) != ACL_SUCCESS || aclrtCreateEvent(&stop) != ACL_SUCCESS ||
+        aclrtRecordEvent(start, stream) != ACL_SUCCESS) {
+        return cleanupEvents();
+    }
     for (int i = 0; i < REPEATS; ++i) {
         if (!launch(WARMUP + i)) {
-            aclrtDestroyEvent(start);
-            aclrtDestroyEvent(stop);
-            return false;
+            return cleanupEvents();
         }
     }
-    aclrtRecordEvent(stop, stream);
-    if (aclrtSynchronizeStream(stream) != ACL_SUCCESS) {
-        aclrtDestroyEvent(start);
-        aclrtDestroyEvent(stop);
-        return false;
-    }
     float totalMs = 0.0f;
-    aclrtEventElapsedTime(&totalMs, start, stop);
+    if (aclrtRecordEvent(stop, stream) != ACL_SUCCESS || aclrtSynchronizeStream(stream) != ACL_SUCCESS ||
+        aclrtEventElapsedTime(&totalMs, start, stop) != ACL_SUCCESS) {
+        return cleanupEvents();
+    }
     avgUs = totalMs * 1000.0f / static_cast<float>(REPEATS);
-    aclrtDestroyEvent(start);
-    aclrtDestroyEvent(stop);
+    (void)aclrtDestroyEvent(start);
+    (void)aclrtDestroyEvent(stop);
     return true;
 }
 
