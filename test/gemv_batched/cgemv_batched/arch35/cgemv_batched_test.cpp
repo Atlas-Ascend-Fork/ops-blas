@@ -135,7 +135,7 @@ void RunWarmup(
 {
     for (int i = 0; i < warmupCount; ++i) {
         LaunchBatched(handle, trans, m, n, alpha, lda, beta, incx, incy, batchCount, dAPtrArr, dXPtrArr, dYPtrArr);
-        aclrtSynchronizeStream(stream);
+        ASSERT_EQ(aclrtSynchronizeStream(stream), ACL_SUCCESS);
     }
 }
 
