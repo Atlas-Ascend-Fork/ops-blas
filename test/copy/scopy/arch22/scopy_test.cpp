@@ -84,6 +84,21 @@ uint32_t VerifyResultComplex(std::vector<aclblasComplex>& output, std::vector<ac
     return 0;
 }
 
+static uint32_t InitScopyAcl()
+{
+    aclError initRet = aclInit(nullptr);
+    if (initRet != ACL_SUCCESS && initRet != ACL_ERROR_REPEAT_INITIALIZE) {
+        LOG_PRINT("aclInit failed. ERROR: %d\n", initRet);
+        return static_cast<uint32_t>(initRet);
+    }
+    initRet = aclrtSetDevice(0);
+    if (initRet != ACL_SUCCESS) {
+        LOG_PRINT("aclrtSetDevice failed. ERROR: %d\n", initRet);
+        return static_cast<uint32_t>(initRet);
+    }
+    return 0;
+}
+
 // issue #809: scopy 测试独立成函数
 static uint32_t RunScopyContiguousTest()
 {
@@ -97,8 +112,10 @@ static uint32_t RunScopyContiguousTest()
 
     size_t totalByteSize = totalLength * sizeof(float);
 
-    aclInit(nullptr);
-    aclrtSetDevice(0);
+    uint32_t initStatus = InitScopyAcl();
+    if (initStatus != 0) {
+        return initStatus;
+    }
 
     aclblasHandle_t handle = nullptr;
     aclblasStatus_t ret = aclblasCreate(&handle);
