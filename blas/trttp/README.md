@@ -47,8 +47,8 @@ aclblasStatus_t aclblasStrttp(aclblasHandle_t handle, aclblasFillMode_t uplo, in
 #### 约束说明
 
 - n >= 0
-- lda >= max(1, n)
-- uplo 必须为 ACLBLAS_UPPER 或 ACLBLAS_LOWER
+- n > 0 时 lda >= max(1, n)；n == 0 时成功返回，不访问 A/AP，也不校验 lda
+- uplo 必须为 ACLBLAS_UPPER 或 ACLBLAS_LOWER；即使 n == 0 也会校验 uplo
 
 #### 调用示例
 
