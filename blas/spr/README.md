@@ -45,14 +45,14 @@ aclblasStatus_t aclblasSspr(aclblasHandle_t handle, aclblasFillMode_t uplo, int 
 | 参数名 | 输入/输出 | 参数类型 | 说明 |
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带 stream，Host 内存；为 nullptr 时返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR` |
-| uplo | 输入 | aclblasFillMode_t | ACLBLAS_UPPER(121) 或 ACLBLAS_LOWER(122)，指定引用/更新的三角区域，Host 内存；取值不在上述枚举时返回 `ACLBLAS_STATUS_INVALID_ENUM` |
+| uplo | 输入 | aclblasFillMode_t | ACLBLAS_UPPER(121) 或 ACLBLAS_LOWER(122)，指定引用/更新的三角区域，Host 内存；Arch22 取值非法时返回 `ACLBLAS_STATUS_INVALID_ENUM`，Arch35 返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | n | 输入 | int | 矩阵阶数，n >= 0，Host 内存；n=0 为合法 no-op（quick return），n<0 返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | alpha | 输入 | const float*（FP32） | 实数标量乘数指针；为 nullptr 时返回 `ACLBLAS_STATUS_INVALID_VALUE`；alpha=0 时为合法 no-op（不读取 x、ap 不变）。内存位置按 arch 区分：arch22 仅支持 Host 内存（直接解引用）；arch35 支持 Host/Device 内存（Host 指针直接读取，Device 指针内部 D2H 回读，与 hpr 口径一致） |
 | x | 输入 | const float*（FP32） | 输入向量指针，只读，ND 排布，逻辑长度 n，物理长度至少 1 + (n-1) * abs(incx)，Device 内存；n>0 时为 nullptr 返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | incx | 输入 | int | x 的元素间步长，incx != 0（=0 返回 `ACLBLAS_STATUS_INVALID_VALUE`），Host 内存；支持负步长（反向遍历） |
 | ap | 输入/输出 | float*（FP32） | packed 对称矩阵指针，一维数组长度 n*(n+1)/2，列主序堆叠 uplo 三角（含对角），输入旧值、原地覆写输出，Device 内存；n>0 时为 nullptr 返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 
-返回值 `aclblasStatus_t`：`ACLBLAS_STATUS_SUCCESS`（含 n=0 / alpha=0 合法 no-op）、`ACLBLAS_STATUS_INVALID_VALUE`（n<0 / incx=0 / alpha,x,ap 为 nullptr（n>0 时））、`ACLBLAS_STATUS_INVALID_ENUM`（uplo 非法）、`ACLBLAS_STATUS_HANDLE_IS_NULLPTR`（handle 为 nullptr）。校验序：handle → n<0 → n=0 → uplo 枚举 → incx → 指针 → alpha=0。
+返回值 `aclblasStatus_t`：`ACLBLAS_STATUS_SUCCESS`（含 n=0 / alpha=0 合法 no-op）、`ACLBLAS_STATUS_INVALID_VALUE`（n<0 / incx=0 / alpha,x,ap 为 nullptr（n>0 时），以及 Arch35 的 uplo 非法）、`ACLBLAS_STATUS_INVALID_ENUM`（Arch22 的 uplo 非法）、`ACLBLAS_STATUS_HANDLE_IS_NULLPTR`（handle 为 nullptr）。校验序：handle → n<0 → n=0 → uplo 枚举 → incx → 指针 → alpha=0。
 
 #### 约束说明
 
