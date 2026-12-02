@@ -440,3 +440,4 @@ int main()
     return 0;
 }
 ```
+- `INT_MIN` 步长的行为按产品区分：Atlas A2/A3（Arch22）在 n > 0、uplo 合法且其他参数有效时，incx 或 incy 等于 `INT_MIN` 返回 `ACLBLAS_STATUS_INVALID_VALUE`；Ascend 950PR/950DT（Arch35）在 n=1、incx=incy=`INT_MIN` 时返回成功。跨产品代码应避免使用 `INT_MIN`。
