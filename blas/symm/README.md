@@ -220,9 +220,10 @@ aclblasStatus_t aclblasCsymm(aclblasHandle_t handle, aclblasSideMode_t side, acl
 - handle 不可为 nullptr，否则返回 ACLBLAS_STATUS_HANDLE_IS_NULLPTR
 - side 必须为 ACLBLAS_SIDE_LEFT 或 ACLBLAS_SIDE_RIGHT，uplo 必须为 ACLBLAS_UPPER 或 ACLBLAS_LOWER，非法值返回 ACLBLAS_STATUS_INVALID_ENUM
 - m >= 0，n >= 0，否则返回 ACLBLAS_STATUS_INVALID_VALUE
-- m==0 或 n==0 时直接返回 ACLBLAS_STATUS_SUCCESS，不访问任何指针、不校验 ld 参数（BLAS 标准）
-- side=LEFT 时 lda >= max(1, m)；side=RIGHT 时 lda >= max(1, n)
-- ldb >= max(1, m)，ldc >= max(1, m)，否则返回 ACLBLAS_STATUS_INVALID_VALUE
+- arch35：在 handle、side/uplo 和非负 m/n 检查通过后，m==0 或 n==0 直接返回 ACLBLAS_STATUS_SUCCESS，不访问任何指针、不校验 ld 参数（BLAS 标准）
+- arch22：在 handle、side/uplo、非负 m/n 以及 lda/ldb/ldc 检查通过后，m==0 或 n==0 返回 ACLBLAS_STATUS_SUCCESS；该路径不访问 alpha、beta、A、B、C，但无效的 ld 仍返回 ACLBLAS_STATUS_INVALID_VALUE
+- arch35 在 m>0 且 n>0 时，以及 arch22 的所有调用中：side=LEFT 时 lda >= max(1, m)；side=RIGHT 时 lda >= max(1, n)
+- arch35 在 m>0 且 n>0 时，以及 arch22 的所有调用中：ldb >= max(1, m)，ldc >= max(1, m)，否则返回 ACLBLAS_STATUS_INVALID_VALUE
 - m>0 且 n>0 时，alpha、beta 不可为 nullptr，否则返回 ACLBLAS_STATUS_INVALID_VALUE
 - m>0 且 n>0 且 alpha!=(0,0) 时，A、B 不可为 nullptr。arch35 在 alpha==(0,0) 时允许 A、B 为 nullptr；arch22 即使 alpha==(0,0) 也要求 A、B 非空。
 - beta==(0,0) 时 C 可为 nullptr（BLAS 标准：此时 C 不需要是有效输入，实现也不会读取 C，避免 0×NaN 污染结果）
