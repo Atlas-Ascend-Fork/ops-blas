@@ -26,8 +26,10 @@ y = A * x        （arch22 legacy 接口，输入输出分离）
 #### 产品支持情况
 
 - Ascend 950PR / Ascend 950DT：支持
-- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持
-- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：不支持
+- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：不支持
+
+Arch22 构建未提供标准接口 `aclblasStbmv`；该架构实现的是早期接口 `aclblasStbmv_legacy`。
 
 #### 函数原型
 
