@@ -79,6 +79,7 @@ aclblasStatus_t aclblasSsyrkx(
 - k >= 0
 - uplo 为 ACLBLAS_UPPER 或 ACLBLAS_LOWER
 - trans 为 ACLBLAS_OP_N、ACLBLAS_OP_T 或 ACLBLAS_OP_C（实数域 OP_C 等价于 OP_T）
+- handle 有效且 n、k 均非负时，uplo 或 trans 为上述合法枚举范围之外的值，返回 ACLBLAS_STATUS_INVALID_VALUE。
 - alpha 不可为 nullptr
 - beta 不可为 nullptr
 - A 在 n > 0 且 k > 0 时不可为 nullptr
