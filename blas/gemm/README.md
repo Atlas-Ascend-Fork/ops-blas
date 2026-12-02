@@ -528,9 +528,9 @@ int aclblasCgemmTest(AclContext& ctx)
     aclblasOperation_t transB = ACLBLAS_OP_N;
 
     // A (M=2, K=2, column-major): [[1+1i, 3+0i], [2+0i, 4+1i]]
-    std::vector<aclblasComplex> hA = {{{1.0f, 1.0f}, {2.0f, 0.0f}, {3.0f, 0.0f}, {4.0f, 1.0f}}};
+    std::vector<aclblasComplex> hA = {{1.0f, 1.0f}, {2.0f, 0.0f}, {3.0f, 0.0f}, {4.0f, 1.0f}};
     // B (K=2, N=2, column-major): [[1+0i, 0+1i], [1+0i, 1+0i]]
-    std::vector<aclblasComplex> hB = {{{1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {1.0f, 0.0f}}};
+    std::vector<aclblasComplex> hB = {{1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {1.0f, 0.0f}};
     std::vector<aclblasComplex> hC(static_cast<size_t>(ldc) * n, {0.0f, 0.0f});
 
     size_t aBytes = hA.size() * sizeof(aclblasComplex);
