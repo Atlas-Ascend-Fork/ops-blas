@@ -79,7 +79,7 @@ aclblasCherkx(handle, uplo, trans, n, k, &alpha, A, lda, B, ldb, &beta, C, ldc);
 | uplo | 输入 | aclblasFillMode_t | C 矩阵存储模式：ACLBLAS_UPPER(121) 仅更新上三角或 ACLBLAS_LOWER(122) 仅更新下三角，Host 内存 |
 | trans | 输入 | aclblasOperation_t | A/B 矩阵转置模式：ACLBLAS_OP_N(111) 不转置或 ACLBLAS_OP_C(113) 共轭转置（计算 A^H/B^H）；不支持 ACLBLAS_OP_T(112)，Host 内存 |
 | n | 输入 | int | C 矩阵的阶数，n >= 0，Host 内存 |
-| k | 输入 | int | A/B 矩阵的第二维度，k >= 0，Host 内存 |
+| k | 输入 | int | A/B 矩阵的有效维度：trans='N' 时为列数，trans='C' 时为行数，k >= 0，Host 内存 |
 | alpha | 输入 | const aclblasComplex*（复数 FP32） | 复数标量乘数，不可为 nullptr，Host 或 Device 内存（alpha 与 beta 必须同为 Host 或同为 Device 指针） |
 | A | 输入 | const aclblasComplex*（复数 FP32） | 输入复矩阵 A，trans='N' 时维度为 N×K，trans='C' 时维度为 K×N，列主序存储，Device 内存；alpha==0（实部虚部均为 0）或 k==0 时可为 nullptr |
 | lda | 输入 | int | A 矩阵的主维，trans='N' 时 lda >= max(1, n)，trans='C' 时 lda >= max(1, k)，Host 内存 |
