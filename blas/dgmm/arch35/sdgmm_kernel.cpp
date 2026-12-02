@@ -30,13 +30,10 @@
 template <typename T>
 __aicore__ inline void SdgmmProcessRight(
     AscendC::GlobalTensor<T>& xGm, AscendC::GlobalTensor<T>& aGm, AscendC::GlobalTensor<T>& cGm,
-    const SdgmmTilingData& tiling,
-    uint32_t startCol, uint32_t endCol,
-    uint32_t startM, uint32_t endM,
+    const SdgmmTilingData& tiling, uint32_t startCol, uint32_t endCol, uint32_t startM, uint32_t endM,
     AscendC::TBuf<AscendC::TPosition::VECCALC>& bufA, AscendC::TBuf<AscendC::TPosition::VECCALC>& bufC)
 {
-    int64_t absIncx = (tiling.incx >= 0) ? static_cast<int64_t>(tiling.incx)
-                                         : -static_cast<int64_t>(tiling.incx);
+    int64_t absIncx = (tiling.incx >= 0) ? static_cast<int64_t>(tiling.incx) : -static_cast<int64_t>(tiling.incx);
 
     AscendC::DataCopyPadExtParams<T> noPad{false, 0, 0, 0};
     bool firstIter = true;
@@ -101,14 +98,11 @@ __aicore__ inline void SdgmmProcessRight(
 template <typename T>
 __aicore__ inline void SdgmmProcessLeft(
     AscendC::GlobalTensor<T>& xGm, AscendC::GlobalTensor<T>& aGm, AscendC::GlobalTensor<T>& cGm,
-    const SdgmmTilingData& tiling,
-    uint32_t startCol, uint32_t endCol,
-    uint32_t startM, uint32_t endM,
+    const SdgmmTilingData& tiling, uint32_t startCol, uint32_t endCol, uint32_t startM, uint32_t endM,
     AscendC::TBuf<AscendC::TPosition::VECCALC>& bufA, AscendC::TBuf<AscendC::TPosition::VECCALC>& bufC,
     AscendC::TBuf<AscendC::TPosition::VECCALC>& bufX)
 {
-    int64_t absIncx = (tiling.incx >= 0) ? static_cast<int64_t>(tiling.incx)
-                                         : -static_cast<int64_t>(tiling.incx);
+    int64_t absIncx = (tiling.incx >= 0) ? static_cast<int64_t>(tiling.incx) : -static_cast<int64_t>(tiling.incx);
 
     AscendC::DataCopyPadExtParams<T> noPad{false, 0, 0, 0};
 
@@ -126,9 +120,8 @@ __aicore__ inline void SdgmmProcessLeft(
         } else {
             for (uint32_t i = 0; i < curM; i++) {
                 int64_t logicalIdx = static_cast<int64_t>(rowOffset + i);
-                int64_t xOffset = (tiling.incx >= 0)
-                    ? logicalIdx * tiling.incx
-                    : (static_cast<int64_t>(tiling.m - 1) - logicalIdx) * absIncx;
+                int64_t xOffset = (tiling.incx >= 0) ? logicalIdx * tiling.incx :
+                                                       (static_cast<int64_t>(tiling.m - 1) - logicalIdx) * absIncx;
                 ubX.SetValue(i, xGm.GetValue(static_cast<uint64_t>(xOffset)));
             }
         }
@@ -215,16 +208,14 @@ extern "C" __global__ __aicore__ void sdgmm_aiv_kernel(
         endM = tiling.m;
     }
 
-    if (tiling.m == 0 || tiling.n == 0 || tiling.tileM == 0 ||
-        startCol >= endCol || startM >= endM) {
+    if (tiling.m == 0 || tiling.n == 0 || tiling.tileM == 0 || startCol >= endCol || startM >= endM) {
         return;
     }
 
     AscendC::TPipe pipe;
 
     uint32_t xLen = (tiling.mode == SDGMM_MODE_LEFT) ? tiling.m : tiling.n;
-    int64_t absIncx = (tiling.incx >= 0) ? static_cast<int64_t>(tiling.incx)
-                                         : -static_cast<int64_t>(tiling.incx);
+    int64_t absIncx = (tiling.incx >= 0) ? static_cast<int64_t>(tiling.incx) : -static_cast<int64_t>(tiling.incx);
     uint64_t xTotalEl = static_cast<uint64_t>(xLen - 1) * static_cast<uint64_t>(absIncx) + 1;
 
     // AscendC::GlobalTensor::SetGlobalBuffer requires non-const __gm__ float*.
@@ -232,10 +223,11 @@ extern "C" __global__ __aicore__ void sdgmm_aiv_kernel(
     // never written. This is a framework API limitation that cannot be avoided.
     AscendC::GlobalTensor<float> xGm, aGm, cGm;
     xGm.SetGlobalBuffer(const_cast<__gm__ float*>(reinterpret_cast<const __gm__ float*>(x)), xTotalEl);
-    aGm.SetGlobalBuffer(const_cast<__gm__ float*>(reinterpret_cast<const __gm__ float*>(A)),
-                        static_cast<uint64_t>(tiling.n) * static_cast<uint64_t>(tiling.lda));
-    cGm.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(C),
-                        static_cast<uint64_t>(tiling.n) * static_cast<uint64_t>(tiling.ldc));
+    aGm.SetGlobalBuffer(
+        const_cast<__gm__ float*>(reinterpret_cast<const __gm__ float*>(A)),
+        static_cast<uint64_t>(tiling.n) * static_cast<uint64_t>(tiling.lda));
+    cGm.SetGlobalBuffer(
+        reinterpret_cast<__gm__ float*>(C), static_cast<uint64_t>(tiling.n) * static_cast<uint64_t>(tiling.ldc));
 
     AscendC::TBuf<AscendC::TPosition::VECCALC> bufA, bufC, bufX;
     pipe.InitBuffer(bufA, tiling.tileM * sizeof(float));
@@ -245,19 +237,20 @@ extern "C" __global__ __aicore__ void sdgmm_aiv_kernel(
     }
 
     if (tiling.mode == SDGMM_MODE_RIGHT) {
-        SdgmmProcessRight<float>(xGm, aGm, cGm, tiling, startCol, endCol,
-                                  startM, endM, bufA, bufC);
+        SdgmmProcessRight<float>(xGm, aGm, cGm, tiling, startCol, endCol, startM, endM, bufA, bufC);
     } else {
-        SdgmmProcessLeft<float>(xGm, aGm, cGm, tiling, startCol, endCol,
-                                 startM, endM, bufA, bufC, bufX);
+        SdgmmProcessLeft<float>(xGm, aGm, cGm, tiling, startCol, endCol, startM, endM, bufA, bufC, bufX);
     }
 }
 
 // Kernel launcher: asynchronously launches the kernel.
 // tiling.mode is the normalized value (SDGMM_MODE_LEFT / SDGMM_MODE_RIGHT).
-void sdgmm_kernel_do(const GM_ADDR x, const GM_ADDR A, GM_ADDR C,
-                     const SdgmmTilingData& tiling,
-                     uint32_t numBlocks, void* stream)
+aclError sdgmm_kernel_do(
+    const GM_ADDR x, const GM_ADDR A, GM_ADDR C, const SdgmmTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch check only reports
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     sdgmm_aiv_kernel<<<numBlocks, nullptr, stream>>>(x, A, C, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

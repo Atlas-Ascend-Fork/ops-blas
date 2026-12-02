@@ -18,6 +18,7 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "sdgmm_tiling_data.h"
 
 #ifndef GM_ADDR
@@ -39,7 +40,7 @@
  * \param tiling    host-computed tiling data (copied to device by value)
  * \param numBlocks block count for the <<<>>> launch
  * \param stream    aclrtStream handle
+ * \return ACL_SUCCESS on successful launch, otherwise the thread-level ACL error
  */
-void sdgmm_kernel_do(const GM_ADDR x, const GM_ADDR A, GM_ADDR C,
-                     const SdgmmTilingData& tiling,
-                     uint32_t numBlocks, void* stream);
+aclError sdgmm_kernel_do(
+    const GM_ADDR x, const GM_ADDR A, GM_ADDR C, const SdgmmTilingData& tiling, uint32_t numBlocks, void* stream);
