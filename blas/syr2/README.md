@@ -41,7 +41,7 @@ aclblasStatus_t aclblasSsyr2(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带 stream，Host 内存 |
 | uplo | 输入 | aclblasFillMode_t | 指定矩阵 A 的存储格式。ACLBLAS_LOWER(122): 下三角，ACLBLAS_UPPER(121): 上三角，Host 内存 |
 | n | 输入 | int | 向量 x 和 y 中的元素个数，矩阵 A 的行列数。n >= 0，Host 内存 |
-| alpha | 输入 | const float*（FP32） | 标量 alpha 指针，向量乘积缩放因子，Host 内存 |
+| alpha | 输入 | const float*（FP32） | 标量 alpha 指针，向量乘积缩放因子；Atlas A2/A3（arch22）支持 Host/Device，Device alpha 在 Handle 绑定的 stream 上读回并同步；Ascend 950PR（arch35）仅支持 Host |
 | x | 输入 | const float*（FP32） | 输入向量，对应公式中的 x。数据类型支持 FLOAT32，数据格式支持 ND，shape 为 [n]，Device 内存 |
 | incx | 输入 | int | x 相邻元素间的内存地址偏移量，incx != 0，Host 内存 |
 | y | 输入 | const float*（FP32） | 输入向量，对应公式中的 y。数据类型支持 FLOAT32，数据格式支持 ND，shape 为 [n]，Device 内存 |
