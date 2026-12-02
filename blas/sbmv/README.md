@@ -295,6 +295,27 @@ aclblasStatus_t aclblasChbmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 | y | 输入/输出 | aclblasComplex*（COMPLEX64） | 输入/输出复数向量，包含 n 个逻辑元素，原地写回计算结果，Device 内存 |
 | incy | 输入 | int | y 中连续元素之间的步长，支持正负非零值（incy != 0），Host 内存 |
 
+#### 带状存储格式
+
+`A` 按列主序排列；`lda` 是相邻列起始位置间的复数元素数，因此缓冲区需要 `lda * n` 个 `aclblasComplex` 元素。令 `i`、`j` 为从 0 开始的矩阵行、列索引，仅存储下列范围内的矩阵元素：
+
+- `uplo=ACLBLAS_UPPER`：`max(0, j-k) <= i <= j`，`A(i,j)` 位于 `A[j * lda + (k + i - j)]`。
+- `uplo=ACLBLAS_LOWER`：`j <= i <= min(n-1, j+k)`，`A(i,j)` 位于 `A[j * lda + (i-j)]`。
+
+例如 `n=4`、`k=1`、`lda=3` 时，以下按存储行列出四列（`·` 表示边界处没有对应矩阵元素，`pad` 表示 `lda` 的额外填充）：
+
+```text
+UPPER
+band row 0: ·       A(0,1)  A(1,2)  A(2,3)
+band row 1: A(0,0)  A(1,1)  A(2,2)  A(3,3)
+pad row 2:  pad     pad     pad     pad
+
+LOWER
+band row 0: A(0,0)  A(1,1)  A(2,2)  A(3,3)
+band row 1: A(1,0)  A(2,1)  A(3,2)  ·
+pad row 2:  pad     pad     pad     pad
+```
+
 #### 约束说明
 
 - n >= 0（n == 0 时在校验 handle 非空后直接返回 `ACLBLAS_STATUS_SUCCESS`）
