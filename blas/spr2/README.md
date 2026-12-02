@@ -62,6 +62,7 @@ aclblasStatus_t aclblasSspr2(aclblasHandle_t handle,
 - x/y 向量长度上限：1 + (n-1)*|incx| <= 12288 且 1 + (n-1)*|incy| <= 12288，超出返回 ACLBLAS_STATUS_INVALID_VALUE
 - 算子输入 shape 为 [n]、[n]，输出 shape 为 [n*(n+1)/2]
 - Host 侧不做流同步，调用方需自行管理同步
+- 对有效 handle 且 n > 0 的调用，非法 uplo 返回码依实现架构而异：Arch22 返回 ACLBLAS_STATUS_INVALID_ENUM，Arch35 返回 ACLBLAS_STATUS_INVALID_VALUE
 
 #### 调用示例
 
