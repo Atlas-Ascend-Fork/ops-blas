@@ -45,11 +45,12 @@ aclblasStatus_t aclblasCgerc(
 | x | 输入 | const aclblasComplex* | Device 侧复数向量，逻辑长度为 `m` |
 | incx | 输入 | int | `x` 的元素步长，支持任意非零正、负整数 |
 | y | 输入 | const aclblasComplex* | Device 侧复数向量，逻辑长度为 `n` |
-| incy | 输入 | int | `y` 的元素步长，支持任意非零正、负整数 |
+| incy | 输入 | int | 非空计算中，Arch22 要求 `incy == 1`；Arch35 支持任意非零正、负整数 |
 | A | 输入/输出 | aclblasComplex* | Device 侧列主序复数矩阵，原地更新 |
 | lda | 输入 | int | `A` 的主维度，要求 `lda >= max(1, m)` |
 
-当步长为负数时，接口遵循 BLAS 语义，从物理数组中对应的反向逻辑起点遍历。向量最少需要分配
+负 `incx` 在 Arch22 与 Arch35 上、负 `incy` 在 Arch35 上，均遵循 BLAS 语义，
+从物理数组中对应的反向逻辑起点遍历。Arch22 的非空计算要求 `incy == 1`。向量最少需要分配
 `1 + (length - 1) * abs(inc)` 个复数元素。
 
 #### 约束与行为
