@@ -32,7 +32,7 @@
 `run_self_test.py`、`run_memcheck.py` 及两者共用的 `test_gate.py` 随测试工程提供，性能基线位于
 `arch35/gpu_baseline.csv`。执行下文的 Netlib 准备和 msprof 汇总命令前，先将 PR #735
 附件 `pr735_selftest_evidence_20261115.zip` 中的两个脚本解压到仓库根目录，保留原有相对路径。
-从仓库根目录执行下文命令即可复现；无需下载或解压额外附件。
+从仓库根目录执行下文命令即可复现。
 
 ## 构建
 
