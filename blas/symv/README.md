@@ -41,12 +41,12 @@ aclblasStatus_t aclblasSsymv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带 stream，Host 内存 |
 | uplo | 输入 | aclblasFillMode_t | 指定矩阵 A 存储上三角（ACLBLAS_UPPER）或下三角（ACLBLAS_LOWER），Host 内存 |
 | n | 输入 | int | 对称矩阵 A 的行数和列数，Host 内存 |
-| alpha | 输入 | const float*（FP32） | 用于乘法的 float 标量，Host/Device 内存 |
+| alpha | 输入 | const float*（FP32） | 用于乘法的 float 标量。Ascend 950PR / 950DT 使用 Host 内存；Atlas A2 / A3 支持 Host 或 Device 内存 |
 | A | 输入 | const float*（FP32） | 对称矩阵 float 数组，维度为 lda x n，仅存储 uplo 指定的三角部分，Device 内存 |
 | lda | 输入 | int | 用于存储矩阵 A 的二维数组的主维，lda >= max(1, n)，Host 内存 |
 | x | 输入 | const float*（FP32） | float 向量，包含 n 个元素，Device 内存 |
 | incx | 输入 | int | x 中连续元素之间的步长，incx != 0，Host 内存 |
-| beta | 输入 | const float*（FP32） | 用于乘法的 float 标量。如果 beta == 0，则 y 不必是有效输入，Host/Device 内存 |
+| beta | 输入 | const float*（FP32） | 用于乘法的 float 标量。如果 beta == 0，则 y 不必是有效输入。Ascend 950PR / 950DT 使用 Host 内存；Atlas A2 / A3 支持 Host 或 Device 内存 |
 | y | 输入/输出 | float*（FP32） | float 向量，包含 n 个元素。输入为初始 y 值，输出为计算结果，Device 内存 |
 | incy | 输入 | int | y 中连续元素之间的步长，incy != 0，Host 内存 |
 
