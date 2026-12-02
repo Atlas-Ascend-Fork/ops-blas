@@ -234,18 +234,18 @@ aclblasStatus_t aclblasLoggerConfigure(
     int logIsOn, int logToStdOut, int logToStdErr, const char* logFile);
 ```
 
-配置 ops-blas 库运行时日志行为。
+预留接口。当前调用仅保存配置，不影响 ops-blas 实际日志输出。库日志由外部日志框架 `log/log.h` 的 `OP_LOGx` 输出，该框架不读取此配置；不要依赖本接口开启、关闭、重定向或抑制日志。
 
 | 参数 | 说明 |
 |---|---|
-| `logIsOn` | 是否开启日志（总开关），非零为开启、0 为关闭。 |
-| `logToStdOut` | 是否输出到标准输出，非零为是、0 为否。 |
-| `logToStdErr` | 是否输出到标准错误，非零为是、0 为否。 |
-| `logFile` | 日志文件路径；为 `nullptr` 时不写文件。调用方需保证该指针在日志输出期间有效（内部不拷贝）。 |
+| `logIsOn` | 预留配置项；当前保存该值，但不影响实际日志输出。 |
+| `logToStdOut` | 预留配置项；当前保存该值，但不影响实际日志输出。 |
+| `logToStdErr` | 预留配置项；当前保存该值，但不影响实际日志输出。 |
+| `logFile` | 预留配置项；路径字符串会在调用时复制保存，调用返回后可释放或复用原缓冲区。当前不会将实际库日志写入该路径；传入 `nullptr` 时不写文件。 |
 
 | 返回值 | 含义 |
 |---|---|
-| `ACLBLAS_STATUS_SUCCESS` | 配置成功。 |
+| `ACLBLAS_STATUS_SUCCESS` | 配置值保存成功；不表示实际日志行为已改变。 |
 
 #### aclblasSetLoggerCallback()
 
@@ -253,11 +253,11 @@ aclblasStatus_t aclblasLoggerConfigure(
 aclblasStatus_t aclblasSetLoggerCallback(aclblasLogCallback userCallback);
 ```
 
-安装用户自定义日志回调函数。回调类型为 `void (*)(const char*)`。传入 `nullptr` 可清除已安装的回调。
+预留接口：保存用户自定义日志回调函数指针，可通过 `aclblasGetLoggerCallback()` 读回，但当前不会调用该回调。库日志由外部日志框架 `log/log.h` 的 `OP_LOGx` 输出，不会回调到用户代码。传入 `nullptr` 可清除已保存的回调指针。
 
 | 返回值 | 含义 |
 |---|---|
-| `ACLBLAS_STATUS_SUCCESS` | 设置成功。 |
+| `ACLBLAS_STATUS_SUCCESS` | 回调指针保存成功；不表示该回调会接收日志。 |
 
 #### aclblasGetLoggerCallback()
 
@@ -265,7 +265,7 @@ aclblasStatus_t aclblasSetLoggerCallback(aclblasLogCallback userCallback);
 aclblasStatus_t aclblasGetLoggerCallback(aclblasLogCallback* userCallback);
 ```
 
-获取当前已安装的用户自定义日志回调函数指针。
+获取当前已保存的用户自定义日志回调函数指针。该接口只读回指针，不表示回调会被用于日志输出。
 
 | 返回值 | 含义 |
 |---|---|
