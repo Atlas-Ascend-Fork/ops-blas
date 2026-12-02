@@ -302,10 +302,10 @@ aclblasStatus_t aclblasCsyrk(aclblasHandle_t handle, aclblasFillMode_t uplo, acl
 | trans | 输入 | aclblasOperation_t | A 矩阵转置模式：ACLBLAS_OP_N(111) 不转置、ACLBLAS_OP_T(112) 普通转置；`ACLBLAS_OP_C`(113) 仅 arch35 接受（本算子为对称（非厄米特）运算，OP_C 不共轭、按 OP_T 等价处理），Host 内存 |
 | n | 输入 | int | C 矩阵的阶数，n >= 0，Host 内存 |
 | k | 输入 | int | A 矩阵的第二维度（trans='N' 时为 A 的列数，trans='T'/'C' 时为 A 的行数），k >= 0，Host 内存 |
-| alpha | 输入 | const aclblasComplex*（complex64） | 复数标量乘数，不可为 nullptr，Device 内存 |
+| alpha | 输入 | const aclblasComplex*（complex64） | 复数标量乘数，不可为 nullptr；arch22 要求 Device 内存，arch35 支持 Host 或 Device 内存（须与 beta 同侧） |
 | A | 输入 | const aclblasComplex*（complex64） | 输入矩阵，trans='N' 时维度为 N×K，trans='T'/'C' 时维度为 K×N，Device 内存 |
 | lda | 输入 | int | A 矩阵的主维，trans='N' 时 lda >= max(1, n)，trans='T'/'C' 时 lda >= max(1, k)，Host 内存 |
-| beta | 输入 | const aclblasComplex*（complex64） | 复数标量乘数，不可为 nullptr，Device 内存 |
+| beta | 输入 | const aclblasComplex*（complex64） | 复数标量乘数，不可为 nullptr；arch22 要求 Device 内存，arch35 支持 Host 或 Device 内存（须与 alpha 同侧） |
 | C | 输入/输出 | aclblasComplex*（complex64） | N×N 对称（非厄米特）复数矩阵，输入旧值、输出新值，仅 uplo 引用三角被更新，另一三角不访问、由对称性隐含，Device 内存 |
 | ldc | 输入 | int | C 矩阵的主维，ldc >= max(1, n)，Host 内存 |
 
