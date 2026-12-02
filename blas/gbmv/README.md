@@ -66,7 +66,7 @@ aclblasStatus_t aclblasSgbmv(
 | 参数名 | 输入/输出 | 参数类型 | 说明 |
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带执行 stream（经 `aclblasSetStream` 绑定），Host 内存；须为 `aclblasCreate` 创建的有效句柄，为 nullptr 时返回 ACLBLAS_STATUS_HANDLE_IS_NULLPTR |
-| trans | 输入 | aclblasOperation_t | 矩阵 A 的操作类型：ACLBLAS_OP_N（不转置）、ACLBLAS_OP_T（转置）、ACLBLAS_OP_C（共轭转置，实数下同 T），Host 内存；取值不在枚举集合内返回 ACLBLAS_STATUS_INVALID_ENUM |
+| trans | 输入 | aclblasOperation_t | 矩阵 A 的操作类型：ACLBLAS_OP_N（不转置）、ACLBLAS_OP_T（转置）、ACLBLAS_OP_C（共轭转置，实数下同 T），Host 内存；非法取值在 arch22 返回 ACLBLAS_STATUS_INVALID_ENUM，在 arch35 返回 ACLBLAS_STATUS_INVALID_VALUE |
 | m | 输入 | int | 矩阵 A 的行数，m ≥ 0；m=0 时为合法 no-op，Host 内存 |
 | n | 输入 | int | 矩阵 A 的列数，n ≥ 0；n=0 时为合法 no-op，Host 内存 |
 | kl | 输入 | int | A 的下带宽（主对角线以下的非零对角线数），kl ≥ 0；实现加严：m>0 时 kl < m（见约束说明，与 cuBLAS 的已知行为差异），Host 内存 |
@@ -100,9 +100,9 @@ aclblasStatus_t aclblasSgbmv(
 | 返回值 | 说明 |
 |--------|------|
 | ACLBLAS_STATUS_SUCCESS (0) | 接口调用成功（含 m=0 / n=0 合法 no-op；alpha=0 且 beta=1 时 arch22 直接 quick return，arch35 在 A/x 非空时执行 kernel 后成功） |
-| ACLBLAS_STATUS_INVALID_VALUE (3) | m/n/kl/ku < 0；m>0 时 kl ≥ m 或 n>0 时 ku ≥ n（加严校验）；lda < kl+ku+1；incx = 0 或 incy = 0；alpha/beta 为 nullptr；m>0 且 n>0 时 y 为 nullptr；arch22 在 alpha≠0 时 A 或 x 为空、arch35 在任意 alpha 下 A 或 x 为空 |
+| ACLBLAS_STATUS_INVALID_VALUE (3) | arch35 的 trans 非法；m/n/kl/ku < 0；m>0 时 kl ≥ m 或 n>0 时 ku ≥ n（加严校验）；lda < kl+ku+1；incx = 0 或 incy = 0；alpha/beta 为 nullptr；m>0 且 n>0 时 y 为 nullptr；arch22 在 alpha≠0 时 A 或 x 为空、arch35 在任意 alpha 下 A 或 x 为空 |
 | ACLBLAS_STATUS_HANDLE_IS_NULLPTR (9) | handle 为空指针 |
-| ACLBLAS_STATUS_INVALID_ENUM (10) | trans 取值不在 {ACLBLAS_OP_N, ACLBLAS_OP_T, ACLBLAS_OP_C} 内 |
+| ACLBLAS_STATUS_INVALID_ENUM (10) | arch22 的 trans 取值不在 {ACLBLAS_OP_N, ACLBLAS_OP_T, ACLBLAS_OP_C} 内 |
 
 - 校验顺序：arch22 为 handle → trans（枚举）→ dims（m/n/kl/ku/lda，含加严）→ scalars（incx/incy/alpha/beta）→ arrays（alpha 非零时检查 A/x，始终检查 y）→ quick return 判定 → kernel 下发；arch35 在任意 alpha 下先检查 A/x/y，再下发 kernel。
 - 资源类异常（如库内部内存分配失败）可能返回 ACLBLAS_STATUS_ALLOC_FAILED 等其他状态码，语义见 `include/cann_ops_blas_common.h`。
@@ -174,7 +174,7 @@ aclblasStatus_t aclblasCgbmv(aclblasHandle_t handle, aclblasOperation_t trans, i
 - incx != 0，incy != 0；向量长度为 len、步长为 inc 时，len > 0 的物理存储至少包含 `1 + (len - 1) * abs(inc)` 个复数元素。负步长按 BLAS 语义从高地址端开始遍历，逻辑元素 i 的物理下标为 `(len - 1 - i) * abs(inc)`；调用方传入物理存储的起始地址。计算跨度时应先提升到 64 位再取绝对值。
 - alpha、beta 不可为 nullptr，可各自位于 Host 或 Device 内存，由算子内部通过 aclrtPointerGetAttributes 自动判断；位于 Device 时由 kernel 直接读取，不引入同步。
 - m、n 均大于 0 时 A、x、y 不可为 nullptr（y 为输出，beta 为 (0,0) 时同样要求非空）。
-- 非法参数返回 ACLBLAS_STATUS_INVALID_VALUE（含 alpha/beta 指针位置查询失败），trans 取值非法同样返回 ACLBLAS_STATUS_INVALID_VALUE（与 aclblasSgbmv 一致），handle 为 nullptr 返回 ACLBLAS_STATUS_HANDLE_IS_NULLPTR，获取 AI Vector 核数失败返回 ACLBLAS_STATUS_EXECUTION_FAILED。
+- 非法参数返回 ACLBLAS_STATUS_INVALID_VALUE（含 alpha/beta 指针位置查询失败），trans 取值非法返回 ACLBLAS_STATUS_INVALID_VALUE，handle 为 nullptr 返回 ACLBLAS_STATUS_HANDLE_IS_NULLPTR，获取 AI Vector 核数失败返回 ACLBLAS_STATUS_EXECUTION_FAILED。两种架构上的 aclblasCgbmv 均为非法 trans 返回 INVALID_VALUE；aclblasSgbmv 则在 arch22 返回 INVALID_ENUM、arch35 返回 INVALID_VALUE。
 - alpha == (0,0) 且 beta == (1,0) 时直接返回；alpha == (0,0) 时仅计算 y = beta * y，不读取 A、x。
 - 只访问带内元素：带外三角区与 lda 填充行不被读取，y 的步长间隙保持不变。
 - x、y 不得与 A 重叠。函数在 handle 绑定的 stream 上异步执行，读取 y 前需同步该 stream。
