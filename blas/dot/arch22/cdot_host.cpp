@@ -110,19 +110,19 @@ static aclblasStatus_t LaunchCdot(
     CdotTilingData tiling = CalCdotTilingData(static_cast<uint32_t>(n * 2), numBlocks, isConj ? IS_CONJ : IS_NOT_CONJ);
 
     aclError aclRet = aclrtMemcpy(tilingDevice, tilingBytes, &tiling, tilingBytes, ACL_MEMCPY_HOST_TO_DEVICE);
-    CHECK_RET(
-        aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMemcpy failed. ERROR: %d\n", aclRet);
-        return ACLBLAS_STATUS_INTERNAL_ERROR);
+    CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMemcpy failed. ERROR: %d\n", aclRet);
+              return ACLBLAS_STATUS_INTERNAL_ERROR);
 
-    cdot_kernel_do(reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)),
-                    reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(y)), reinterpret_cast<uint8_t*>(result),
-                    workspaceDevice, tilingDevice, numBlocks, useStream);
+    cdot_kernel_do(
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(y)), reinterpret_cast<uint8_t*>(result), workspaceDevice,
+        tilingDevice, numBlocks, useStream);
     return ACLBLAS_STATUS_SUCCESS;
 }
 
 aclblasStatus_t aclblasCdotu(
-    aclblasHandle_t handle, int n, const aclblasComplex* x, int incx, const aclblasComplex* y,
-    int incy, aclblasComplex* result)
+    aclblasHandle_t handle, int n, const aclblasComplex* x, int incx, const aclblasComplex* y, int incy,
+    aclblasComplex* result)
 {
     if (handle == nullptr) {
         return ACLBLAS_STATUS_NOT_INITIALIZED;
@@ -130,9 +130,14 @@ aclblasStatus_t aclblasCdotu(
     if (result == nullptr) {
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (n <= 0) {
+    // issue #1341: n<0 按 README 约束（n >= 0）拒绝为 INVALID_VALUE，仅 n==0 保持零结果快速返回
+    if (n < 0) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    if (n == 0) {
         aclblasComplex zero = {0.0f, 0.0f};
-        aclError memRet = aclrtMemcpy(result, sizeof(aclblasComplex), &zero, sizeof(aclblasComplex), ACL_MEMCPY_HOST_TO_DEVICE);
+        aclError memRet =
+            aclrtMemcpy(result, sizeof(aclblasComplex), &zero, sizeof(aclblasComplex), ACL_MEMCPY_HOST_TO_DEVICE);
         return (memRet == ACL_SUCCESS) ? ACLBLAS_STATUS_SUCCESS : ACLBLAS_STATUS_EXECUTION_FAILED;
     }
     if (incx != 1 || incy != 1) {
@@ -145,8 +150,8 @@ aclblasStatus_t aclblasCdotu(
 }
 
 aclblasStatus_t aclblasCdotc(
-    aclblasHandle_t handle, int n, const aclblasComplex* x, int incx, const aclblasComplex* y,
-    int incy, aclblasComplex* result)
+    aclblasHandle_t handle, int n, const aclblasComplex* x, int incx, const aclblasComplex* y, int incy,
+    aclblasComplex* result)
 {
     if (handle == nullptr) {
         return ACLBLAS_STATUS_NOT_INITIALIZED;
@@ -154,9 +159,13 @@ aclblasStatus_t aclblasCdotc(
     if (result == nullptr) {
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (n <= 0) {
+    if (n < 0) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    if (n == 0) {
         aclblasComplex zero = {0.0f, 0.0f};
-        aclError memRet = aclrtMemcpy(result, sizeof(aclblasComplex), &zero, sizeof(aclblasComplex), ACL_MEMCPY_HOST_TO_DEVICE);
+        aclError memRet =
+            aclrtMemcpy(result, sizeof(aclblasComplex), &zero, sizeof(aclblasComplex), ACL_MEMCPY_HOST_TO_DEVICE);
         return (memRet == ACL_SUCCESS) ? ACLBLAS_STATUS_SUCCESS : ACLBLAS_STATUS_EXECUTION_FAILED;
     }
     if (incx != 1 || incy != 1) {

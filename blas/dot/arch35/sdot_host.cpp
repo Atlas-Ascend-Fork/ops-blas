@@ -112,7 +112,12 @@ aclblasStatus_t aclblasSdot(
         OP_LOGE("aclblasSdot", "handle is nullptr");
         return ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
     }
-    if (n <= 0) {
+    // issue #1341: n<0 按 README 约束（n >= 0）拒绝为 INVALID_VALUE，仅 n==0 保持零结果快速返回
+    if (n < 0) {
+        OP_LOGE("aclblasSdot", "n must be >= 0, got %d", n);
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    if (n == 0) {
         if (result != nullptr) {
             aclError ret = aclrtMemset(result, sizeof(float), 0, sizeof(float));
             if (ret != ACL_SUCCESS) {

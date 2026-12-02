@@ -93,7 +93,11 @@ aclblasStatus_t aclblasSdot(
     if (result == nullptr) {
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (n <= 0) {
+    // issue #1341: n<0 按 README 约束（n >= 0）拒绝为 INVALID_VALUE，仅 n==0 保持零结果快速返回
+    if (n < 0) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    if (n == 0) {
         float zero = 0.0f;
         aclError memRet = aclrtMemcpy(result, sizeof(float), &zero, sizeof(float), ACL_MEMCPY_HOST_TO_DEVICE);
         return (memRet == ACL_SUCCESS) ? ACLBLAS_STATUS_SUCCESS : ACLBLAS_STATUS_EXECUTION_FAILED;
