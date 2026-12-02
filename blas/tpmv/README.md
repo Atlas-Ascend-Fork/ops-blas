@@ -64,6 +64,7 @@ aclblasStatus_t aclblasStpmv(aclblasHandle_t handle, aclblasFillMode_t uplo, acl
 ```cpp
 #include <cstdio>
 #include <memory>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
@@ -168,7 +169,7 @@ int aclblasStpmvTest(AclContext& ctx)
     aclblasHandle_t rawHandle = nullptr;
     auto blasRet = aclblasCreate(&rawHandle);
     CHECK_RET(blasRet == ACLBLAS_STATUS_SUCCESS, return blasRet);
-    std::unique_ptr<void, AclblasHandleDeleter> handle(rawHandle);
+    std::unique_ptr<std::remove_pointer<aclblasHandle_t>::type, AclblasHandleDeleter> handle(rawHandle);
 
     blasRet = aclblasSetStream(static_cast<aclblasHandle_t>(handle.get()), ctx.Stream());
     CHECK_RET(blasRet == ACLBLAS_STATUS_SUCCESS, return blasRet);
@@ -344,6 +345,7 @@ aclblasStatus_t aclblasStpmv_legacy(aclblasHandle_t handle, aclblasFillMode_t up
 ```cpp
 #include <cstdio>
 #include <memory>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
@@ -454,7 +456,7 @@ int aclblasStpmvLegacyTest(AclContext& ctx)
     aclblasHandle_t rawHandle = nullptr;
     auto blasRet = aclblasCreate(&rawHandle);
     CHECK_RET(blasRet == ACLBLAS_STATUS_SUCCESS, return blasRet);
-    std::unique_ptr<void, AclblasHandleDeleter> handle(rawHandle);
+    std::unique_ptr<std::remove_pointer<aclblasHandle_t>::type, AclblasHandleDeleter> handle(rawHandle);
 
     blasRet = aclblasSetStream(static_cast<aclblasHandle_t>(handle.get()), ctx.Stream());
     CHECK_RET(blasRet == ACLBLAS_STATUS_SUCCESS, return blasRet);
