@@ -42,12 +42,12 @@ aclblasStatus_t aclblasSgemv(aclblasHandle_t handle, aclblasOperation_t trans, i
 | m | 输入 | int | 矩阵 A 的行数，m >= 0，Host 内存 |
 | n | 输入 | int | 矩阵 A 的列数，n >= 0，Host 内存 |
 | alpha | 输入 | const float*（FP32） | 标量 alpha，不可为 nullptr，Host 内存 |
-| A | 输入 | const float*（FP32） | 列主序 m x n 矩阵，维度为 lda x n，Device 内存 |
+| A | 输入 | const float*（FP32） | 列主序 m x n 矩阵，维度为 lda x n，Device 内存；m > 0 且 n > 0 时必须非 nullptr，否则可为 nullptr |
 | lda | 输入 | int | 矩阵 A 的主维，lda >= max(1, m)，Host 内存 |
-| x | 输入 | const float*（FP32） | 输入向量，trans=N 时逻辑长度 n，trans=T/C 时逻辑长度 m，Device 内存 |
+| x | 输入 | const float*（FP32） | 输入向量，trans=N 时逻辑长度 n，trans=T/C 时逻辑长度 m；逻辑长度大于 0 时必须非 nullptr，否则可为 nullptr，Device 内存 |
 | incx | 输入 | int | 向量 x 的元素步长，incx != 0，支持正负值，Host 内存 |
-| beta | 输入 | const float*（FP32） | 标量 beta，不可为 nullptr。若 beta == 0，则 y 的输入值不被使用，Host 内存 |
-| y | 输入/输出 | float*（FP32） | 输入/输出向量，trans=N 时逻辑长度 m，trans=T/C 时逻辑长度 n，Device 内存 |
+| beta | 输入 | const float*（FP32） | 标量 beta，不可为 nullptr。若 beta == 0，则 y 的输入值不被使用；正长度 y 仍是输出缓冲区，必须可写，Host 内存 |
+| y | 输入/输出 | float*（FP32） | 输入/输出向量，trans=N 时逻辑长度 m，trans=T/C 时逻辑长度 n；逻辑长度大于 0 时必须非 nullptr，否则可为 nullptr，Device 内存 |
 | incy | 输入 | int | 向量 y 的元素步长，incy != 0，支持正负值，Host 内存 |
 
 #### 约束说明
