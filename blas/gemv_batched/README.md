@@ -57,10 +57,9 @@ aclblasStatus_t aclblasSgemvBatched(aclblasHandle_t handle, aclblasOperation_t t
 
 #### 约束说明
 
-- m >= 0, n >= 0
+- m >= 1, n >= 1, batchCount >= 1
 - lda >= max(1, m)
 - incx != 0, incy != 0
-- batchCount >= 0
 - trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T
 - 形状跨度限制（issue #860，与 cgemv_batched 跨度拒绝口径一致，超限时返回 `ACLBLAS_STATUS_INVALID_VALUE`，不下发 kernel）：
   - 矩阵 A 元素跨度 `(n-1)*lda + m` 不超过 INT32_MAX；
@@ -295,10 +294,9 @@ aclblasStatus_t aclblasHSHgemvBatched(aclblasHandle_t handle, aclblasOperation_t
 
 #### 约束说明
 
-- m >= 0, n >= 0
+- m >= 1, n >= 1, batchCount >= 1
 - lda >= max(1, m)
 - incx != 0, incy != 0
-- batchCount >= 0
 - trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T
 - 形状跨度限制（issue #860，与 cgemv_batched 跨度拒绝口径一致，超限时返回 `ACLBLAS_STATUS_INVALID_VALUE`，不下发 kernel）：
   - 矩阵 A 元素跨度 `(n-1)*lda + m` 不超过 INT32_MAX；
@@ -554,10 +552,9 @@ aclblasStatus_t aclblasHSSgemvBatched(aclblasHandle_t handle, aclblasOperation_t
 
 #### 约束说明
 
-- m >= 0, n >= 0
+- m >= 1, n >= 1, batchCount >= 1
 - lda >= max(1, m)
 - incx != 0, incy != 0
-- batchCount >= 0
 - trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T
 - 形状跨度限制（issue #860，与 cgemv_batched 跨度拒绝口径一致，超限时返回 `ACLBLAS_STATUS_INVALID_VALUE`，不下发 kernel）：
   - 矩阵 A 元素跨度 `(n-1)*lda + m` 不超过 INT32_MAX；
@@ -1032,10 +1029,9 @@ aclblasStatus_t aclblasTSTgemvBatched(aclblasHandle_t handle, aclblasOperation_t
 
 #### 约束说明
 
-- m >= 0, n >= 0
+- m >= 1, n >= 1, batchCount >= 1
 - lda >= max(1, m)
 - incx != 0, incy != 0
-- batchCount >= 0
 - trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T
 - 形状跨度限制（issue #860，与 cgemv_batched 跨度拒绝口径一致，超限时返回 `ACLBLAS_STATUS_INVALID_VALUE`，不下发 kernel）：
   - 矩阵 A 元素跨度 `(n-1)*lda + m` 不超过 INT32_MAX；
@@ -1281,10 +1277,9 @@ aclblasStatus_t aclblasTSSgemvBatched(aclblasHandle_t handle, aclblasOperation_t
 
 #### 约束说明
 
-- m >= 0, n >= 0
+- m >= 1, n >= 1, batchCount >= 1
 - lda >= max(1, m)
 - incx != 0, incy != 0
-- batchCount >= 0
 - trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T
 - 形状跨度限制（issue #860，与 cgemv_batched 跨度拒绝口径一致，超限时返回 `ACLBLAS_STATUS_INVALID_VALUE`，不下发 kernel）：
   - 矩阵 A 元素跨度 `(n-1)*lda + m` 不超过 INT32_MAX；
