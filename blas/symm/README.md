@@ -101,6 +101,7 @@ alpha == 0（且 alpha 非空）时使用 `EXACT` 位精确校验（C = beta * C
 // side=LEFT, uplo=LOWER, m=4, n=4, alpha=1.0, beta=0.0
 
 #include "acl/acl.h"
+#include <vector>
 #include "cann_ops_blas.h"
 
 // 1. 初始化
