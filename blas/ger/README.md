@@ -89,9 +89,10 @@ aclblasStatus_t aclblasCgeru(aclblasHandle_t handle, int m, int n, const aclblas
 `aclblasCgeru` 计算 `A = A + alpha * x * y^T`，不对 y 做共轭。支持正、负非零步长；
 `m == 0`、`n == 0` 或 alpha 为复零时不访问 Device 数据。
 
-负步长的基指针约定与 Netlib 折算一致：`incx < 0`（或 `incy < 0`）时，`x`/`y` 需传入物理存储
-低地址端的指针，逻辑元素 `j` 位于 `ptr[(count-1-j)*|inc|]`（x 的 count 为 m，y 的 count 为 n），
-物理存储长度需为 `1+(count-1)*|inc|` 个元素，且越界偏移不被校验。例如 `m=4、incx=-2` 时
+对任一非空向量，物理存储跨度至少为 `1+(count-1)*|inc|` 个 Complex64 元素，其中 x 的 count 为 m，
+y 的 count 为 n；`incx`、`incy` 的单位均为复数元素，库不检查底层分配的实际长度。负步长的基指针约定
+与 Netlib 折算一致：`incx < 0`（或 `incy < 0`）时，`x`/`y` 需传入物理存储低地址端的指针，逻辑元素
+`j` 位于 `ptr[(count-1-j)*|inc|]`。例如 `m=4、incx=-2` 时
 逻辑 `x[0]` 位于 `ptr[6]`、`x[3]` 位于 `ptr[0]`。按 C-BLAS 常见的"元素 `j` 位于 `x+j*incx`、
 允许负偏移"直觉传参会得到错误结果。
 
