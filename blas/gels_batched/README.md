@@ -2,7 +2,7 @@
 
 ## 算子概述
 
-GelsBatched（批量线性最小二乘/最小范数求解）算子对一批矩阵独立求解线性最小二乘或最小范数问题。属于 LAPACK 风格的批量求解算子，基于 Householder 反射实现 QR/LQ 分解。接口签名严格对齐 cuBLAS `cublasSgelsBatched`。
+GelsBatched（批量线性最小二乘/最小范数求解）算子对一批矩阵独立求解线性最小二乘或最小范数问题。属于 LAPACK 风格的批量求解算子，基于 Householder 反射实现 QR/LQ 分解。接口设计参考 cuBLAS `cublasSgelsBatched`；参数列表、状态输出和支持范围以本页及 CANN 公开头文件为准。
 
 数学表达式：
 
