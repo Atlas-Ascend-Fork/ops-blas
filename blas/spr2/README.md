@@ -47,15 +47,16 @@ aclblasStatus_t aclblasSspr2(aclblasHandle_t handle,
 | uplo | 输入 | aclblasFillMode_t | 指定更新的三角区域：ACLBLAS_UPPER(121) 或 ACLBLAS_LOWER(122)，Host 内存 |
 | n | 输入 | int | 矩阵阶数，n >= 0，Host 内存 |
 | alpha | 输入 | const float\*（FP32） | 标量乘数指针，Host 内存 |
-| x | 输入 | const float\*（FP32） | 输入向量，长度至少 1 + (n-1)\*\|incx\|，Device 内存 |
+| x | 输入 | const float\*（FP32） | 当 `n > 0` 且 `*alpha != 0` 时，长度至少 1 + (n-1)\*\|incx\|，Device 内存；当 `*alpha == 0` 时不读取 x，可为 `nullptr` |
 | incx | 输入 | int | x 的元素间步长，incx != 0 且 incx != INT_MIN，Host 内存 |
-| y | 输入 | const float\*（FP32） | 输入向量，长度至少 1 + (n-1)\*\|incy\|，Device 内存 |
+| y | 输入 | const float\*（FP32） | 当 `n > 0` 且 `*alpha != 0` 时，长度至少 1 + (n-1)\*\|incy\|，Device 内存；当 `*alpha == 0` 时不读取 y，可为 `nullptr` |
 | incy | 输入 | int | y 的元素间步长，incy != 0 且 incy != INT_MIN，Host 内存 |
-| ap | 输入/输出 | float\*（FP32） | packed 对称矩阵，长度 n*(n+1)/2，Device 内存 |
+| ap | 输入/输出 | float\*（FP32） | 当 `n > 0` 且 `*alpha != 0` 时，packed 对称矩阵长度为 n*(n+1)/2，Device 内存；当 `*alpha == 0` 时不读取 ap，可为 `nullptr`，内容保持不变 |
 
 #### 约束说明
 
 - n >= 0 且 n <= 4096，n == 0 时直接返回成功
+- n > 0 且其他参数合法时，若 `*alpha == 0`，则调用成功返回且不引用 x、y、ap；三个数据指针可为 `nullptr`，ap 内容保持不变
 - incx != 0 且 incx != INT_MIN
 - incy != 0 且 incy != INT_MIN
 - x/y 向量长度上限：1 + (n-1)*|incx| <= 12288 且 1 + (n-1)*|incy| <= 12288，超出返回 ACLBLAS_STATUS_INVALID_VALUE
