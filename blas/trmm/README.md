@@ -160,9 +160,9 @@ int main()
     aclrtFree(dA);
     aclrtFree(dB);
     aclrtFree(dC);
-    aclrtDestroyStream(stream);
-
     aclblasDestroy(handle);
+
+    aclrtDestroyStream(stream);
 
     aclrtResetDevice(0);
     aclFinalize();
@@ -314,9 +314,9 @@ int main()
     aclrtFree(dA);
     aclrtFree(dB);
     aclrtFree(dC);
-    aclrtDestroyStream(stream);
-
     aclblasDestroy(handle);
+
+    aclrtDestroyStream(stream);
 
     aclrtResetDevice(0);
     aclFinalize();
