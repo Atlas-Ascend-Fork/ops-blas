@@ -60,10 +60,13 @@ static bool IsValidRealTrans(aclblasOperation_t transa)
 
 static bool IsValidDiag(aclblasDiagType_t diag) { return (diag == ACLBLAS_NON_UNIT || diag == ACLBLAS_UNIT); }
 
+// GenerateCubeTiling 使用调用方传入并已判空的平台实例，避免内部对 GetInstance
+// 返回值未判空解引用在 issue #1378 场景（非标准 SoC / 平台元数据未加载）先于
+// 上层判空触发 SIGSEGV
 static void GenerateCubeTiling(
-    int32_t maxM, int32_t nCols, int32_t nb, bool isTransA, uint8_t* tilingBuf, uint32_t* tilingSize)
+    platform_ascendc::PlatformAscendC* ascendcPlatform, int32_t maxM, int32_t nCols, int32_t nb, bool isTransA,
+    uint8_t* tilingBuf, uint32_t* tilingSize)
 {
-    auto ascendcPlatform = platform_ascendc::PlatformAscendCManager::GetInstance(GetSocVersion());
     matmul_tiling::MultiCoreMatmulTiling tilingApi(*ascendcPlatform);
     tilingApi.SetDim(1);
     tilingApi.SetAType(
@@ -193,6 +196,12 @@ static aclblasStatus_t AllocTrsmDeviceInputs(
     int64_t batchCount, uint8_t** tilingDevice, uint8_t** aArrayDevice, uint8_t** bArrayDevice,
     uint8_t** cubeTilingDevice, uint8_t** gemmWsDevice, uint8_t** sysWsDevice)
 {
+    // issue #1378: GetInstance 在非标准 SoC 或平台元数据未加载时可能返回空指针，
+    // 直接解引用会 SIGSEGV；平台实例获取与判空前移到所有解引用点（GenerateCubeTiling、
+    // GetLibApiWorkSpaceSize）之前，失败路径与同函数其他分配失败一致返回 INTERNAL_ERROR
+    auto platformInst = platform_ascendc::PlatformAscendCManager::GetInstance(GetSocVersion());
+    CHECK_RET(platformInst != nullptr, return ACLBLAS_STATUS_INTERNAL_ERROR);
+
     size_t ptrArraySize = (size_t)batchCount * sizeof(void*);
     CHECK_RET(
         aclrtMalloc((void**)tilingDevice, sizeof(TrsmBatchedTilingData), ACL_MEM_MALLOC_HUGE_FIRST) == ACL_SUCCESS,
@@ -225,7 +234,7 @@ static aclblasStatus_t AllocTrsmDeviceInputs(
         if (splitNcols < maxMN)
             cubeN = splitNcols;
     }
-    GenerateCubeTiling(maxMN, cubeN, maxMN, false, cubeTilingBuf, &cubeTilingSize);
+    GenerateCubeTiling(platformInst, maxMN, cubeN, maxMN, false, cubeTilingBuf, &cubeTilingSize);
     // issue #612: tiling 结构膨胀超过缓冲容量时编译期无感知，必须显式校验；
     // 拷贝长度用实际 tiling 大小，避免把缓冲尾部未初始化区域一并下发设备
     CHECK_RET(cubeTilingSize <= sizeof(cubeTilingBuf), return ACLBLAS_STATUS_INVALID_VALUE);
@@ -245,7 +254,6 @@ static aclblasStatus_t AllocTrsmDeviceInputs(
     CHECK_RET(
         aclrtMemset(*gemmWsDevice, gemmWsSize, 0, gemmWsSize) == ACL_SUCCESS, return ACLBLAS_STATUS_INTERNAL_ERROR);
 
-    auto platformInst = platform_ascendc::PlatformAscendCManager::GetInstance(GetSocVersion());
     size_t sysWsSize = static_cast<size_t>(platformInst->GetLibApiWorkSpaceSize());
     if (sysWsSize < 16 * 1024 * 1024) {
         sysWsSize = 16 * 1024 * 1024;

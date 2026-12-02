@@ -33,9 +33,12 @@ constexpr int32_t MIX_NB_LARGE = 32;
 
 static const char* GetSocVersion() { return aclrtGetSocName(); }
 
-static void GenerateCubeTiling(int32_t maxMN, uint8_t* tilingBuf, uint32_t* tilingSize)
+// GenerateCubeTiling 使用调用方传入并已判空的平台实例，避免内部对 GetInstance
+// 返回值未判空解引用在 issue #1378 场景（非标准 SoC / 平台元数据未加载）先于
+// 上层判空触发 SIGSEGV
+static void GenerateCubeTiling(
+    platform_ascendc::PlatformAscendC* ascendcPlatform, int32_t maxMN, uint8_t* tilingBuf, uint32_t* tilingSize)
 {
-    auto ascendcPlatform = platform_ascendc::PlatformAscendCManager::GetInstance(GetSocVersion());
     matmul_tiling::MultiCoreMatmulTiling tilingApi(*ascendcPlatform);
     tilingApi.SetDim(1);
     tilingApi.SetAType(
@@ -209,6 +212,14 @@ static aclblasStatus_t LaunchCtrsmKernel(
 
     aclblasStatus_t status = ACLBLAS_STATUS_INTERNAL_ERROR;
     do {
+        // issue #1378: GetInstance 在非标准 SoC 或平台元数据未加载时可能返回空指针，
+        // 直接解引用会 SIGSEGV；平台实例获取与判空前移到所有解引用点（GenerateCubeTiling、
+        // GetLibApiWorkSpaceSize）之前，GenerateCubeTiling 改收已校验实例，
+        // 判空失败走统一 cleanup（status 初始即 INTERNAL_ERROR）
+        auto platformInst = platform_ascendc::PlatformAscendCManager::GetInstance(GetSocVersion());
+        if (platformInst == nullptr) {
+            break;
+        }
         if (aclrtMalloc((void**)&tilingDevice, sizeof(td), ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS ||
             aclrtMalloc((void**)&aArrayDevice, ptrArraySize, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS ||
             aclrtMalloc((void**)&bArrayDevice, ptrArraySize, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS ||
@@ -222,7 +233,7 @@ static aclblasStatus_t LaunchCtrsmKernel(
 
         uint8_t cubeTilingBuf[2048];
         uint32_t cubeTilingSize = 0;
-        GenerateCubeTiling(maxMN, cubeTilingBuf, &cubeTilingSize);
+        GenerateCubeTiling(platformInst, maxMN, cubeTilingBuf, &cubeTilingSize);
         // issue #612: tiling 结构膨胀超过缓冲容量时编译期无感知，必须显式校验；
         // 拷贝长度用实际 tiling 大小，避免把缓冲尾部未初始化区域一并下发设备
         if (cubeTilingSize > sizeof(cubeTilingBuf)) {
@@ -239,7 +250,6 @@ static aclblasStatus_t LaunchCtrsmKernel(
         size_t gemmWsSize = (size_t)effectiveBatch * td.workspaceOffset;
         // master 上 LaunchCtrsmKernel 缺失 sysWsSize 计算导致无法编译，
         // 按 trsm_batched_host.cpp 同款实现补齐（lib API workspace 下限 16MiB）
-        auto platformInst = platform_ascendc::PlatformAscendCManager::GetInstance(GetSocVersion());
         size_t sysWsSize = static_cast<size_t>(platformInst->GetLibApiWorkSpaceSize());
         if (sysWsSize < 16 * 1024 * 1024) {
             sysWsSize = 16 * 1024 * 1024;
