@@ -59,6 +59,7 @@ aclblasStatus_t aclblasSsyrk(aclblasHandle_t handle, aclblasFillMode_t uplo, acl
 - n >= 0, k >= 0
 - uplo 为 ACLBLAS_UPPER 或 ACLBLAS_LOWER
 - trans 为 ACLBLAS_OP_N、ACLBLAS_OP_T 或 ACLBLAS_OP_C（实数域 OP_C 等价于 OP_T）
+- handle 非空且 n、k 均非负时，uplo 不为 ACLBLAS_UPPER/ACLBLAS_LOWER，或 trans 不为 ACLBLAS_OP_N/ACLBLAS_OP_T/ACLBLAS_OP_C，返回 ACLBLAS_STATUS_INVALID_VALUE。
 - trans='N' 时：lda >= max(1, n)
 - trans='T' 或 trans='C' 时：lda >= max(1, k)
 - ldc >= max(1, n)
@@ -314,6 +315,7 @@ aclblasStatus_t aclblasCsyrk(aclblasHandle_t handle, aclblasFillMode_t uplo, acl
 - n >= 0, k >= 0
 - uplo 为 ACLBLAS_UPPER 或 ACLBLAS_LOWER
 - trans 为 ACLBLAS_OP_N、ACLBLAS_OP_T；`ACLBLAS_OP_C` 在 arch35 上等价于 OP_T（不共轭）并被接受，在 arch22 上返回 `ACLBLAS_STATUS_INVALID_ENUM`
+- handle 非空且 n、k 均非负时，uplo 不为 ACLBLAS_UPPER/ACLBLAS_LOWER，或 trans 不为 ACLBLAS_OP_N/ACLBLAS_OP_T/ACLBLAS_OP_C，在 arch22 和 arch35 均返回 ACLBLAS_STATUS_INVALID_ENUM。
 - trans='N' 时：lda >= max(1, n)
 - trans='T'/'C' 时：lda >= max(1, k)
 - ldc >= max(1, n)
