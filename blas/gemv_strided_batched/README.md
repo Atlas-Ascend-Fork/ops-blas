@@ -9,13 +9,19 @@ GemvStridedBatched 算子实现了批量矩阵-向量乘法的跨步批处理运
 ```
 对每个 batch b = 0, 1, ..., batchCount-1:
   若 trans == N:
-    y_b[i] = alpha * Σ_{j=0}^{n-1} A_b[i + j*lda] * x_b[j*incx] + beta * y_b[i*incy]
+    对每个 i = 0, ..., m-1:
+      y_b[i] = alpha * Σ_{j=0}^{n-1} A_b[i + j*lda] * x_b[j] + beta * y_b[i]
   若 trans == T (或 C):
-    y_b[j] = alpha * Σ_{i=0}^{m-1} A_b[i + j*lda] * x_b[i*incx] + beta * y_b[j*incy]
+    对每个 j = 0, ..., n-1:
+      y_b[j] = alpha * Σ_{i=0}^{m-1} A_b[i + j*lda] * x_b[i] + beta * y_b[j]
 
   其中 A_b = A + b * strideA    (strideA 为显式参数)
        x_b = x + b * stridex    (stridex 为显式参数)
        y_b = y + b * stridey    (stridey 为显式参数)
+       Lx、Ly 分别为 x、y 的逻辑长度；trans == N 时 Lx=n、Ly=m，trans == T/C 时 Lx=m、Ly=n
+       逻辑元素 x_b[k]、y_b[k] 的物理地址分别为：
+       x_b[k] 位于 x_b + ((incx > 0) ? k : Lx - 1 - k) * |incx|
+       y_b[k] 位于 y_b + ((incy > 0) ? k : Ly - 1 - k) * |incy|
 ```
 
 矩阵 A 采用列主序（column-major）存储，A(i,j) = A[i + j*lda]。
