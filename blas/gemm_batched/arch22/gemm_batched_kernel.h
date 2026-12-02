@@ -64,8 +64,6 @@ void SgemmBatched22SmallCubeMixLaunch(
     uint32_t blocks, void* stream, GM_ADDR aarray, GM_ADDR barray, GM_ADDR carray, GM_ADDR ring, GemmBatched22Tiling t);
 void SgemmBatched22SmallPackDirectLaunch(
     uint32_t blocks, void* stream, GM_ADDR aarray, GM_ADDR barray, GM_ADDR carray, GM_ADDR ws, GemmBatched22Tiling t);
-void SgemmBatched22SmallPackMixLaunch(
-    uint32_t blocks, void* stream, GM_ADDR aarray, GM_ADDR barray, GM_ADDR carray, GM_ADDR ws, GemmBatched22Tiling t);
 void SgemmBatched22ShortKCubeLaunch(
     uint32_t blocks, void* stream, GM_ADDR aarray, GM_ADDR barray, GM_ADDR carray, GemmBatched22Tiling t);
 void SgemmBatched22CubeLaunch(
@@ -83,8 +81,6 @@ void HgemmBatched22SmallCubeLaunch(
 void HgemmBatched22SmallCubeMixLaunch(
     uint32_t blocks, void* stream, GM_ADDR aarray, GM_ADDR barray, GM_ADDR carray, GM_ADDR ring, GemmBatched22Tiling t);
 void HgemmBatched22SmallPackDirectLaunch(
-    uint32_t blocks, void* stream, GM_ADDR aarray, GM_ADDR barray, GM_ADDR carray, GM_ADDR ws, GemmBatched22Tiling t);
-void HgemmBatched22SmallPackMixLaunch(
     uint32_t blocks, void* stream, GM_ADDR aarray, GM_ADDR barray, GM_ADDR carray, GM_ADDR ws, GemmBatched22Tiling t);
 void HgemmBatched22ShortKCubeLaunch(
     uint32_t blocks, void* stream, GM_ADDR aarray, GM_ADDR barray, GM_ADDR carray, GemmBatched22Tiling t);

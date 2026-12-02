@@ -149,73 +149,53 @@ __aicore__ inline void AivPackBatchToL2(
 
 struct SmallPackLayout {
     SmallCubeGeom g;
-    bool singleSlot;
     uint32_t numSlots;
     uint32_t aSlotElems;
     uint32_t bSlotElems;
     uint32_t cSlotElems;
     uint64_t aSlotBytes;
     uint64_t bSlotBytes;
-    uint64_t cSlotBytes;
     uint64_t slotStrideBytes;
 };
 
-__aicore__ inline SmallPackLayout MakeSmallPackLayout(const GemmBatched22Tiling& t, uint32_t elemBytes, bool directOut)
+__aicore__ inline SmallPackLayout MakeSmallPackLayout(const GemmBatched22Tiling& t, uint32_t elemBytes)
 {
     SmallPackLayout l{};
     l.g = MakeSmallCubeGeom(
         static_cast<uint32_t>(t.m), static_cast<uint32_t>(t.n), static_cast<uint32_t>(t.k), elemBytes);
-    l.singleSlot = (t.flags & GB22_FLAG_SINGLE_SLOT) != 0U;
-    l.numSlots = l.singleSlot ? 1U : 2U;
+    l.numSlots = 2U;
     if (t.splitParts >= 1U) {
         l.g.group = t.splitParts;
-    } else if (l.singleSlot) {
-        const uint32_t aicNumAll = GetBlockNum();
-        l.g.group = (aicNumAll > 0U) ? ((t.batchCount + aicNumAll - 1U) / aicNumAll) : 1U;
     }
     l.aSlotElems = l.g.group * l.g.aElems;
     l.bSlotElems = l.g.group * l.g.bElems;
     l.cSlotElems = l.g.group * l.g.cElems;
     l.aSlotBytes = ((static_cast<uint64_t>(l.aSlotElems) * elemBytes + 511ULL) / 512ULL) * 512ULL;
     l.bSlotBytes = ((static_cast<uint64_t>(l.bSlotElems) * elemBytes + 511ULL) / 512ULL) * 512ULL;
-    l.cSlotBytes =
-        directOut ? 0ULL : (((static_cast<uint64_t>(l.cSlotElems) * sizeof(float) + 511ULL) / 512ULL) * 512ULL);
-    l.slotStrideBytes = l.aSlotBytes + l.bSlotBytes + l.cSlotBytes;
+    l.slotStrideBytes = l.aSlotBytes + l.bSlotBytes;
     return l;
 }
 
-template <typename T, bool DirectOut>
+template <typename T>
 __aicore__ inline void SmallPackAicStore(
-    const LocalTensor<float>& cLoc, const GlobalTensor<uint64_t>& cp, GM_ADDR wsGm, const SmallPackLayout& l,
-    FixpipeParamsV220& fp, uint64_t slotByteOff, uint32_t base, uint32_t count, uint32_t iter)
+    const LocalTensor<float>& cLoc, const GlobalTensor<uint64_t>& cp, const SmallPackLayout& l, FixpipeParamsV220& fp,
+    uint32_t base, uint32_t count)
 {
-    if constexpr (DirectOut) {
-        uint64_t cPtrs[16];
-        for (uint32_t q = 0U; q < count; ++q) {
-            cPtrs[q] = cp.GetValue(base + q);
-        }
-        SmallCubeStoreDirect<T>(cLoc, cPtrs, count, l.g.cElems, fp);
-        return;
+    uint64_t cPtrs[16];
+    for (uint32_t q = 0U; q < count; ++q) {
+        cPtrs[q] = cp.GetValue(base + q);
     }
-    if (iter >= 2U) {
-        CrossCoreWaitFlag<2>(kPackFlagCubeOutFree);
-    }
-    GlobalTensor<float> wsC;
-    wsC.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(wsGm + slotByteOff + l.aSlotBytes + l.bSlotBytes));
-    fp.ndNum = static_cast<uint16_t>(count);
-    fp.dstNdStride = static_cast<uint16_t>(l.g.cElems);
-    Fixpipe<float, float, CFG_ROW_MAJOR>(wsC, cLoc, fp);
-    CrossCoreSetFlag<2, PIPE_FIX>(kPackFlagCubeOutReady);
+    SmallCubeStoreDirect<T>(cLoc, cPtrs, count, l.g.cElems, fp);
 }
 
-template <typename T, bool TA, bool TB, bool DirectOut>
+template <typename T, bool TA, bool TB>
 __aicore__ inline void SmallPackAicStep(
     SmallCubeBuffers<T>& buf, const SmallPackLayout& l, const GlobalTensor<uint64_t>& cp, GM_ADDR wsGm, Nd2NzParams& ca,
     Nd2NzParams& cb, bool aLinear, bool bLinear, const LoadData3DParamsV2<float>& la3d,
     const LoadData3DParamsV2<float>& lb3d, const MmadParams& mm, FixpipeParamsV220& fp, uint32_t aicIdx, uint32_t base,
     uint32_t count, uint32_t iter, uint32_t numIters)
 {
-    const uint32_t s = l.singleSlot ? 0U : (iter & 1U);
+    const uint32_t s = iter & 1U;
     const event_t ev = static_cast<event_t>(s);
     const uint64_t slotByteOff = static_cast<uint64_t>(aicIdx * l.numSlots + s) * l.slotStrideBytes;
     GlobalTensor<T> wsA;
@@ -249,11 +229,11 @@ __aicore__ inline void SmallPackAicStep(
         a1, b1, buf.a2All[s * l.aSlotElems], buf.b2All[s * l.bSlotElems], cLoc, count, l.g.mPad, l.g.nPad, l.g.kPad,
         l.g.aElems, l.g.bElems, l.g.cElems, la3d, lb3d, mm, ev);
     WaitFlag<HardEvent::M_FIX>(ev);
-    SmallPackAicStore<T, DirectOut>(cLoc, cp, wsGm, l, fp, slotByteOff, base, count, iter);
+    SmallPackAicStore<T>(cLoc, cp, l, fp, base, count);
     SetFlag<HardEvent::FIX_M>(ev);
 }
 
-template <typename T, bool TA, bool TB, bool DirectOut>
+template <typename T, bool TA, bool TB>
 __aicore__ inline void RunSmallPackAic(
     TPipe& pipe, GM_ADDR carray, GM_ADDR wsGm, const GemmBatched22Tiling& t, const SmallPackLayout& l)
 {
@@ -266,11 +246,9 @@ __aicore__ inline void RunSmallPackAic(
     }
     const uint32_t numIters = (end - begin + l.g.group - 1U) / l.g.group;
     GlobalTensor<uint64_t> cp;
-    if constexpr (DirectOut) {
-        cp.SetGlobalBuffer(reinterpret_cast<__gm__ uint64_t*>(carray));
-        for (uint32_t p = begin; p < end; p += 8U) {
-            DataCachePreload(cp[p], static_cast<int16_t>(0));
-        }
+    cp.SetGlobalBuffer(reinterpret_cast<__gm__ uint64_t*>(carray));
+    for (uint32_t p = begin; p < end; p += 8U) {
+        DataCachePreload(cp[p], static_cast<int16_t>(0));
     }
     InitSmallCubeSoc<T>();
     SmallCubeBuffers<T> buf;
@@ -290,14 +268,14 @@ __aicore__ inline void RunSmallPackAic(
     const LoadData3DParamsV2<float> lb3d = MakeSmallLoad3D(l.g.kPad, l.g.nPad, true);
     const MmadParams mm = MakeMmadParams(l.g.mPad, l.g.nPad, l.g.kPad, true);
     FixpipeParamsV220 fp = MakeSmallCubeFixpipe<T>(
-        static_cast<uint32_t>(t.m), static_cast<uint32_t>(t.n), l.g.mPad,
-        static_cast<uint32_t>(DirectOut ? t.ldc : static_cast<int32_t>(l.g.nPad)), l.g.cElems, DirectOut, true);
+        static_cast<uint32_t>(t.m), static_cast<uint32_t>(t.n), l.g.mPad, static_cast<uint32_t>(t.ldc), l.g.cElems,
+        true, true);
 
     SmallCubeInitFlags();
     for (uint32_t iter = 0U; iter < numIters; ++iter) {
         const uint32_t base = begin + iter * l.g.group;
         const uint32_t count = (end - base < l.g.group) ? (end - base) : l.g.group;
-        SmallPackAicStep<T, TA, TB, DirectOut>(
+        SmallPackAicStep<T, TA, TB>(
             buf, l, cp, wsGm, ca, cb, aCols == kC0, bCols == kC0, la3d, lb3d, mm, fp, aicIdx, base, count, iter,
             numIters);
     }

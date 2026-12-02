@@ -285,7 +285,6 @@ struct BatchedDispatchOps {
     TriLaunchFn batch8Launch;
     TriLaunchFn tinyAivLaunch;
     QuadLaunchFn smallPackDirectLaunch;
-    QuadLaunchFn smallPackMixLaunch;
     TriLaunchFn smallCubeLaunch;
     QuadLaunchFn smallCubeMixLaunch;
     TriLaunchFn prePackABLaunch;
@@ -370,27 +369,14 @@ inline bool TryDispatchSmallPack(
         return false;
     }
     const uint32_t safeBlocks = std::max(1U, blocks);
-    const uint32_t maxPerCore = CeilDiv32(t.batchCount, safeBlocks);
-    uint32_t packGroup = group;
-    if (!ctx.directOut && maxPerCore > group && maxPerCore <= 2U * group) {
-        packGroup = (maxPerCore + 1U) / 2U;
-        t.splitParts = packGroup;
-    }
-    const uint64_t aSlotB = AlignUp512(static_cast<uint64_t>(packGroup) * mPad * kPad * ops.elemBytes);
-    const uint64_t bSlotB = AlignUp512(static_cast<uint64_t>(packGroup) * kPad * nPad * ops.elemBytes);
-    const uint64_t cSlotB =
-        ctx.directOut ? 0ULL : AlignUp512(static_cast<uint64_t>(packGroup) * mPad * nPad * sizeof(float));
-    const size_t wsBytes = static_cast<size_t>(safeBlocks) * 2U * static_cast<size_t>(aSlotB + bSlotB + cSlotB);
+    const uint64_t aSlotB = AlignUp512(static_cast<uint64_t>(group) * mPad * kPad * ops.elemBytes);
+    const uint64_t bSlotB = AlignUp512(static_cast<uint64_t>(group) * kPad * nPad * ops.elemBytes);
+    const size_t wsBytes = static_cast<size_t>(safeBlocks) * 2U * static_cast<size_t>(aSlotB + bSlotB);
     if (EnsureDefaultWorkspace(ctx.h, wsBytes) != ACLBLAS_STATUS_SUCCESS) {
-        t.splitParts = 0U;
         return false;
     }
     auto* ws = static_cast<uint8_t*>(GetEffectiveWorkspace(ctx.h));
-    if (ctx.directOut) {
-        ops.smallPackDirectLaunch(safeBlocks, ctx.h->stream, ctx.aGm, ctx.bGm, ctx.cGm, ws, t);
-    } else {
-        ops.smallPackMixLaunch(safeBlocks, ctx.h->stream, ctx.aGm, ctx.bGm, ctx.cGm, ws, t);
-    }
+    ops.smallPackDirectLaunch(safeBlocks, ctx.h->stream, ctx.aGm, ctx.bGm, ctx.cGm, ws, t);
     return true;
 }
 
@@ -729,7 +715,6 @@ aclblasStatus_t aclblasSgemmBatched(
         SgemmBatched22Batch8AivLaunch,
         SgemmBatched22TinyAivLaunch,
         SgemmBatched22SmallPackDirectLaunch,
-        SgemmBatched22SmallPackMixLaunch,
         SgemmBatched22SmallCubeLaunch,
         SgemmBatched22SmallCubeMixLaunch,
         SgemmBatched22PrePackABLaunch,
@@ -764,7 +749,6 @@ aclblasStatus_t aclblasHgemmBatched(
         HgemmBatched22Batch8AivLaunch,
         HgemmBatched22TinyAivLaunch,
         HgemmBatched22SmallPackDirectLaunch,
-        HgemmBatched22SmallPackMixLaunch,
         HgemmBatched22SmallCubeLaunch,
         HgemmBatched22SmallCubeMixLaunch,
         HgemmBatched22PrePackABLaunch,

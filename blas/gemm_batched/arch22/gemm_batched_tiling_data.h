@@ -22,7 +22,6 @@
 // Bitflags for GemmBatched22Tiling::flags.
 constexpr uint32_t GB22_FLAG_BETA_ZERO = 1U << 0;
 constexpr uint32_t GB22_FLAG_SWIZZLE = 1U << 1;
-constexpr uint32_t GB22_FLAG_SINGLE_SLOT = 1U << 2;
 
 struct alignas(8) GemmBatched22Tiling {
     int32_t m;
@@ -80,29 +79,4 @@ GB22_HOST_DEV void ComputeSmallCubeLayout(
         g = 1U;
     }
     group = (g < 1U) ? 1U : g;
-}
-
-GB22_HOST_DEV bool CanUseSmallPackSingleSlot(
-    uint32_t m, uint32_t n, uint32_t k, uint32_t elemBytes, bool directOut, uint32_t maxPerCore, uint32_t mPad,
-    uint32_t nPad, uint32_t kPad)
-{
-    if (maxPerCore < 1U || maxPerCore > 16U) {
-        return false;
-    }
-    const uint32_t aElems = mPad * kPad;
-    const uint32_t bElems = kPad * nPad;
-    const uint32_t cElems = mPad * nPad;
-    if (maxPerCore * aElems * elemBytes > 65536U || maxPerCore * bElems * elemBytes > 65536U ||
-        maxPerCore * cElems * 4U > 131072U || maxPerCore * (aElems + bElems) * elemBytes > 524288U) {
-        return false;
-    }
-    const uint32_t packMaxElems = (aElems > bElems) ? (maxPerCore * aElems) : (maxPerCore * bElems);
-    const uint32_t rawInElems = (n * k > m * k) ? (maxPerCore * n * k) : (maxPerCore * m * k);
-    const uint32_t myMats = (maxPerCore + 1U) / 2U;
-    const uint32_t rawCElems = directOut ? 0U : (myMats * m * n);
-    const uint32_t rawMaxBytes = (((rawInElems > rawCElems) ? rawInElems : rawCElems) + 16U) * elemBytes;
-    const uint32_t packBytes = packMaxElems * elemBytes;
-    const uint32_t epilBytes = directOut ? 0U : (myMats * cElems * ((elemBytes == 2U) ? 10U : 8U));
-    const uint32_t idxBytes = 2048U * 10U + 4096U;
-    return (packBytes + rawMaxBytes + epilBytes + idxBytes) <= 184U * 1024U;
 }

@@ -23,8 +23,6 @@ constexpr uint16_t kFlagCubeDone = 8;
 constexpr uint16_t kFlagVecFree = 9;
 constexpr uint16_t kPackFlagInputReady = 8;
 constexpr uint16_t kPackFlagInputConsumed = 9;
-constexpr uint16_t kPackFlagCubeOutReady = 10;
-constexpr uint16_t kPackFlagCubeOutFree = 11;
 
 template <typename T, bool TRANS>
 using GmInType = MatmulType<TPosition::GM, CubeFormat::ND, T, TRANS>;

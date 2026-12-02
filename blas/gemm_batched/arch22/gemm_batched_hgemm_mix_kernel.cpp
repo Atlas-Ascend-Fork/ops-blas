@@ -72,13 +72,7 @@ __aicore__ inline void RunHgemmSmallMix(GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR
 template <bool TA, bool TB>
 __aicore__ inline void RunHgemmPackDir(GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR ws, const GemmBatched22Tiling& t)
 {
-    RunSmallCubeAivPackMix<half, TA, TB, true>(a, b, c, ws, t);
-}
-
-template <bool TA, bool TB>
-__aicore__ inline void RunHgemmPackMix(GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR ws, const GemmBatched22Tiling& t)
-{
-    RunSmallCubeAivPackMix<half, TA, TB, false>(a, b, c, ws, t);
+    RunSmallCubeAivPackMix<half, TA, TB>(a, b, c, ws, t);
 }
 
 template <bool TA, bool TB>
@@ -114,7 +108,6 @@ DEF_HGEMM_MIX_GROUP(8)
 
 DEF_GB22_MIX_4OP(hgemm_b22_small_mix, RunHgemmSmallMix)
 DEF_GB22_MIX_4OP(hgemm_b22_pack_dir, RunHgemmPackDir)
-DEF_GB22_MIX_4OP(hgemm_b22_pack_mix, RunHgemmPackMix)
 DEF_GB22_MIX_4OP(hgemm_b22_shortk_unpack, RunHgemmShortKUnpack)
 DEF_GB22_MIX_4OP(hgemm_b22_fast_mix, RunHgemmFastMix)
 
@@ -141,12 +134,6 @@ void HgemmBatched22SmallPackDirectLaunch(
     uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR ws, GemmBatched22Tiling t)
 {
     LAUNCH_GB22_MIX_4OP(hgemm_b22_pack_dir, blocks, stream, a, b, c, ws, t);
-}
-
-void HgemmBatched22SmallPackMixLaunch(
-    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR ws, GemmBatched22Tiling t)
-{
-    LAUNCH_GB22_MIX_4OP(hgemm_b22_pack_mix, blocks, stream, a, b, c, ws, t);
 }
 
 void HgemmBatched22SmallCubeMixLaunch(
