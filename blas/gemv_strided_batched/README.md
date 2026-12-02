@@ -24,6 +24,8 @@ GemvStridedBatched 算子实现了批量矩阵-向量乘法的跨步批处理运
        y_b[k] 位于 y_b + ((incy > 0) ? k : Ly - 1 - k) * |incy|
 ```
 
+输出批次约束：非空调用且 `batchCount > 1` 时，各批 `y_b` 实际访问的输出元素必须两两不重叠。令 `outLen = (trans == N) ? m : n`，单个输出向量的物理跨度为 `1 + (outLen - 1) * abs(incy)`；`stridey` 不小于该跨度是保证不重叠的充分条件。若使用更小的 `stridey`，仍须确认各批实际访问的元素集合互不相交。
+
 矩阵 A 采用列主序（column-major）存储，A(i,j) = A[i + j*lda]。
 
 包含以下接口：
@@ -70,7 +72,7 @@ aclblasStatus_t aclblasSgemvStridedBatched(aclblasHandle_t handle, aclblasOperat
 | beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
 | y | 输入/输出 | float*（FP32） | 一组向量，第 b 个向量起始于 y + b * stridey，被结果覆盖，Device 内存 |
 | incy | 输入 | int | y 向量内元素步长，incy != 0 且 incy != INT_MIN，可正可负，Host 内存 |
-| stridey | 输入 | int64_t | batch 间 y 的步长（元素数），stridey > 0，Host 内存 |
+| stridey | 输入 | int64_t | batch 间 y 的起始偏移（元素数），stridey > 0；批输出向量不得重叠，见输出批次约束，Host 内存 |
 | batchCount | 输入 | int | 批量大小，batchCount >= 0，Host 内存 |
 
 #### 约束说明
@@ -80,7 +82,7 @@ aclblasStatus_t aclblasSgemvStridedBatched(aclblasHandle_t handle, aclblasOperat
 - strideA > 0
 - incx != 0 且 incx != INT_MIN
 - incy != 0 且 incy != INT_MIN
-- stridex > 0，stridey > 0
+- stridex > 0，stridey > 0；非空调用且 batchCount > 1 时还须满足输出批次约束
 - alpha、beta 不能为 nullptr
 - 若 m > 0 且 n > 0，A、x、y 不能为 nullptr
 - trans = N 时使用 SIMT 编程模型；trans = T/C 且 incx = 1 且 incy = 1 时使用 AIV SIMD 加速路径；否则回退 SIMT
@@ -297,7 +299,7 @@ aclblasStatus_t aclblasHSHgemvStridedBatched(aclblasHandle_t handle, aclblasOper
 | beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
 | y | 输入/输出 | uint16_t*（FP16） | 一组向量，第 b 个向量起始于 y + b * stridey，被结果覆盖，Device 内存 |
 | incy | 输入 | int | y 向量内元素步长，incy != 0 且 incy != INT_MIN，Host 内存 |
-| stridey | 输入 | int64_t | batch 间 y 的步长（元素数），stridey > 0，Host 内存 |
+| stridey | 输入 | int64_t | batch 间 y 的起始偏移（元素数），stridey > 0；批输出向量不得重叠，见输出批次约束，Host 内存 |
 | batchCount | 输入 | int | 批量大小，batchCount >= 0，Host 内存 |
 
 #### 约束说明
@@ -508,7 +510,7 @@ aclblasStatus_t aclblasHSSgemvStridedBatched(aclblasHandle_t handle, aclblasOper
 | beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
 | y | 输入/输出 | float*（FP32） | 一组向量，第 b 个向量起始于 y + b * stridey，被结果覆盖，Device 内存 |
 | incy | 输入 | int | y 向量内元素步长，incy != 0 且 incy != INT_MIN，Host 内存 |
-| stridey | 输入 | int64_t | batch 间 y 的步长（元素数），stridey > 0，Host 内存 |
+| stridey | 输入 | int64_t | batch 间 y 的起始偏移（元素数），stridey > 0；批输出向量不得重叠，见输出批次约束，Host 内存 |
 | batchCount | 输入 | int | 批量大小，batchCount >= 0，Host 内存 |
 
 #### 约束说明
@@ -699,7 +701,7 @@ aclblasStatus_t aclblasTSTgemvStridedBatched(aclblasHandle_t handle, aclblasOper
 | beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
 | y | 输入/输出 | uint16_t*（BF16） | 一组向量，第 b 个向量起始于 y + b * stridey，被结果覆盖，Device 内存 |
 | incy | 输入 | int | y 向量内元素步长，incy != 0 且 incy != INT_MIN，Host 内存 |
-| stridey | 输入 | int64_t | batch 间 y 的步长（元素数），stridey > 0，Host 内存 |
+| stridey | 输入 | int64_t | batch 间 y 的起始偏移（元素数），stridey > 0；批输出向量不得重叠，见输出批次约束，Host 内存 |
 | batchCount | 输入 | int | 批量大小，batchCount >= 0，Host 内存 |
 
 #### 约束说明
@@ -900,7 +902,7 @@ aclblasStatus_t aclblasTSSgemvStridedBatched(aclblasHandle_t handle, aclblasOper
 | beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
 | y | 输入/输出 | float*（FP32） | 一组向量，第 b 个向量起始于 y + b * stridey，被结果覆盖，Device 内存 |
 | incy | 输入 | int | y 向量内元素步长，incy != 0 且 incy != INT_MIN，Host 内存 |
-| stridey | 输入 | int64_t | batch 间 y 的步长（元素数），stridey > 0，Host 内存 |
+| stridey | 输入 | int64_t | batch 间 y 的起始偏移（元素数），stridey > 0；批输出向量不得重叠，见输出批次约束，Host 内存 |
 | batchCount | 输入 | int | 批量大小，batchCount >= 0，Host 内存 |
 
 #### 约束说明
