@@ -65,7 +65,7 @@ aclblasStatus_t aclblasChemm(aclblasHandle_t handle, aclblasSideMode_t side, acl
 - 仅访问 `uplo`（UPPER/LOWER）所指的 A 三角；A 对角元素的虚部一律当作 0。
 - arch22 实现中，`side`/`uplo` 取值非法时返回 `ACLBLAS_STATUS_INVALID_ENUM`。
 - 当 `m<0`、`n<0`、`alpha`/`beta` 为空指针或前导维不满足下界时，返回 `ACLBLAS_STATUS_INVALID_VALUE`。
-- `m==0` 或 `n==0` 属合法的空操作，直接返回 `ACLBLAS_STATUS_SUCCESS`（先于前导维校验）。
+- 在 `handle` 有效、`side`/`uplo` 合法且 `m`、`n` 均非负时，若 `m==0` 或 `n==0`，直接返回 `ACLBLAS_STATUS_SUCCESS`；此时不检查或读取 `alpha`、`beta`、`A`、`B`、`C`，也不校验前导维。
 - 前导维下界：`lda >= max(1, side==LEFT ? m : n)`、`ldb >= max(1, m)`、`ldc >= max(1, m)`。
 - Atlas A2/A3（arch22）在 `m>0` 且 `n>0` 时还要求 `m`、`n`、`lda`、`ldb`、`ldc` 均不大于 `INT32_MAX`，超出返回 `ACLBLAS_STATUS_INVALID_VALUE`；空操作在此范围检查前返回。
 - 当 `beta=(0,0)` 时不读取 C 的旧值，但 C 仍作为输出缓冲。
