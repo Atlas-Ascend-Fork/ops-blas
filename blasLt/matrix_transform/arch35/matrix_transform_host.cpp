@@ -598,7 +598,11 @@ inline aclblasStatus_t MatLaunch(
         aDev, bDev, cDev, idxDev, idxADev, idxBDev, ndADev, ndBDev, codeA, codeB, codeC, tiling, numBlocks, stream);
     if (ws.idxTable != nullptr || ws.idxTableA != nullptr || ws.idxTableB != nullptr || ws.ndA != nullptr ||
         ws.ndB != nullptr) {
-        aclrtSynchronizeStream(stream); // ensure the kernel consumed the workspaces before free
+        // issue #1260: 同步失败不得静默返回成功；先释放 workspace 再显式上报
+        if (aclrtSynchronizeStream(stream) != ACL_SUCCESS) {
+            MatFreeTransformWorkspaces(ws);
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
     }
     MatFreeTransformWorkspaces(ws);
     return ACLBLAS_STATUS_SUCCESS;
@@ -762,7 +766,11 @@ inline aclblasStatus_t MatLaunchFp4(
             MT_DTYPE_FP4, MT_DTYPE_FP4, MT_DTYPE_FP4, repackTiling, numBlocks, stream);
     }
 
-    aclrtSynchronizeStream(stream); // ensure the pipeline consumed the bf16 ND workspaces before free
+    // issue #1260: 同步失败不得静默返回成功；先释放 workspace 再显式上报
+    if (aclrtSynchronizeStream(stream) != ACL_SUCCESS) {
+        MatFreeFp4Workspaces(ws);
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     MatFreeFp4Workspaces(ws);
     return ACLBLAS_STATUS_SUCCESS;
 }
