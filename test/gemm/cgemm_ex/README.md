@@ -23,9 +23,9 @@ bash build.sh --soc=ascend950 --ops=cgemm_ex --run --device=0
 ## 自测报告（逐条表）
 
 精度逐条：`--gtest_filter='-:*TC_PF*'` 日志解析为 `tc_acc_results.csv`（1019 行）。
-性能逐条：`docs/bench_tc_pf.cpp` 对 `gpu_baseline.csv` 200 条做 aclrtEvent 计时
+性能逐条：交付包中的 `docs/bench_tc_pf.cpp` 对 `gpu_baseline.csv` 200 条做 aclrtEvent 计时
 （warmup 8 + 有效采样 50），输出 `tc_pf_results.csv`。
-汇总 xlsx：`docs/aclblasCgemmEx算子自验证报告.xlsx`（工作表「精度明细」「性能明细」）。
+汇总 xlsx：交付包中的 `docs/aclblasCgemmEx算子自验证报告.xlsx`（工作表「精度明细」「性能明细」）。
 
 ## 性能
 
