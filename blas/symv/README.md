@@ -65,6 +65,7 @@ aclblasStatus_t aclblasSsymv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 
 ```cpp
 #include <memory>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
@@ -186,7 +187,7 @@ int aclblasSsymvTest(AclContext& ctx)
     aclblasHandle_t rawHandle = nullptr;
     auto blasRet = aclblasCreate(&rawHandle);
     CHECK_RET(blasRet == ACLBLAS_STATUS_SUCCESS, return blasRet);
-    std::unique_ptr<void, AclblasHandleDeleter> handle(rawHandle);
+    std::unique_ptr<std::remove_pointer<aclblasHandle_t>::type, AclblasHandleDeleter> handle(rawHandle);
 
     blasRet = aclblasSetStream(static_cast<aclblasHandle_t>(handle.get()), ctx.Stream());
     CHECK_RET(blasRet == ACLBLAS_STATUS_SUCCESS, return blasRet);
