@@ -956,6 +956,7 @@ Level 2 接口在矩阵与向量之间进行运算，典型操作包括通用矩
 | [aclblasCgeru](../../blas/ger/README.md) | 复数矩阵无共轭秩-1 更新 |
 | [aclblasCgerc](../../blas/gerc/README.md) | 复数矩阵共轭秩-1 更新 |
 | [aclblasSsbmv](../../blas/sbmv/README.md) | 单精度浮点对称带状矩阵-向量乘法 |
+| [aclblasCsbmv](../../blas/sbmv/README.md#aclblascsbmv) | 单精度复数对称带状矩阵-向量乘法 |
 | [aclblasChbmv](../../blas/sbmv/README.md#aclblaschbmv) | 单精度复数 Hermitian 带状矩阵-向量乘法 |
 | [aclblasSspmv](../../blas/spmv/README.md) | 单精度浮点对称 packed 矩阵-向量乘法 |
 | [aclblasChpmv](../../blas/spmv/README.md#aclblaschpmv) | 单精度复数 Hermitian packed 矩阵-向量乘法 |
@@ -983,6 +984,7 @@ Level 2 接口在矩阵与向量之间进行运算，典型操作包括通用矩
 | [aclblasStbsv](../../blas/tbsv/README.md) | 单精度三角带状方程组求解 |
 | [aclblasCtbsv](../../blas/tbsv/README.md) | 单精度复数三角带状方程组求解 |
 | [aclblasStrttp](../../blas/trttp/README.md) | 单精度常规三角矩阵压缩为 packed 格式 |
+| [aclblasCtrttp](../../blas/trttp/README.md#aclblasctrttp) | 单精度复数常规三角矩阵压缩为 packed 格式 |
 | [aclblasSsyr](../../blas/syr/README.md) | 单精度对称秩-1 更新 |
 | [aclblasCsyr](../../blas/syr/README.md) | 单精度复数对称秩-1 更新（不共轭） |
 | [aclblasCher](../../blas/syr/README.md) | 单精度复数 Hermitian 秩-1 更新（Ascend 950PR / Ascend 950DT） |
