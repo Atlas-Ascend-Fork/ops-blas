@@ -13,7 +13,7 @@ C_i = alpha * op(A_i) * op(B_i) + beta * C_i,   i = 0, 1, ..., batchCount-1
   A_i = A + i * strideA   （A 是 batch 0 的首地址，strideA 是相邻 batch 间的元素偏移量）
   B_i = B + i * strideB
   C_i = C + i * strideC
-  strideA/strideB = 0 时表示输入矩阵跨 batch 广播；C 的各 batch 不得重叠
+  strideA/strideB = 0 时表示输入矩阵跨 batch 广播；C 的批次输出区域通常不得重叠。Atlas A2/A3（arch22）的 aclblasCgemmStridedBatched 另支持 strideC=0 且 batchCount>1，并按顺序更新同一 C；其他架构的重叠限制见各自约束说明。
 
   op(X) = X       当 trans = ACLBLAS_OP_N
   op(X) = X^T     当 trans = ACLBLAS_OP_T
