@@ -643,7 +643,7 @@ aclblasStatus_t aclblasCgemmEx(aclblasHandle_t handle, aclblasOperation_t transa
 | typeB | 输入 | aclDataType | B 的元素类型（取值同 typeA），Host 内存 |
 | ldb | 输入 | int | 矩阵 B 的主维度（列主序），transB=N 时 ldb >= max(1, K)，transB=T/C 时 ldb >= max(1, N)，Host 内存 |
 | beta | 输入 | const aclblasComplex* | 标量 beta，不可为 nullptr，Host 内存 |
-| C | 输入/输出 | void* | 矩阵 C，列主序，元素类型由 typeC 指定；当 m>0 且 n>0 时不可为 nullptr，Device 内存 |
+| C | 输入/输出 | void* | 矩阵 C，列主序，元素类型由 typeC 指定；arch35：m>0 且 n>0 时不可为 nullptr；arch22：beta != (0,0) 时不可为 nullptr，beta=(0,0) 时允许为空并返回 SUCCESS、不读写 C。Device 内存 |
 | typeC | 输入 | aclDataType | C 的元素类型（取值同 typeA），Host 内存 |
 | ldc | 输入 | int | 矩阵 C 的主维度（列主序），ldc >= max(1, M)，Host 内存 |
 
