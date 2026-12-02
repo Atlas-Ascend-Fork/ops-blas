@@ -70,7 +70,7 @@ arch22的alpha/beta为Host标量指针；A/B/C为Device矩阵指针。arch35 Cge
 
 三个公共接口分别调用各自的分派入口，专用kernel分文件保存。GemmEx与SgemmEx薄包装仍位于同一host文件，通用基础代码和部分fallback在gemm_ex内部复用，不改写普通aclblasSgemm；不能由一个接口通过推断另一个接口通过。根据公开尺寸、转置、leading dimension及标量值选择分块、打包和缩放路径，不按测试用例编号或GPU表选择实现。主机入口及分派集中在对应host文件，删除仅承载薄转发函数的独立源文件。主机侧共同规划通过显式kernel函数表绑定GemmEx/SgemmEx各自的专用入口；共享辅助代码按host规划、device tile、DMA写回三类放入私有头；SgemmEx专用符号直接声明，不使用宏重命名。设备kernel入口、参数布局和各入口的同步编译选项分别保留。同算子、同编译配置的计算与输出kernel按职责合并在同一cpp，仍是独立kernel函数、按原顺序调用。
 
-arch22共19个文件（13个cpp、6个私有头）。主要设备实现分组如下：
+arch22共20个文件（13个cpp、7个私有头）。主要设备实现分组如下：
 
 | 文件 | 职责及编译边界 |
 |---|---|
