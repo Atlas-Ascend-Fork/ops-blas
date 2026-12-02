@@ -705,7 +705,7 @@ aclblasStatus_t aclblasLtMatmulAlgoCheck(aclblasLtHandle_t lightHandle,
 |---|---|
 | `ACLBLAS_STATUS_SUCCESS` | 该算法可用于给定问题（含 no-op 情形），`result` 已填充。 |
 | `ACLBLAS_STATUS_NOT_INITIALIZED` | `lightHandle` 为空指针，**且其余指针参数均非空**（参数形状检查优先于 handle 检查）。 |
-| `ACLBLAS_STATUS_INVALID_VALUE` | 任一指针参数为空、`algo` 结构非法（magic 错误，或 `algoId` 非 0 且无法解码），或问题参数冲突（不支持的 pointer mode、非 float 的 scale type、非法维度/layout/leading dimension、batch 元数据、整数取值范围，或 MXFP 的 k / scale 指针约束）。 |
+| `ACLBLAS_STATUS_INVALID_VALUE` | 除 `lightHandle` 外的任一指针参数为空（此参数形状校验优先于 handle 检查；若同时为空仍返回此状态）、`algo` 结构非法（magic 错误，或 `algoId` 非 0 且无法解码），或问题参数冲突（不支持的 pointer mode、非 float 的 scale type、非法维度/layout/leading dimension、batch 元数据、整数取值范围，或 MXFP 的 k / scale 指针约束）。 |
 | `ACLBLAS_STATUS_NOT_SUPPORTED` | 该算法无法运行给定问题（不支持的 transpose 模式、dtype 组合或矩阵 order）。 |
 | `ACLBLAS_STATUS_INTERNAL_ERROR` | 内部拷贝失败。 |
 
