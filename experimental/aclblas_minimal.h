@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <acl/acl.h>
 #include <cstddef>
 #include <cstdint>
@@ -40,6 +41,32 @@ struct _aclblas_handle {
     size_t user_workspace_size = 0;
     bool use_user_workspace = false;
 };
+
+// ---------------------------------------------------------------------------
+// Host 入参维度公共校验（aclblasTrsmBatched 与 aclblasCtrsmBatched2 共用单份实现）
+// ---------------------------------------------------------------------------
+
+// 64 位尺寸写入 32 位 tiling 前的公共校验：非负与指针判空、INT32 可表示范围、
+// lda/ldb 下限（issue #1361）。抽取为单份实现以消除两个 host 文件间的重复代码块；
+// alpha/aArray/bArray 仅做判空，以 void* 传入以适配 float 与 std::complex 两种元素类型
+inline aclblasStatus_t ValidateTrsmBatchedDims(
+    aclblasSideMode_t side, int64_t m, int64_t n, int64_t lda, int64_t ldb, int64_t batchCount, const void* alpha,
+    const void* aArray, const void* bArray)
+{
+    if (m < 0 || n < 0 || batchCount < 0 || alpha == nullptr || aArray == nullptr || bArray == nullptr) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    constexpr int64_t TILING_DIM_INT32_MAX = static_cast<int64_t>(INT32_MAX);
+    if (m > TILING_DIM_INT32_MAX || n > TILING_DIM_INT32_MAX || lda > TILING_DIM_INT32_MAX ||
+        ldb > TILING_DIM_INT32_MAX || batchCount > TILING_DIM_INT32_MAX) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    int64_t minLda = (side == ACLBLAS_SIDE_LEFT) ? std::max((int64_t)1, m) : std::max((int64_t)1, n);
+    if (lda < minLda || ldb < std::max((int64_t)1, m)) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
 
 // API declarations for TrsmBatched
 #ifdef __cplusplus

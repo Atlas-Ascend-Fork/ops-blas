@@ -36,7 +36,7 @@ static const char* GetSocVersion() { return aclrtGetSocName(); }
 // GenerateCubeTiling 使用调用方传入并已判空的平台实例，避免内部对 GetInstance
 // 返回值未判空解引用在 issue #1378 场景（非标准 SoC / 平台元数据未加载）先于
 // 上层判空触发 SIGSEGV
-static void GenerateCubeTiling(
+static aclblasStatus_t GenerateCubeTiling(
     platform_ascendc::PlatformAscendC* ascendcPlatform, int32_t maxMN, uint8_t* tilingBuf, uint32_t* tilingSize)
 {
     matmul_tiling::MultiCoreMatmulTiling tilingApi(*ascendcPlatform);
@@ -51,12 +51,14 @@ static void GenerateCubeTiling(
     tilingApi.SetBias(false);
     tilingApi.SetBufferSpace(-1, -1, -1);
     optiling::TCubeTiling cubeTiling;
+    // issue #1363: GetTiling 失败必须以状态码上报调用方，不得压成 size=0 继续启动 kernel
     if (tilingApi.GetTiling(cubeTiling) == -1) {
         *tilingSize = 0;
-        return;
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
     *tilingSize = cubeTiling.GetDataSize();
     cubeTiling.SaveToBuffer(tilingBuf, *tilingSize);
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 static bool IsValidSide(aclblasSideMode_t s) { return s == ACLBLAS_SIDE_LEFT || s == ACLBLAS_SIDE_RIGHT; }
@@ -199,6 +201,51 @@ static void FillCtrsmTiling(
         effectiveBatch);
 }
 
+// 生成 cube tiling 并上传到 device；生成失败（含 size=0）返回 INTERNAL_ERROR，
+// 超缓冲容量返回 INVALID_VALUE，调用方按返回值走统一 cleanup（issue #1363）
+static aclblasStatus_t AllocCtrsmCubeTiling(
+    platform_ascendc::PlatformAscendC* platformInst, int32_t maxMN, uint8_t** cubeTilingDevice)
+{
+    uint8_t cubeTilingBuf[2048];
+    uint32_t cubeTilingSize = 0;
+    aclblasStatus_t genRc = GenerateCubeTiling(platformInst, maxMN, cubeTilingBuf, &cubeTilingSize);
+    if (genRc != ACLBLAS_STATUS_SUCCESS || cubeTilingSize == 0) {
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+    // issue #612: tiling 结构膨胀超过缓冲容量时编译期无感知，必须显式校验；
+    // 拷贝长度用实际 tiling 大小，避免把缓冲尾部未初始化区域一并下发设备
+    if (cubeTilingSize > sizeof(cubeTilingBuf)) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    if (aclrtMalloc((void**)cubeTilingDevice, sizeof(cubeTilingBuf), ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) {
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+    aclError memcpyRet =
+        aclrtMemcpy(*cubeTilingDevice, sizeof(cubeTilingBuf), cubeTilingBuf, cubeTilingSize, ACL_MEMCPY_HOST_TO_DEVICE);
+    if (memcpyRet != ACL_SUCCESS) {
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+// 分配 gemm 工作区（清零）与系统工作区（lib API workspace 下限 16MiB）
+static aclblasStatus_t AllocCtrsmWorkspaces(
+    platform_ascendc::PlatformAscendC* platformInst, const CtrsmBatchedTilingData& td, int32_t effectiveBatch,
+    uint8_t** gemmWsDevice, uint8_t** sysWsDevice)
+{
+    size_t gemmWsSize = (size_t)effectiveBatch * td.workspaceOffset;
+    size_t sysWsSize = static_cast<size_t>(platformInst->GetLibApiWorkSpaceSize());
+    if (sysWsSize < 16 * 1024 * 1024) {
+        sysWsSize = 16 * 1024 * 1024;
+    }
+    if (aclrtMalloc((void**)gemmWsDevice, gemmWsSize, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS ||
+        aclrtMemset(*gemmWsDevice, gemmWsSize, 0, gemmWsSize) != ACL_SUCCESS ||
+        aclrtMalloc((void**)sysWsDevice, sysWsSize, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) {
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 // 分配 device 内存、拷贝入参与 cube tiling、启动 kernel 并同步、释放资源
 // !692 检视意见修复：任一失败路径统一走 cleanup 释放全部已分配设备缓冲，不再泄漏
 static aclblasStatus_t LaunchCtrsmKernel(
@@ -231,32 +278,17 @@ static aclblasStatus_t LaunchCtrsmKernel(
             break;
         }
 
-        uint8_t cubeTilingBuf[2048];
-        uint32_t cubeTilingSize = 0;
-        GenerateCubeTiling(platformInst, maxMN, cubeTilingBuf, &cubeTilingSize);
-        // issue #612: tiling 结构膨胀超过缓冲容量时编译期无感知，必须显式校验；
-        // 拷贝长度用实际 tiling 大小，避免把缓冲尾部未初始化区域一并下发设备
-        if (cubeTilingSize > sizeof(cubeTilingBuf)) {
-            status = ACLBLAS_STATUS_INVALID_VALUE;
-            break;
-        }
-        if (aclrtMalloc((void**)&cubeTilingDevice, sizeof(cubeTilingBuf), ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS ||
-            aclrtMemcpy(
-                cubeTilingDevice, sizeof(cubeTilingBuf), cubeTilingBuf, cubeTilingSize, ACL_MEMCPY_HOST_TO_DEVICE) !=
-                ACL_SUCCESS) {
+        // issue #1363: cube tiling 生成失败（含 size=0）与超容量分别以
+        // INTERNAL_ERROR / INVALID_VALUE 走统一 cleanup，不启动 kernel
+        status = AllocCtrsmCubeTiling(platformInst, maxMN, &cubeTilingDevice);
+        if (status != ACLBLAS_STATUS_SUCCESS) {
             break;
         }
 
-        size_t gemmWsSize = (size_t)effectiveBatch * td.workspaceOffset;
         // master 上 LaunchCtrsmKernel 缺失 sysWsSize 计算导致无法编译，
         // 按 trsm_batched_host.cpp 同款实现补齐（lib API workspace 下限 16MiB）
-        size_t sysWsSize = static_cast<size_t>(platformInst->GetLibApiWorkSpaceSize());
-        if (sysWsSize < 16 * 1024 * 1024) {
-            sysWsSize = 16 * 1024 * 1024;
-        }
-        if (aclrtMalloc((void**)&gemmWsDevice, gemmWsSize, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS ||
-            aclrtMemset(gemmWsDevice, gemmWsSize, 0, gemmWsSize) != ACL_SUCCESS ||
-            aclrtMalloc((void**)&sysWsDevice, sysWsSize, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) {
+        if (AllocCtrsmWorkspaces(platformInst, td, effectiveBatch, &gemmWsDevice, &sysWsDevice) !=
+            ACLBLAS_STATUS_SUCCESS) {
             break;
         }
 
@@ -294,14 +326,9 @@ static aclblasStatus_t ValidateCtrsmArgs(
     if (!IsValidSide(side) || !IsValidUplo(uplo) || !IsValidTrans(transa) || !IsValidDiag(diag)) {
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (m < 0 || n < 0 || batchCount < 0 || alpha == nullptr || aArray == nullptr || bArray == nullptr) {
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
-    int64_t minLda = (side == ACLBLAS_SIDE_LEFT) ? std::max((int64_t)1, m) : std::max((int64_t)1, n);
-    if (lda < minLda || ldb < std::max((int64_t)1, m)) {
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
-    return ACLBLAS_STATUS_SUCCESS;
+    // 维度与指针公共校验复用 aclblas_minimal.h 的 ValidateTrsmBatchedDims（与
+    // aclblasTrsmBatched 共用单份实现，消除重复代码块；非负/判空/INT32 上界/lda ldb 下限）
+    return ValidateTrsmBatchedDims(side, m, n, lda, ldb, batchCount, alpha, aArray, bArray);
 }
 
 aclblasStatus_t aclblasCtrsmBatched(

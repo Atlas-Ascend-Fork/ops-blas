@@ -63,7 +63,7 @@ static bool IsValidDiag(aclblasDiagType_t diag) { return (diag == ACLBLAS_NON_UN
 // GenerateCubeTiling 使用调用方传入并已判空的平台实例，避免内部对 GetInstance
 // 返回值未判空解引用在 issue #1378 场景（非标准 SoC / 平台元数据未加载）先于
 // 上层判空触发 SIGSEGV
-static void GenerateCubeTiling(
+static aclblasStatus_t GenerateCubeTiling(
     platform_ascendc::PlatformAscendC* ascendcPlatform, int32_t maxM, int32_t nCols, int32_t nb, bool isTransA,
     uint8_t* tilingBuf, uint32_t* tilingSize)
 {
@@ -80,13 +80,15 @@ static void GenerateCubeTiling(
     tilingApi.SetBufferSpace(-1, -1, -1);
 
     optiling::TCubeTiling cubeTiling;
+    // issue #1363: GetTiling 失败必须以状态码上报调用方，不得压成 size=0 继续启动 kernel
     if (tilingApi.GetTiling(cubeTiling) == -1) {
-        LOG_PRINT("ERROR: cube tiling generation failed\n");
+        LOG_PRINT("ERROR: cube tiling generation failed: maxM=%d nCols=%d nb=%d\n", maxM, nCols, nb);
         *tilingSize = 0;
-        return;
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
     *tilingSize = cubeTiling.GetDataSize();
     cubeTiling.SaveToBuffer(tilingBuf, *tilingSize);
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 // Compute splitFactor, workspace offset, and numBlocks from derived dimensions
@@ -191,6 +193,43 @@ static aclblasStatus_t BuildIdentityDevice(int32_t maxMN, uint8_t** idDevice)
 }
 
 // 分配并拷贝 tiling / A、B 指针数组 / cube tiling / gemm 与 sys 工作区到 device
+// 生成 cube tiling 并上传到 device；生成失败（含 size=0）与超缓冲容量分别返回
+// INTERNAL_ERROR / INVALID_VALUE，调用方原样透传，不启动 kernel（issue #1363）
+static aclblasStatus_t AllocAndUploadCubeTiling(
+    platform_ascendc::PlatformAscendC* platformInst, const TrsmBatchedTilingData& tiling, int32_t maxMN,
+    uint8_t** cubeTilingDevice)
+{
+    uint8_t cubeTilingBuf[2048];
+    uint32_t cubeTilingSize = 0;
+    int32_t cubeN = maxMN;
+    if (tiling.splitFactor > 1) {
+        int32_t nCols = (tiling.side == SIDE_LEFT) ? tiling.n : tiling.m;
+        int32_t nColsAligned = CEIL_ALIGN(nCols, FLOAT_ALIGN);
+        int32_t splitNcols = CEIL_ALIGN(nColsAligned / tiling.splitFactor, FLOAT_ALIGN);
+        if (splitNcols < maxMN)
+            cubeN = splitNcols;
+    }
+    aclblasStatus_t genRc =
+        GenerateCubeTiling(platformInst, maxMN, cubeN, maxMN, false, cubeTilingBuf, &cubeTilingSize);
+    if (genRc != ACLBLAS_STATUS_SUCCESS || cubeTilingSize == 0) {
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+    // issue #612: tiling 结构膨胀超过缓冲容量时编译期无感知，必须显式校验；
+    // 拷贝长度用实际 tiling 大小，避免把缓冲尾部未初始化区域一并下发设备
+    if (cubeTilingSize > sizeof(cubeTilingBuf)) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    CHECK_RET(
+        aclrtMalloc((void**)cubeTilingDevice, sizeof(cubeTilingBuf), ACL_MEM_MALLOC_HUGE_FIRST) == ACL_SUCCESS,
+        return ACLBLAS_STATUS_INTERNAL_ERROR);
+    CHECK_RET(
+        aclrtMemcpy(
+            *cubeTilingDevice, sizeof(cubeTilingBuf), cubeTilingBuf, cubeTilingSize, ACL_MEMCPY_HOST_TO_DEVICE) ==
+            ACL_SUCCESS,
+        return ACLBLAS_STATUS_INTERNAL_ERROR);
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 static aclblasStatus_t AllocTrsmDeviceInputs(
     const TrsmBatchedTilingData& tiling, int32_t maxMN, const float* const aArray[], float* const bArray[],
     int64_t batchCount, uint8_t** tilingDevice, uint8_t** aArrayDevice, uint8_t** bArrayDevice,
@@ -224,28 +263,8 @@ static aclblasStatus_t AllocTrsmDeviceInputs(
         aclrtMemcpy(*bArrayDevice, ptrArraySize, bArray, ptrArraySize, ACL_MEMCPY_HOST_TO_DEVICE) == ACL_SUCCESS,
         return ACLBLAS_STATUS_INTERNAL_ERROR);
 
-    uint8_t cubeTilingBuf[2048];
-    uint32_t cubeTilingSize = 0;
-    int32_t cubeN = maxMN;
-    if (tiling.splitFactor > 1) {
-        int32_t nCols = (tiling.side == SIDE_LEFT) ? tiling.n : tiling.m;
-        int32_t nColsAligned = CEIL_ALIGN(nCols, FLOAT_ALIGN);
-        int32_t splitNcols = CEIL_ALIGN(nColsAligned / tiling.splitFactor, FLOAT_ALIGN);
-        if (splitNcols < maxMN)
-            cubeN = splitNcols;
-    }
-    GenerateCubeTiling(platformInst, maxMN, cubeN, maxMN, false, cubeTilingBuf, &cubeTilingSize);
-    // issue #612: tiling 结构膨胀超过缓冲容量时编译期无感知，必须显式校验；
-    // 拷贝长度用实际 tiling 大小，避免把缓冲尾部未初始化区域一并下发设备
-    CHECK_RET(cubeTilingSize <= sizeof(cubeTilingBuf), return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        aclrtMalloc((void**)cubeTilingDevice, sizeof(cubeTilingBuf), ACL_MEM_MALLOC_HUGE_FIRST) == ACL_SUCCESS,
-        return ACLBLAS_STATUS_INTERNAL_ERROR);
-    CHECK_RET(
-        aclrtMemcpy(
-            *cubeTilingDevice, sizeof(cubeTilingBuf), cubeTilingBuf, cubeTilingSize, ACL_MEMCPY_HOST_TO_DEVICE) ==
-            ACL_SUCCESS,
-        return ACLBLAS_STATUS_INTERNAL_ERROR);
+    aclblasStatus_t cubeRc = AllocAndUploadCubeTiling(platformInst, tiling, maxMN, cubeTilingDevice);
+    CHECK_RET(cubeRc == ACLBLAS_STATUS_SUCCESS, return cubeRc);
 
     size_t gemmWsSize = (size_t)batchCount * tiling.workspaceOffset;
     CHECK_RET(
@@ -322,7 +341,10 @@ static aclblasStatus_t LaunchTrsmKernel(
     return ACLBLAS_STATUS_SUCCESS;
 }
 
-extern "C" aclblasStatus_t aclblasStrsmBatchedEx(
+// 参数合法性校验：句柄、枚举、维度、lda/ldb。返回 SUCCESS 表示校验通过可继续；
+// 维度公共校验复用 aclblas_minimal.h 的 ValidateTrsmBatchedDims（与 aclblasCtrsmBatched2
+// 共用单份实现，消除重复代码块），校验抽出后入口函数圈复杂度回到阈值内
+static aclblasStatus_t ValidateStrsmArgs(
     aclblasHandle_t handle, aclblasSideMode_t side, aclblasFillMode_t uplo, aclblasOperation_t transa,
     aclblasDiagType_t diag, int64_t m, int64_t n, const float* alpha, const float* const aArray[], int64_t lda,
     float* const bArray[], int64_t ldb, int64_t batchCount)
@@ -333,12 +355,18 @@ extern "C" aclblasStatus_t aclblasStrsmBatchedEx(
     if (!IsValidSide(side) || !IsValidUplo(uplo) || !IsValidRealTrans(transa) || !IsValidDiag(diag)) {
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (m < 0 || n < 0 || batchCount < 0 || alpha == nullptr || aArray == nullptr || bArray == nullptr) {
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
-    int64_t minLda = (side == ACLBLAS_SIDE_LEFT) ? std::max((int64_t)1, m) : std::max((int64_t)1, n);
-    if (lda < minLda || ldb < std::max((int64_t)1, m)) {
-        return ACLBLAS_STATUS_INVALID_VALUE;
+    return ValidateTrsmBatchedDims(side, m, n, lda, ldb, batchCount, alpha, aArray, bArray);
+}
+
+extern "C" aclblasStatus_t aclblasStrsmBatchedEx(
+    aclblasHandle_t handle, aclblasSideMode_t side, aclblasFillMode_t uplo, aclblasOperation_t transa,
+    aclblasDiagType_t diag, int64_t m, int64_t n, const float* alpha, const float* const aArray[], int64_t lda,
+    float* const bArray[], int64_t ldb, int64_t batchCount)
+{
+    aclblasStatus_t vst =
+        ValidateStrsmArgs(handle, side, uplo, transa, diag, m, n, alpha, aArray, lda, bArray, ldb, batchCount);
+    if (vst != ACLBLAS_STATUS_SUCCESS) {
+        return vst;
     }
     if (m == 0 || n == 0 || batchCount == 0) {
         return ACLBLAS_STATUS_SUCCESS;
