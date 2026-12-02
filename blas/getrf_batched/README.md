@@ -52,6 +52,15 @@ aclblasStatus_t aclblasSgetrfBatched(aclblasHandle_t handle, int n, float *const
 - PivotArray != NULL 时 infoArray 不可为 NULL
 - PivotArray == NULL 合法（禁用主元选取，执行非主元 LU 分解）
 
+#### 非法参数的返回状态
+
+| 返回状态 | 触发条件 |
+|----------|----------|
+| ACLBLAS_STATUS_HANDLE_IS_NULLPTR | handle == NULL。 |
+| ACLBLAS_STATUS_INVALID_VALUE | n < 0、batchSize < 0，或 lda < max(1, n)。当 n > 0 且 batchSize > 0 时，Aarray == NULL，或 PivotArray != NULL 且 infoArray == NULL，也返回此状态。 |
+
+先检查 handle；句柄有效时，依次检查 n、batchSize 和 lda。若 n == 0 或 batchSize == 0，则在检查矩阵指针前返回成功。
+
 #### 调用示例
 
 示例代码如下，仅供参考，具体编译和执行过程请参考[编译与运行样例](https://gitcode.com/cann/ops-blas/blob/master/docs/zh/develop/compile_and_run_example.md)。
