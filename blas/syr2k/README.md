@@ -278,7 +278,7 @@ int aclblasSsyr2kTest(AclContext& ctx)
 
     // 打印 C 矩阵上三角部分
     for (int i = 0; i < n; i++) {
-        for (int j = 0; j < n; j++) {
+        for (int j = i; j < n; j++) {
             printf("C[%d][%d] = %f  ", i, j, hC[i + j * ldc]);
         }
         printf("\n");
