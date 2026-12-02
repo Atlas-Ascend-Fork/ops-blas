@@ -487,7 +487,7 @@ aclblasStatus_t aclblasChemm(aclblasHandle_t handle, aclblasSideMode_t side, acl
 #### 约束说明
 
 - handle 不可为 nullptr，否则返回 ACLBLAS_STATUS_HANDLE_IS_NULLPTR
-- side 必须为 ACLBLAS_SIDE_LEFT 或 ACLBLAS_SIDE_RIGHT，uplo 必须为 ACLBLAS_UPPER 或 ACLBLAS_LOWER，非法值返回 ACLBLAS_STATUS_INVALID_VALUE
+- side 必须为 ACLBLAS_SIDE_LEFT 或 ACLBLAS_SIDE_RIGHT，uplo 必须为 ACLBLAS_UPPER 或 ACLBLAS_LOWER；arch35 实现中非法值返回 ACLBLAS_STATUS_INVALID_VALUE，arch22 实现中非法值返回 ACLBLAS_STATUS_INVALID_ENUM
 - m >= 0，n >= 0，否则返回 ACLBLAS_STATUS_INVALID_VALUE
 - m==0 或 n==0 时直接返回 ACLBLAS_STATUS_SUCCESS，不访问任何指针、不校验 ld 参数（BLAS 标准）
 - side=LEFT 时：lda >= max(1, m)；side=RIGHT 时：lda >= max(1, n)

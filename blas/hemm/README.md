@@ -63,7 +63,7 @@ aclblasStatus_t aclblasChemm(aclblasHandle_t handle, aclblasSideMode_t side, acl
 - `side=ACLBLAS_SIDE_LEFT`：A 为 `m×m` 的厄米特矩阵，结果为 `C = alpha*A*B + beta*C`。
 - `side=ACLBLAS_SIDE_RIGHT`：A 为 `n×n` 的厄米特矩阵，结果为 `C = alpha*B*A + beta*C`。
 - 仅访问 `uplo`（UPPER/LOWER）所指的 A 三角；A 对角元素的虚部一律当作 0。
-- `side`/`uplo` 取值非法时返回 `ACLBLAS_STATUS_INVALID_ENUM`。
+- arch22 实现中，`side`/`uplo` 取值非法时返回 `ACLBLAS_STATUS_INVALID_ENUM`。
 - 当 `m<0`、`n<0`、`alpha`/`beta` 为空指针或前导维不满足下界时，返回 `ACLBLAS_STATUS_INVALID_VALUE`。
 - `m==0` 或 `n==0` 属合法的空操作，直接返回 `ACLBLAS_STATUS_SUCCESS`（先于前导维校验）。
 - 前导维下界：`lda >= max(1, side==LEFT ? m : n)`、`ldb >= max(1, m)`、`ldc >= max(1, m)`。
