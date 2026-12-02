@@ -53,7 +53,7 @@ aclblasStatus_t aclblasSgetrsBatched(aclblasHandle_t handle, aclblasOperation_t 
 - n >= 0, nrhs >= 0, batchCount >= 0
 - nrhs <= 256
 - lda >= max(1, n), ldb >= max(1, n)
-- n == 0 或 nrhs == 0 或 batchCount == 0 时直接返回成功，不启动 Kernel
+- 在 n、nrhs、batchCount、lda、ldb 等结构参数通过校验后，n == 0、nrhs == 0 或 batchCount == 0 时返回成功，不启动 Kernel
 - 矩阵以列主序（Column-major）存储，与 LAPACK 标准一致
 - 调用前必须先使用 aclblasSgetrfBatched 对 Aarray[i] 完成 LU 分解
 
