@@ -15,6 +15,7 @@ P * A[i] = L * U,   i = 0, 1, ..., batchSize - 1
 | 接口名 | 功能简述 |
 |--------|---------|
 | aclblasSgetrfBatched | 单精度批量 LU 分解（带部分主元选取） |
+| aclblasCgetrfBatched | 单精度复数批量 LU 分解（支持可选主元） |
 
 ## 算子执行接口
 
@@ -226,3 +227,44 @@ int main()
     return 0;
 }
 ```
+
+### aclblasCgetrfBatched
+
+对一批列主序 complex64 方阵原地执行 LU 分解：
+
+```
+P[i] * A[i] = L[i] * U[i],   i = 0, 1, ..., batchSize - 1
+```
+
+#### 产品支持情况
+
+- Ascend 950PR：支持（arch35）
+- Atlas A2 / Atlas A3：不支持
+- Ascend 310P：不支持
+
+#### 函数原型
+
+```cpp
+aclblasStatus_t aclblasCgetrfBatched(
+    aclblasHandle_t handle, int n, aclblasComplex *const Aarray[], int lda,
+    int *PivotArray, int *infoArray, int batchSize)
+```
+
+#### 参数和边界说明
+
+| 参数名 | 说明 |
+|--------|------|
+| handle | 有效 ops-blas 句柄；空句柄返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`。 |
+| n | 每个矩阵的阶数，要求 `n >= 0`。 |
+| Aarray | Device 上的矩阵指针数组；每个元素指向一个 Device 上的列主序 complex64 方阵，分解结果原地写回。 |
+| lda | 矩阵 leading dimension，要求 `lda >= max(1, n)`；允许列间 padding。 |
+| PivotArray | Device 上的主元输出，容量为 `n * batchSize` 个 `int`，主元位置为 1-based；传 `nullptr` 时不执行主元选取。 |
+| infoArray | Device 上的状态输出，容量为 `batchSize` 个 `int`；`infoArray[i] == 0` 表示成功，正值 `k` 表示第 `k` 个对角主元为零。主元模式下必需；无主元模式下可为 `nullptr`。 |
+| batchSize | 批次数量，要求 `batchSize >= 0`。 |
+
+- `n == 0` 或 `batchSize == 0` 时，在句柄及标量参数校验后直接返回成功，不访问矩阵、主元或状态指针。
+- `PivotArray != nullptr` 且 `infoArray == nullptr` 时返回 `ACLBLAS_STATUS_INVALID_VALUE`。
+- 矩阵按列主序存储，`Aarray[i][row + col * lda]` 表示第 `i` 个矩阵的 `(row, col)` 元素。
+- 接口异步执行；读取矩阵、主元或状态前须同步句柄绑定的 stream。
+
+更完整的测试与示例说明见[CgetrfBatched 测试说明](../../test/getrf_batched/cgetrf_batched/README.md)。
