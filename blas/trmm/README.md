@@ -76,6 +76,10 @@ aclblasStatus_t aclblasStrmm(aclblasHandle_t handle, aclblasSideMode_t side, acl
 - alpha == 0 时，A 和 B 不需要是有效的输入指针（可为 nullptr），结果 C 的 m×n 区域全为 0
 - alpha != 0 时，A、B 不可为 nullptr，否则返回 ACLBLAS_STATUS_INVALID_VALUE
 
+#### 原地调用
+
+`aclblasStrmm` 支持 `B` 与 `C` 指向同一 Device 缓冲区（`C == B`）进行原地计算；此时要求 `ldb == ldc`。此说明仅适用于二者完全同指的情形。
+
 #### 精度验证
 
 采用 `MIXED_TOLERANCE` 混合容差策略（对齐[生态算子开源精度标准](https://gitcode.com/cann/opbase/blob/master/docs/zh/ops_precision_standard/experimental_standard.md) §2.1）：
