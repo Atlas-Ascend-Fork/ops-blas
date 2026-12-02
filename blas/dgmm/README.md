@@ -70,9 +70,9 @@ aclblasStatus_t aclblasSdgmm(aclblasHandle_t handle, aclblasSideMode_t mode, int
 #### 约束说明
 
 - handle 不能为 nullptr，否则返回 ACLBLAS_STATUS_HANDLE_IS_NULLPTR
-- mode 必须为 ACLBLAS_SIDE_LEFT 或 ACLBLAS_SIDE_RIGHT，否则返回 ACLBLAS_STATUS_INVALID_ENUM
-- m >= 0, n >= 0，否则返回 ACLBLAS_STATUS_INVALID_VALUE
-- m == 0 或 n == 0 时为 no-op，直接返回 ACLBLAS_STATUS_SUCCESS（跳过以下所有校验）
+- m == 0 或 n == 0 时，在 handle 非空检查后立即返回 ACLBLAS_STATUS_SUCCESS；此路径不校验 mode、m/n 的非负性、incx、lda、ldc、A/x/C 指针或原地执行条件
+- 当 m != 0 且 n != 0 时，mode 必须为 ACLBLAS_SIDE_LEFT 或 ACLBLAS_SIDE_RIGHT，否则返回 ACLBLAS_STATUS_INVALID_ENUM
+- 当 m != 0 且 n != 0 时，m >= 0, n >= 0，否则返回 ACLBLAS_STATUS_INVALID_VALUE
 - 以下约束仅在 m > 0 且 n > 0 时生效：
 - incx 不可为 0 或 INT32_MIN（返回 ACLBLAS_STATUS_INVALID_VALUE），可为负数表示反向访问 x（issue #1326：arch35 对齐 arch22 拒绝 INT32_MIN）
 - lda >= max(1, m)，否则返回 ACLBLAS_STATUS_INVALID_VALUE
