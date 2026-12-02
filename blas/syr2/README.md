@@ -418,6 +418,7 @@ aclblasStatus_t aclblasCher2(
 - 先检查结构参数，再处理 `n=0` 或 `alpha=(0,0)`：返回 SUCCESS 且不访问 x/y/A，允许这三个指针为空。
 - 非 no-op 时 x/y/A 必须非空。空 handle 返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`，
   非法 uplo 返回 `ACLBLAS_STATUS_INVALID_ENUM`，其他非法结构参数、空数据指针返回 `ACLBLAS_STATUS_INVALID_VALUE`。
+- Arch35 先检查 `n<0`，再检查 `uplo`：二者同时非法时返回 `ACLBLAS_STATUS_INVALID_VALUE`；`n>=0` 时非法 `uplo` 返回 `ACLBLAS_STATUS_INVALID_ENUM`（包括 `n=0`）。这些检查先于 no-op 快返回。
 - 与随任务 CSV 一致，`INT_MIN` 步长返回 INVALID_VALUE，避免不可表示的 int 绝对值。
 - Host 不同步 stream；调用者在读回结果前同步。没有设备 alpha 指针模式或 CPU 回退。
 - Ascend C kernel 直调实现位于 `arch35/cher2_*`。连续向量的 n=256~4096 使用 AIV SoA 路径，
