@@ -1,6 +1,7 @@
 # GemmEx、SgemmEx、CgemmEx
 
 计算列主序矩阵 `C = alpha * op(A) * op(B) + beta * C`。`op(A)`为m×k，`op(B)`为k×n，C为m×n。操作N保持原矩阵，T转置，C共轭转置；实数的C与T等价，复数的C会对虚部变号。
+在 arch35 的 CgemmEx 中，当 A、B 为复数且 `Ctype=ACL_FLOAT` 时，C 只存储公式右侧复数结果的实部，虚部不写入 C。
 
 ## 产品与类型
 
