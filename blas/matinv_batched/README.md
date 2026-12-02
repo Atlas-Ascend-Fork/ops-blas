@@ -51,7 +51,7 @@ aclblasStatus_t aclblasSmatinvBatched(aclblasHandle_t handle, int n, const float
 - batchSize >= 0
 - lda >= max(1, n)
 - lda_inv >= max(1, n)
-- 当 n == 0 或 batchSize == 0 时，函数直接返回成功，不访问 A / Ainv / info 指针（允许传 nullptr）
+- 在 n、batchSize、lda、lda_inv 均通过参数校验后，当 n == 0 或 batchSize == 0 时，函数返回成功，不访问 A / Ainv / info 指针（允许传 nullptr）
 - 当 n > 0 且 batchSize > 0 时，A、Ainv、info 不得为 nullptr
 - A[i] 与 Ainv[i] 的内存空间不可重叠
 - 矩阵以列主序（Column-major）存储
