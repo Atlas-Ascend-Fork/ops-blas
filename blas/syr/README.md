@@ -62,6 +62,7 @@ aclblasStatus_t aclblasSsyr(aclblasHandle_t handle, aclblasFillMode_t uplo, cons
 ```cpp
 #include <cstdio>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 #include "acl/acl.h"
