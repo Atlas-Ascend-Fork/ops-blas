@@ -29,7 +29,7 @@ beta 之所以限定为实数，是因为复数 beta 会破坏 C 的 Hermitian �
 
 - Ascend 950PR / Ascend 950DT：支持
 - Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持
-- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：不支持
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持
 
 > Ascend 950PR/Ascend 950DT 上的 cher2k 依赖 CANN asc-devkit >= 9.1（`ASC_DEVKIT_MAJOR >= 9 && ASC_DEVKIT_MINOR >= 1`），低于该版本时编译与运行将跳过此算子。
 
@@ -61,7 +61,7 @@ aclblasStatus_t aclblasCher2k(aclblasHandle_t handle, aclblasFillMode_t uplo, ac
 
 #### 约束说明
 
-以下约束对 arch22（Atlas A2）与 arch35（Ascend 950）两代实现均适用：
+以下约束对 arch22（Atlas A2/A3）与 arch35（Ascend 950）两代实现均适用：
 
 - n >= 0, k >= 0
 - uplo 为 ACLBLAS_UPPER 或 ACLBLAS_LOWER；越界枚举值返回 ACLBLAS_STATUS_INVALID_ENUM
@@ -78,7 +78,7 @@ aclblasStatus_t aclblasCher2k(aclblasHandle_t handle, aclblasFillMode_t uplo, ac
 - A、B、C 为列主序 complex64（`aclblasComplex`，即 fp32 实部 + fp32 虚部）存储的 Device 内存
 - 工作区大小由对齐后的 n、k 和 kernel 路径共同决定（arch35 通用管线的定量公式见下方 arch35 分组）。申请失败或超过 `ACLBLAS_MAX_WORKSPACE_SIZE` 时返回错误，停止 launch
 
-arch22（Atlas A2）实现：
+arch22（Atlas A2/A3）实现：
 
 - C 指针口径：n>0 时 C 必须非空；唯一例外是零乘积（alpha=0 或 k=0）且 beta=0 的无写出 quick return
 - kernel 每次调用读取 Device 标量的真实值；同一标量地址更新数值后可复用
