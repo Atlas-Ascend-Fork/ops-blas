@@ -59,7 +59,7 @@ aclblasStatus_t aclblasCgetriBatched(
 
 - 调用前，输入必须是与本接口 n、lda、batchSize 一致的复数 LU 分解结果；
 - Aarray[i] 与 Carray[i] 不可重叠；
-- n == 0 或 batchSize == 0 时直接返回成功，不启动 Kernel；
+- 在 `n`、`batchSize`、`lda` 和 `ldc` 通过结构参数校验后，`n == 0` 或 `batchSize == 0` 时直接返回成功，不启动 Kernel；
 - PivotArray == nullptr 合法，表示无主元 LU；
 - 接口异步执行，读取 Carray/infoArray 前必须同步 handle 绑定的 stream；
 - n >= 321 时采用 blocked AIV+Cube 路径，并由 handle 的默认 workspace 管理中间实部/虚部平面；workspace 分配失败时返回对应错误码；
