@@ -16,6 +16,7 @@ A = alpha * x * y^T + alpha * y * x^T + A
 |--------|---------|
 | aclblasSsyr2 | 单精度对称秩-2更新 |
 | aclblasCsyr2 | 单精度复数对称秩-2更新，不共轭 |
+| aclblasCher2 | 单精度复数 Hermitian 秩-2更新 |
 
 ## 算子执行接口
 
