@@ -39,7 +39,7 @@ aclblasStatus_t aclblasSspmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带 stream，Host 内存 |
 | uplo | 输入 | aclblasFillMode_t | ACLBLAS_UPPER(121) 或 ACLBLAS_LOWER(122)，Host 内存 |
-| n | 输入 | int | 方阵阶数，n >= 0，Host 内存 |
+| n | 输入 | int | 方阵阶数；Ascend 950（Arch35）要求 n >= 0；Atlas A2/A3（Arch22）在合法 uplo 且 handle 非空时 n <= 0 直接返回成功，Host 内存 |
 | alpha | 输入 | const float*（FP32） | 标量 alpha 的指针，Host 内存 |
 | AP | 输入 | const float*（FP32） | 对称压缩矩阵，共 n(n+1)/2 个元素，Device 内存 |
 | x | 输入 | const float*（FP32） | 输入向量，n 个元素，Device 内存 |
@@ -50,8 +50,9 @@ aclblasStatus_t aclblasSspmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 
 #### 约束说明
 
-- n >= 0
-- incx != 0, incy != 0
+- Ascend 950PR / Ascend 950DT（Arch35）：n < 0 时返回 ACLBLAS_STATUS_INVALID_VALUE；n == 0 时直接返回 ACLBLAS_STATUS_SUCCESS。
+- Atlas A2 / Atlas A3（Arch22）：在 uplo 合法且 handle 非空时，n <= 0 直接返回 ACLBLAS_STATUS_SUCCESS；n > 0 时校验 incx、incy 及其他指针参数。
+- n > 0 时 incx != 0, incy != 0。
 
 #### 调用示例
 
