@@ -391,3 +391,4 @@ int main()
     return 0;
 }
 ```
+- Atlas A2/A3（Arch22）在 `incx != 0` 之外还拒绝 `incx == INT_MIN`，返回 `ACLBLAS_STATUS_INVALID_VALUE`；Ascend 950（Arch35）当前实现不执行这项特殊拒绝。
