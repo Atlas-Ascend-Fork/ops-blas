@@ -418,7 +418,7 @@ A := alpha * x * x^H + A
 | handle | 输入 | aclblasHandle_t | 库上下文句柄，携带 stream，Host 内存 |
 | uplo | 输入 | aclblasFillMode_t | ACLBLAS_UPPER / ACLBLAS_LOWER |
 | n | 输入 | int | 矩阵阶数，n >= 0 |
-| alpha | 输入 | const float* | 实数标量，Host 或 Device 指针；Device 路径异步由 kernel 读取（与 Csyr 一致）；nullptr 非法；0.0 为 no-op |
+| alpha | 输入 | const float* | 实数标量，Host 或 Device 指针；Device 路径异步由 kernel 读取（与 Csyr 一致）；nullptr 非法；零值行为见下方约束 |
 | x | 输入 | const aclblasComplex* | 复数向量，Device 内存 |
 | incx | 输入 | int | 步长，incx != 0，支持负步长；`INT_MIN` 非法 |
 | A | 输入/输出 | aclblasComplex* | Hermitian 矩阵，Device 内存，列主序 |
@@ -426,7 +426,9 @@ A := alpha * x * x^H + A
 
 #### 约束说明
 
-- `n == 0` 或 `alpha == 0.0`：合法 quick return，不更新 A
+- `n == 0`：合法 quick return，不更新 A
+- `alpha` 为 Host 指针且值为 `0.0`：参数校验通过后 quick return，不更新 A
+- `alpha` 为 Device 指针且 `x`、`A` 均非空时，kernel 异步读取 `alpha` 并执行更新；此路径不保证零值 quick return。若 `x` 含 NaN/Inf，IEEE 运算可能将 NaN 写入指定三角区域，对角虚部更新后置 0。若 `x` 或 `A` 为空，Host 侧会读取 Device `alpha` 以判断是否 quick return
 - 非法 `uplo` 返回 `ACLBLAS_STATUS_INVALID_ENUM`
 - `incx == 0` 或 `incx == INT_MIN` 返回 `ACLBLAS_STATUS_INVALID_VALUE`
 
