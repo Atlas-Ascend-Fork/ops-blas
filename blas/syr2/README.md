@@ -52,6 +52,7 @@ aclblasStatus_t aclblasSsyr2(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 #### 约束说明
 
 - n >= 0，n==0 时直接返回成功
+- 零维调用的校验顺序按架构区分：Atlas A2/A3（arch22）在返回前仍校验 uplo、incx/incy、lda 及 alpha/x/y/A 非空；Ascend 950PR/950DT（arch35）在 handle 和 n 校验后直接返回，n==0 时不校验或读取其余参数，x/y/A 可为空。跨架构调用若需一致行为，请使用有效 uplo、非零 incx/incy、lda >= 1，且 alpha/x/y/A 均非空
 - incx != 0，incy != 0
 - lda >= max(1, n)
 - 算子输入 shape 为 [n]、[n]、[n, n]，输出 shape 为 [n, n]
