@@ -80,7 +80,9 @@ aclblasStatus_t aclblasLtMatmul(aclblasLtHandle_t lightHandle, aclblasLtMatmulDe
 
 #### 约束说明
 
-- M、N、K >= 0；M=0 或 N=0 时为空操作，直接返回 `ACLBLAS_STATUS_SUCCESS`
+- M、N、K 为非负维度；M=0 或 N=0 时直接返回 `ACLBLAS_STATUS_SUCCESS`。
+  当 M、N>0 且 K=0 时，Atlas A2/A3（arch22）按 `D=beta*C` 执行且不读取 A/B；
+  Ascend 950PR/950DT（arch35）返回 `ACLBLAS_STATUS_INVALID_VALUE`。
 - Atlas A2/A3 的 A/B/C/D 均为 FP32；以下 MXFP8/MXFP4 与 BF16 输出约束仅适用于 Ascend 950PR/950DT
 - 原有 FP32 路径保持不变。MXFP8 路径仅支持 E4M3FN 输入、BF16 输出；MXFP4 支持 E2M1 输入、FP32/BF16 输出。上述路径的 C 为 FP32/BF16
 - transA / transB 支持 `ACLBLAS_OP_N`（不转置）、`ACLBLAS_OP_T`（转置）；Atlas A2/A3 还支持 `ACLBLAS_OP_C`，其 FP32 实数计算与 T 等价
