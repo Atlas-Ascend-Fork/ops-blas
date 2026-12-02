@@ -52,6 +52,7 @@ aclblasStatus_t aclblasSger(aclblasHandle_t handle, int m, int n, const float *a
 
 - m >= 0, n >= 0
 - incx != 0, incy != 0
+- 当 m > 0 且 n > 0 时，incx == INT_MIN 或 incy == INT_MIN 均无效，返回 `ACLBLAS_STATUS_INVALID_VALUE`。
 - lda >= max(1, m)
 
 ### aclblasCgeru
