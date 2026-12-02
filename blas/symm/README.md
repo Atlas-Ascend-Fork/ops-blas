@@ -372,16 +372,6 @@ int aclblasCsymmTest(AclContext& ctx)
     CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMalloc for C failed. ERROR: %d\n", aclRet); return aclRet);
     std::unique_ptr<void, aclError (*)(void*)> dCPtr(rawC, aclrtFree);
 
-    void* rawAlpha = nullptr;
-    aclRet = aclrtMalloc(&rawAlpha, sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST);
-    CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMalloc for alpha failed. ERROR: %d\n", aclRet); return aclRet);
-    std::unique_ptr<void, aclError (*)(void*)> dAlphaPtr(rawAlpha, aclrtFree);
-
-    void* rawBeta = nullptr;
-    aclRet = aclrtMalloc(&rawBeta, sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST);
-    CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMalloc for beta failed. ERROR: %d\n", aclRet); return aclRet);
-    std::unique_ptr<void, aclError (*)(void*)> dBetaPtr(rawBeta, aclrtFree);
-
     aclRet = aclrtMemcpy(dAPtr.get(), aSize, hA.data(), aSize, ACL_MEMCPY_HOST_TO_DEVICE);
     CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMemcpy for A failed. ERROR: %d\n", aclRet); return aclRet);
 
@@ -391,22 +381,17 @@ int aclblasCsymmTest(AclContext& ctx)
     aclRet = aclrtMemcpy(dCPtr.get(), cSize, hC.data(), cSize, ACL_MEMCPY_HOST_TO_DEVICE);
     CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMemcpy for C failed. ERROR: %d\n", aclRet); return aclRet);
 
-    aclRet = aclrtMemcpy(dAlphaPtr.get(), sizeof(aclblasComplex), &alpha, sizeof(aclblasComplex), ACL_MEMCPY_HOST_TO_DEVICE);
-    CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMemcpy for alpha failed. ERROR: %d\n", aclRet); return aclRet);
-
-    aclRet = aclrtMemcpy(dBetaPtr.get(), sizeof(aclblasComplex), &beta, sizeof(aclblasComplex), ACL_MEMCPY_HOST_TO_DEVICE);
-    CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMemcpy for beta failed. ERROR: %d\n", aclRet); return aclRet);
-
+    // arch35：alpha、beta 位于 Host；A、B、C 位于 Device。
     // 4. 调用 aclblasCsymm
     // 计算 C = 1.0 * A * B + 0.0 * C (side=LEFT, uplo=LOWER)
     // 期望结果 C = [[1+3i, 7+1i], [3+6i, 11+2i]]
     blasRet = aclblasCsymm(
         handlePtr.get(), ACLBLAS_SIDE_LEFT, ACLBLAS_LOWER,
         m, n,
-        static_cast<const aclblasComplex*>(dAlphaPtr.get()),
+        &alpha,
         static_cast<const aclblasComplex*>(dAPtr.get()), lda,
         static_cast<const aclblasComplex*>(dBPtr.get()), ldb,
-        static_cast<const aclblasComplex*>(dBetaPtr.get()),
+        &beta,
         static_cast<aclblasComplex*>(dCPtr.get()), ldc);
     CHECK_RET(blasRet == ACLBLAS_STATUS_SUCCESS, LOG_PRINT("aclblasCsymm failed. ERROR: %d\n", blasRet);
               return blasRet);
