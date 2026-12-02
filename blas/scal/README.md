@@ -25,8 +25,8 @@ x[i] = alpha * x[i]  (i = 0 .. n-1，步长为 incx)
 #### 产品支持情况
 
 - Ascend 950PR / Ascend 950DT：支持
-- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持
-- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持（arch22 实现）
+- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持（arch22 实现）
 
 #### 函数原型
 
@@ -325,8 +325,8 @@ g++ -std=c++17 example.cpp -Iinclude -I"$ASCEND_HOME_PATH/include" \
 #### 产品支持情况
 
 - Ascend 950PR / Ascend 950DT：支持
-- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：待支持
-- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：待支持
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持
+- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持
 
 #### 函数原型
 
