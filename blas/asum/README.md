@@ -7,7 +7,11 @@
 数学表达式：
 
 ```
-result = sum(|x[i]|) for i = 0 to n-1
+aclblasSasum:
+result = Σ |x[j]|, j = 0 ... n-1
+
+aclblasScasum:
+result = Σ (|Re(x[j])| + |Im(x[j])|), j = 0 ... n-1
 ```
 
 正常计算路径（`n > 0` 且 `incx > 0`）遵循 IEEE 754 非有限值传播：被选元素中任一输入为 NaN 时结果为 NaN；没有 NaN 但包含无穷值，或有限绝对值之和溢出时，结果为正无穷。
@@ -233,6 +237,9 @@ int aclblasScasumTestDemo()
     return ACL_SUCCESS;
 }
 ```
+
+本例中 `x[j] = (j+1) - (j+1)i`（`j = 0 ... 15`，`i` 为虚数单位），按实部和虚部分别取绝对值，
+期望输出为 `scasum result: 272.000000`。
 
 ### aclblasScasum
 
