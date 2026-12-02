@@ -63,6 +63,7 @@ aclblasStatus_t aclblasStbsv(aclblasHandle_t handle,
 - lda > k
 - incx != 0 且 incx != INT_MIN（arch22/arch35，快速返回前同样校验）
 - k == 0 且 diag == UNIT 时直接返回成功（x 不变）
+- diag == NON_UNIT 时对角元素必须非零；diag == UNIT 时忽略 A 的对角元素
 - 算子输入 shape 为 [(k+1)×n]、[n]，输出 shape 为 [n]
 - Host 侧不做流同步，调用方需自行管理同步
 
@@ -103,7 +104,7 @@ int main()
     aclrtMemcpy(aDev, aBytes, aHost, aBytes, ACL_MEMCPY_HOST_TO_DEVICE);
     aclrtMemcpy(xDev, xBytes, xHost, xBytes, ACL_MEMCPY_HOST_TO_DEVICE);
 
-    aclblasStbsv(handle, ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT,
+    aclblasStbsv(handle, ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_UNIT,
                  n, k, static_cast<const float *>(aDev), lda,
                  static_cast<float *>(xDev), incx);
 
