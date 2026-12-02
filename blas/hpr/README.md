@@ -38,7 +38,7 @@ aclblasStatus_t aclblasChpr(aclblasHandle_t handle, aclblasFillMode_t uplo, int 
 | 参数名 | 输入/输出 | 参数类型 | 说明 |
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带 stream，Host 内存 |
-| uplo | 输入 | aclblasFillMode_t | ACLBLAS_UPPER(121) 或 ACLBLAS_LOWER(122)，指定更新的三角区域，Host 内存 |
+| uplo | 输入 | aclblasFillMode_t | ACLBLAS_UPPER(121) 或 ACLBLAS_LOWER(122)，指定更新的三角区域，Host 内存；n>0 时其他取值返回 `ACLBLAS_STATUS_INVALID_VALUE`（handle 有效且 n=0 时 quick return，不校验 uplo） |
 | n | 输入 | int | 矩阵阶数，n >= 0，Host 内存 |
 | alpha | 输入 | const float*（FP32） | 实数标量乘数指针，Host/Device 内存 |
 | x | 输入 | const aclblasComplex* | 输入向量指针，长度至少 1 + (n-1) * abs(incx)，Device 内存 |
