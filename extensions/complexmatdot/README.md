@@ -45,6 +45,10 @@ aclblasStatus_t aclblasComplexMatDot(
 | maty | 输入 | const aclblasComplex* | 复数矩阵，维度为 m x n，Device 内存 |
 | result | 输出 | aclblasComplex* | 复数矩阵，维度为 m x n，Device 内存 |
 
+#### 返回语义
+
+本接口在 `handle` 当前绑定的 stream 中执行，并在函数返回前同步该 stream。返回 `ACLBLAS_STATUS_SUCCESS` 时，`result` 的写入已经完成；stream 同步失败时返回 `ACLBLAS_STATUS_INTERNAL_ERROR`。
+
 #### 约束说明
 
 无
