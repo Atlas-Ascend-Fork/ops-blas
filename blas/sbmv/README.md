@@ -39,7 +39,7 @@ aclblasStatus_t aclblasSsbmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 | 参数名 | 输入/输出 | 参数类型 | 说明 |
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带 stream，Host 内存 |
-| uplo | 输入 | aclblasFillMode_t | ACLBLAS_UPPER(121) 或 ACLBLAS_LOWER(122)，Host 内存 |
+| uplo | 输入 | aclblasFillMode_t | ACLBLAS_UPPER(121) 或 ACLBLAS_LOWER(122)，Host 内存；非法值在 Arch22 返回 `ACLBLAS_STATUS_INVALID_ENUM`，在 Arch35 返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | n | 输入 | int | 方阵阶数，Host 内存 |
 | k | 输入 | int | 次对角线/超对角线数量，Host 内存 |
 | alpha | 输入 | const float*（FP32） | 标量 alpha 的指针，Host 内存 |
