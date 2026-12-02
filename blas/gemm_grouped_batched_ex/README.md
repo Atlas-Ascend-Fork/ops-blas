@@ -55,7 +55,7 @@ aclblasStatus_t aclblasGemmGroupedBatchedEx(aclblasHandle_t handle, const aclbla
 | Carray | 输入/输出 | void* const [] | 长度为 sum(groupSize) 的设备指针数组，每个元素指向一个列主序输入/输出 C 矩阵，Device 内存 |
 | Ctype | 输入 | aclDataType | 所有 C 矩阵的元素类型，Host 内存 |
 | ldcArray | 输入 | const int[] | 长度为 groupCount，C 的 leading dimension，至少为 max(1, m[g])，Host 内存 |
-| groupCount | 输入 | int | 分组数量，必须 >= 0；为 0 时接口直接返回成功，Host 内存 |
+| groupCount | 输入 | int | 分组数量，必须 >= 0；为 0 时，仅在句柄有效且数据类型组合受支持后返回成功，Host 内存 |
 | groupSize | 输入 | const int[] | 长度为 groupCount，每组包含的矩阵实例数，每个值必须 >= 0，Host 内存 |
 | computeType | 输入 | aclblasComputeType_t | 缩放系数和计算精度类型，支持 ACLBLAS_COMPUTE_16F 或 ACLBLAS_COMPUTE_32F，Host 内存 |
 
@@ -104,9 +104,14 @@ arch35 每次调用按需申请并在返回前释放临时 Device 工作区，�
 workspace；临时工作区申请失败时返回 `ACLBLAS_STATUS_ALLOC_FAILED`。
 
 所有矩阵为列主序，支持 N/T/C（实数 C 等同 T）和合法 leading dimension
-padding。m/n/k、groupCount、groupSize 非负。dtype 校验后，groupCount=0
-直接成功；groupCount>0 则校验 Host 数组与所有组参数，然后在实例总数>0
-时要求三个设备指针数组非空。空 m/n 或 groupSize 的组不执行计算。
+padding。m/n/k、groupCount、groupSize 非负。先检查 handle，再校验数据类型组合；
+两项均通过后，groupCount=0 返回成功，不读取分组数组或矩阵指针数组。
+groupCount>0 则校验 Host 数组与所有组参数，然后在实例总数>0 时要求三个设备
+指针数组非空。空 m/n 或 groupSize 的组不执行计算。
+
+For `groupCount=0`, the API checks the handle and supported data-type combination first.
+It returns `ACLBLAS_STATUS_SUCCESS` only after both checks pass and reads no per-group
+arrays or matrix pointer arrays.
 
 k=0 或 alpha=0 时不读取 A/B 矩阵与对应单个指针；beta=1 保持 C，beta=0
 直接写零，其余值缩放 C。正常 GEMM 的 beta=0 也不读取旧 C。结果仅覆盖
