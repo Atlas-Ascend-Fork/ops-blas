@@ -141,7 +141,12 @@ int aclblasStpttrTest(AclContext& ctx)
 
     // 输入压缩格式（按列打包上三角）：1 2 5 3 6 9
     float hAP[n * (n + 1) / 2] = {1.0f, 2.0f, 5.0f, 3.0f, 6.0f, 9.0f};
-    float hA[lda * n] = {0.0f};
+    // 初始化整个 A；未指定三角区域应保留该 sentinel 值。
+    float hA[lda * n] = {
+        -999.0f, -999.0f, -999.0f,
+        -999.0f, -999.0f, -999.0f,
+        -999.0f, -999.0f, -999.0f
+    };
 
     void *rawAP = nullptr;
     auto aclRet = aclrtMalloc(&rawAP, apSize, ACL_MEM_MALLOC_HUGE_FIRST);
@@ -152,6 +157,9 @@ int aclblasStpttrTest(AclContext& ctx)
     aclRet = aclrtMalloc(&rawA, aSize, ACL_MEM_MALLOC_HUGE_FIRST);
     CHECK_RET(aclRet == ACL_SUCCESS, return aclRet);
     std::unique_ptr<void, AclrtMemDeleter> dA(rawA);
+
+    aclRet = aclrtMemcpy(dA.get(), aSize, hA, aSize, ACL_MEMCPY_HOST_TO_DEVICE);
+    CHECK_RET(aclRet == ACL_SUCCESS, return aclRet);
 
     aclRet = aclrtMemcpy(dAP.get(), apSize, hAP, apSize, ACL_MEMCPY_HOST_TO_DEVICE);
     CHECK_RET(aclRet == ACL_SUCCESS, return aclRet);
@@ -175,7 +183,8 @@ int aclblasStpttrTest(AclContext& ctx)
     aclRet = aclrtMemcpy(hA, aSize, dA.get(), aSize, ACL_MEMCPY_DEVICE_TO_HOST);
     CHECK_RET(aclRet == ACL_SUCCESS, return aclRet);
 
-    // 预期结果（列主序上三角）：1 0 0 2 5 0 3 6 9
+    // 预期结果（列主序上三角；未指定下三角保留 -999）：
+    // 1 -999 -999 2 5 -999 3 6 9
     for (int i = 0; i < lda * n; i++) {
         printf("A[%d] = %f\n", i, hA[i]);
     }
