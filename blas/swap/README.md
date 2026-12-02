@@ -229,7 +229,7 @@ aclblasStatus_t aclblasCswap(aclblasHandle_t handle, int n, aclblasComplex* x, i
 
 #### 约束说明
 
-- n == 0 时直接返回成功，不执行任何操作；n < 0 返回 ACLBLAS_STATUS_INVALID_VALUE
+- n == 0 时直接返回成功，不执行任何操作；n < 0：Arch22 在 handle 有效时返回 ACLBLAS_STATUS_INVALID_VALUE；Arch35 返回 ACLBLAS_STATUS_SUCCESS，并在其他参数校验前作为 no-op。
 - n > 0 时 handle、x、y 均不可为 nullptr
 - incx != 0, incy != 0；incx/incy 不能为 INT32_MIN（步长无合法使用场景，对齐 arch22 口径显式拒绝，issue #1327）
 - 负步长按 Netlib BLAS 语义从物理向量尾部开始访问
