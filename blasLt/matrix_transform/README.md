@@ -54,7 +54,7 @@ aclblasStatus_t aclblasLtMatrixTransform(aclblasLtHandle_t lightHandle, aclblasL
 
 #### 约束说明
 
-- rows、cols >= 0；rows=0 或 cols=0 时为空操作，直接返回 `ACLBLAS_STATUS_SUCCESS`
+- rows、cols >= 0；rows=0 或 cols=0 时为空操作，直接返回 `ACLBLAS_STATUS_SUCCESS`；非空变换中参与的 rows、cols、ld 均须不超过 `UINT32_MAX`（2^32−1），超出范围返回 `ACLBLAS_STATUS_INVALID_VALUE`
 - 计算流程：输入按各自 dtype 读入，转换到 `scaleType` 域完成 `alpha·A + beta·B`，再转换为输出 dtype 并按 Cdesc 指定的 order 写回
 - A / B 的 dtype 必须一致（存在 B 时）；C 的 dtype 可按受支持的 scaleType 路径独立设置。支持 FP32 / FP16 / BF16 / INT8 / INT32 / FP8_E4M3FN / FP8_E5M2 / FP4_E2M1
 - scaleType 须与 dtype 路径匹配：浮点路径与 FP8 路径传 `ACL_FLOAT`，整数路径传 `ACL_INT32`，FP4 路径传 `ACL_BF16`；跨 scaleType 路径转换（如浮点输入直接转整数输出）返回 `ACLBLAS_STATUS_NOT_SUPPORTED`
