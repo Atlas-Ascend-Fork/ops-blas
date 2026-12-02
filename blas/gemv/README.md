@@ -257,6 +257,7 @@ aclblasStatus_t aclblasCgemv(aclblasHandle_t handle, aclblasOperation_t trans, i
 - m >= 0, n >= 0
 - lda >= max(1, m)
 - incx != 0, incy != 0
+- 对逻辑长度为 `len` 的 `x` 或 `y`，设备缓冲区至少应包含 `1 + (len - 1) * |inc|` 个 `aclblasComplex` 元素（`len > 0`；`x` 使用 `incx`，`y` 使用 `incy`）。对于正步长，逻辑元素 `i` 位于 `base[i * inc]`；对于 Ascend 950PR 支持的负步长，逻辑元素 `i` 位于 `base[(len - 1 - i) * |inc|]`。例如 `trans=N`、`m=n=64`、`incx=2`、`incy=3` 时，x、y 至少分别需要 127、190 个复数元素。
 - alpha、beta 不可为 nullptr
 - Atlas A2/A3（arch22）支持 Host 或 Device 标量；Device 标量由 handle 绑定的 stream 执行 D2H 读取并同步，函数返回时该次计算已完成。
 - Ascend 950PR/950DT（arch35）仅支持 Host 标量；计算任务异步下发到 handle 绑定的 stream，函数返回后读取或复用 Device y 前须同步该 stream。
