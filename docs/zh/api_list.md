@@ -568,7 +568,7 @@ aclblasStatus_t aclblasLtMatmulAlgoInit(aclblasLtHandle_t lightHandle,
                                         aclblasLtMatmulAlgo_t* algo);
 ```
 
-根据算法 ID 和数据类型组合初始化 `aclblasLtMatmulAlgo_t` 结构体。`algoId=0` 请求默认配置（编码后为 `0x00808201`）；非 0 值须为合法编码 ID，否则返回 `INVALID_VALUE`。
+根据算法 ID 和数据类型组合初始化 `aclblasLtMatmulAlgo_t` 结构体。`algoId=0` 请求默认配置；默认 ID 随构建架构变化：Atlas A2/A3（arch22）为 H0 `0x22000000`，Ascend 950PR/950DT（arch35）为 `0x00808201`。非 0 值须为所选架构支持的算法 ID，否则返回 `INVALID_VALUE`。
 
 | 返回值 | 含义 |
 |---|---|
@@ -1261,7 +1261,7 @@ SplitK 归约方案枚举。映射到 `PackedAlgo.flags` 低 2 位。用于 `ACL
 
 | 取值 | 含义 | 数据类型 | 默认值 |
 |---|---|---|---|
-| `ACLBLASLT_ALGO_CONFIG_ID` (0) | 只读。算法索引，由 AlgoInit / ConfigSet 维护。 | `int32_t` | `0x00808201` |
+| `ACLBLASLT_ALGO_CONFIG_ID` (0) | 只读。算法索引，由 AlgoInit / ConfigSet 维护。 | `int32_t` | arch22：`0x22000000`（H0）；arch35：`0x00808201` |
 | `ACLBLASLT_ALGO_CONFIG_TILE_ID` (1) | L1 Tile M×N 形状，见 `aclblasLtMatmulTile_t`。 | `uint32_t` | `TILE_128x128` |
 | `ACLBLASLT_ALGO_CONFIG_STAGES_ID` (2) | 流水级数，见 `aclblasLtMatmulStages_t`。 | `uint32_t` | `STAGES_1` |
 | `ACLBLASLT_ALGO_CONFIG_SPLITK_NUM` (3) | K 维切分数，范围 [1, 255]。 | `uint32_t` | 1 |
