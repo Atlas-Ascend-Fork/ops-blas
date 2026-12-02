@@ -945,8 +945,8 @@ Level 2 接口在矩阵与向量之间进行运算，典型操作包括通用矩
 | [aclblasSgemvBatched](../../blas/gemv_batched/README.md) | 单精度批量矩阵-向量乘法 |
 | [aclblasHSHgemvBatched](../../blas/gemv_batched/README.md) | FP16 入/出批量矩阵-向量乘法 |
 | [aclblasHSSgemvBatched](../../blas/gemv_batched/README.md) | FP16 入/FP32 出批量矩阵-向量乘法 |
-| [aclblasTSTgemvBatched](../../blas/gemv_batched/README.md) | FP16 入/FP16 出批量矩阵-向量乘法（T 精度变体） |
-| [aclblasTSSgemvBatched](../../blas/gemv_batched/README.md) | FP16 入/FP32 出批量矩阵-向量乘法（T 精度变体） |
+| [aclblasTSTgemvBatched](../../blas/gemv_batched/README.md) | BF16 入/BF16 出批量矩阵-向量乘法（T 精度变体） |
+| [aclblasTSSgemvBatched](../../blas/gemv_batched/README.md) | BF16 入/FP32 出批量矩阵-向量乘法（T 精度变体） |
 | [aclblasCgemvBatched](../../blas/gemv_batched/README.md) | 复数批量矩阵-向量乘法 |
 | [aclblasSgemvStridedBatched](../../blas/gemv_strided_batched/README.md) | FP32 批量矩阵-向量跨步乘法 |
 | [aclblasHSHgemvStridedBatched](../../blas/gemv_strided_batched/README.md) | FP16 入/出批量矩阵-向量跨步乘法 |
