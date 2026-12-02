@@ -111,7 +111,7 @@ __aicore__ inline void CsyrkDeintPipelined(
             DataCopyPad<float, PaddingMode::Compact>(nsrc, aGM[2 * baseN], cp, pp);
             SetFlag<HardEvent::MTE2_V>(nslot);
         }
-        WaitFlag<HardEvent::MTE3_V>(3);   // ar/ai free (prev store done)
+        WaitFlag<HardEvent::MTE3_V>(3); // ar/ai free (prev store done)
         DeInterleave(arUb, aiUb, src, static_cast<int32_t>(2 * nRows));
         SetFlag<HardEvent::V_MTE2>(slot); // read slot consumed
         SetFlag<HardEvent::V_MTE3>(2);    // ar/ai ready for the store
@@ -758,7 +758,8 @@ __aicore__ inline void CsyrkKernel::FullQuadCompute(uint32_t iBase, uint32_t jAb
     const uint32_t ldc = tiling_.ldc;
     const uint32_t cnt = rowsA * cols;
     FullQuadRead2D(iBase, jAbs, rowsA, cols);
-    uint64_t cOff = jAbs * ldc * 2 + iBase * 2;
+    // issue #1364: 乘法前显式升宽到 64 位，防止 jAbs*ldc*2 在 32 位内回绕
+    uint64_t cOff = static_cast<uint64_t>(jAbs) * ldc * 2ULL + static_cast<uint64_t>(iBase) * 2ULL;
     LocalTensor<float> cInUb = cInBuf_.Get<float>();
     LocalTensor<float> reUb = reBuf_.Get<float>();
     LocalTensor<float> imUb = imBuf_.Get<float>();
@@ -1200,7 +1201,8 @@ __aicore__ inline void CsyrkKernel::ProcessBetaHalf(
     uint32_t rowsA = rows & ~0x7u;
     if (rowsA > 0) {
         uint32_t cnt = rowsA * cols;
-        uint64_t cOff = jAbs * ldc * 2 + iBase * 2;
+        // issue #1364: iBase 项乘法前显式升宽到 64 位，防止 iBase*2 在 32 位内截断
+        uint64_t cOff = jAbs * ldc * 2ULL + static_cast<uint64_t>(iBase) * 2ULL;
         LoadCOldHalf(cInUb, reUb, imUb, cGM_, cOff, rowsA, cols, ldc);
         PipeBarrier<PIPE_ALL>();
 
@@ -1544,7 +1546,7 @@ struct CsyrkSimtArgs {
     uint32_t n;
     uint32_t ldc;
     uint32_t tempLdc;
-    uint32_t qStride;      // quadrant stride (n * tempLdc)
+    uint32_t qStride; // quadrant stride (n * tempLdc)
     uint8_t upper;
     uint8_t overwriteDiag; // useDirectDiag: overwrite C[i][i] from ar/ai
     uint32_t arLdc;
@@ -1587,7 +1589,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void csyrk_combi
         const uint32_t j = t / band;             // absolute column j
         const uint32_t r = rowLo + t - j * band; // absolute row i (fastest)
         if (a.upper ? (j < r) : (j > r)) {
-            continue;                            // outside the uplo triangle
+            continue; // outside the uplo triangle
         }
         // temp column-major DNExt: quad q element (i,j) at q*qStride + j*tempLdc + i.
         const uint64_t off = static_cast<uint64_t>(j) * tempLdc + r;
