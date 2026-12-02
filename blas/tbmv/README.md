@@ -294,12 +294,12 @@ aclblasStatus_t aclblasStbmv_legacy(aclblasHandle_t handle, aclblasFillMode uplo
 | uplo | 输入 | aclblasFillMode | 矩阵填充类型：ACLBLAS_UPPER(上三角)、ACLBLAS_LOWER(下三角)，Host 内存 |
 | trans | 输入 | aclblasOperation | 矩阵操作类型：ACLBLAS_OP_N(不转置)、ACLBLAS_OP_T(转置)、ACLBLAS_OP_C(共轭转置，实数下同 T)，Host 内存 |
 | diag | 输入 | aclblasDiagType | 对角线类型：ACLBLAS_NON_UNIT(非单位对角线)、ACLBLAS_UNIT(单位对角线，对角元素视为 1)，Host 内存 |
-| a | 输入 | const float*（FP32） | 下三角带状矩阵 float 数组，维度为 lda x n，Device 内存 |
+| a | 输入 | const float*（FP32） | 由 uplo 指定上三角或下三角的带状矩阵 float 数组，维度为 lda x n，Device 内存 |
 | lda | 输入 | int64_t | 矩阵 a 存储的主维长度，lda >= k + 1，Host 内存 |
 | x | 输入 | const float*（FP32） | float 输入向量，包含 n 个元素，Device 内存 |
 | y | 输出 | float*（FP32） | float 输出向量，包含 n 个元素，Device 内存 |
 | n | 输入 | int64_t | 矩阵 A 的行数和列数，Host 内存 |
-| k | 输入 | int64_t | 下三角带状矩阵的半带宽，Host 内存 |
+| k | 输入 | int64_t | 三角带状矩阵的半带宽，Host 内存 |
 | incx | 输入 | int64_t | x 中连续元素之间的步长，Host 内存 |
 
 #### 约束说明
