@@ -57,7 +57,7 @@ aclblasStatus_t aclblasCher2k(aclblasHandle_t handle, aclblasFillMode_t uplo, ac
 | C | 输入/输出 | aclblasComplex*（复数 FP32） | N×N Hermitian 复矩阵，输入旧值，输出新值，仅 uplo 指定三角区域被更新，Device 内存 |
 | ldc | 输入 | int | C 矩阵的主维，ldc >= max(1, n)，Host 内存 |
 
-> 注：alpha/beta 支持 Host 或 Device 指针，两代实现均按指针位置自动探测（alpha 与 beta 可独立选择侧别）：Host 指针在 host 侧解引用一次后随 tiling 下发；Device 指针不做 host 侧 D2H 读回——arch22 由 kernel 每次调用从 Device 内存读取真实值，arch35 由 K3/K4 kernel 从 GM 直读并派生标量标志。
+> 注：alpha/beta 支持 Host 或 Device 指针，两代实现均按指针位置自动探测（alpha 与 beta 可独立选择侧别）。Host 指针在 host 侧解引用一次后随 tiling 下发。正常计算路径下，arch22 仅在 alpha、beta 同为 Device 指针时由 kernel 每次调用从 Device 内存读取真实值；若两者混合，small ingress 不适用，Host 会通过同步 `aclrtMemcpy(..., ACL_MEMCPY_DEVICE_TO_HOST)` 读回 Device scalar 后再选择 tiling。arch35 的 K3/K4 kernel 从 GM 直读 Device scalar 并派生标量标志，不做 Host D2H。`C == nullptr` 且 `n > 0` 的返回码校验还会在 launch 前读取所需标量，Device scalar 在此分支可能产生同步 D2H，所述“无 D2H”仅适用于正常计算路径。
 
 #### 约束说明
 
@@ -81,12 +81,12 @@ aclblasStatus_t aclblasCher2k(aclblasHandle_t handle, aclblasFillMode_t uplo, ac
 arch22（Atlas A2/A3）实现：
 
 - C 指针口径：n>0 时 C 必须非空；唯一例外是零乘积（alpha=0 或 k=0）且 beta=0 的无写出 quick return
-- kernel 每次调用读取 Device 标量的真实值；同一标量地址更新数值后可复用
+- alpha、beta 同为 Device 指针时，kernel 每次调用读取 Device 标量的真实值，同一标量地址更新数值后可复用；若 alpha、beta 混合 Host/Device，small ingress 不适用，Host 通过同步 `aclrtMemcpy(..., ACL_MEMCPY_DEVICE_TO_HOST)` 读取 Device scalar 后按 Host 值选择 tiling。`C == nullptr` 且 `n > 0` 时，进入无写出判定前还会读取 alpha、beta，Device scalar 会产生同步 D2H
 
 arch35（Ascend 950）实现：
 
 - 依赖 CANN asc-devkit >= 9.1，低于该版本编译与运行跳过此算子
-- alpha、beta 可为 Host 或 Device 指针（按指针位置自动探测，与 arch22 口径一致）：Host 指针由 host 解引用一次后随 tiling 下发；Device 指针由 K3/K4 kernel 从 GM 直读并派生 isAlphaZero/isBetaZero/skipTemp，无 host 侧 D2H 读回与同步
+- alpha、beta 可为 Host 或 Device 指针（按指针位置自动探测，与 arch22 口径一致）：Host 指针由 host 解引用一次后随 tiling 下发；正常 K3/K4 计算路径中，Device 指针由 kernel 从 GM 直读并派生 isAlphaZero/isBetaZero/skipTemp，无 host 侧 D2H 读回与同步。`C == nullptr` 且 `n > 0` 时，入口会先读取 beta 以判断无写出成功或 INVALID_VALUE；Device beta 在此校验分支使用同步 D2H
 - C 指针口径：当 n > 0 且 beta != 0 时 C 不可为 nullptr；当 n > 0 且 beta = 0 时 C 允许为 nullptr（返回 SUCCESS 且不发生任何写出）；n = 0 时 C 可为 nullptr
 - n <= 8 走 K4 SIMT 融合直算路径（无 workspace）；n > 8 走 Cube+AIV 三阶段通用管线
 - 通用管线（n > 8）需约 16·n·k + 16·n² 字节库工作区（A/B 实/虚拆分缓存 4×4·n·k 与 4 份 GEMM 中间结果 4×4·n²；n 按 16 元素向上对齐、总量按 512 字节取整；skipTemp 即 alpha=0 或 k=0 时为 0）；当超出 `ACLBLAS_MAX_WORKSPACE_SIZE`（2 GiB）时返回 ACLBLAS_STATUS_ALLOC_FAILED
