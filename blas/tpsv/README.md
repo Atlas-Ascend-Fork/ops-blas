@@ -77,6 +77,7 @@ aclblasStatus_t aclblasStpsv(aclblasHandle_t handle, aclblasFillMode_t uplo, acl
 ```cpp
 #include <cstdio>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 #include "acl/acl.h"
@@ -268,6 +269,7 @@ aclblasStatus_t aclblasCtpsv(aclblasHandle_t handle, aclblasFillMode_t uplo, acl
 ```cpp
 #include <cstdio>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 #include "acl/acl.h"
