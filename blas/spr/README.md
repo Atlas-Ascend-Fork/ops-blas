@@ -14,7 +14,7 @@ A := alpha * x * x^T + A
 - **打包存储（Packed Storage）**：A 以一维数组 `ap` 存储，长度 `n*(n+1)/2`，按**列主序**堆叠 `uplo` 指定三角的各列（含对角），**无前导维 lda、无 beta**。仅 `uplo` 指定三角被引用与更新，另一三角不存于 ap、由对称性 A = A^T 隐含。勿与全存储同族算子 `aclblasSsyr`（含 lda，A 为 n×n 二维数组）混淆。
 - 0 基索引映射：UPPER 时 A(i,j)（i ≤ j）→ `ap[j*(j+1)/2 + i]`；LOWER 时 A(i,j)（j ≤ i）→ `ap[j*(2n-j+1)/2 + (i-j)]`。
 - `n = 0` 或 `alpha = 0` 为合法 no-op（quick return，ap 不变，alpha=0 时 x 内容不被读取）。
-- 支持任意非零 incx（含负步长，负步长按 Netlib `sspr` 语义从 x 尾部反向遍历）。
+- 支持负步长（按 Netlib `sspr` 语义从 x 尾部反向遍历）；n > 0 时，incx 必须非零且不能为 `INT_MIN`。n = 0 时在 incx 校验前快速返回。
 
 包含以下接口：
 
@@ -48,17 +48,17 @@ aclblasStatus_t aclblasSspr(aclblasHandle_t handle, aclblasFillMode_t uplo, int 
 | uplo | 输入 | aclblasFillMode_t | ACLBLAS_UPPER(121) 或 ACLBLAS_LOWER(122)，指定引用/更新的三角区域，Host 内存；Arch22 取值非法时返回 `ACLBLAS_STATUS_INVALID_ENUM`，Arch35 返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | n | 输入 | int | 矩阵阶数，n >= 0，Host 内存；n=0 为合法 no-op（quick return），n<0 返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | alpha | 输入 | const float*（FP32） | 实数标量乘数指针；为 nullptr 时返回 `ACLBLAS_STATUS_INVALID_VALUE`；alpha=0 时为合法 no-op（不读取 x、ap 不变）。内存位置按 arch 区分：arch22 仅支持 Host 内存（直接解引用）；arch35 支持 Host/Device 内存（Host 指针直接读取，Device 指针内部 D2H 回读，与 hpr 口径一致） |
-| x | 输入 | const float*（FP32） | 输入向量指针，只读，ND 排布，逻辑长度 n，物理长度至少 1 + (n-1) * abs(incx)，Device 内存；n>0 时为 nullptr 返回 `ACLBLAS_STATUS_INVALID_VALUE` |
-| incx | 输入 | int | x 的元素间步长，incx != 0（=0 返回 `ACLBLAS_STATUS_INVALID_VALUE`），Host 内存；支持负步长（反向遍历） |
-| ap | 输入/输出 | float*（FP32） | packed 对称矩阵指针，一维数组长度 n*(n+1)/2，列主序堆叠 uplo 三角（含对角），输入旧值、原地覆写输出，Device 内存；n>0 时为 nullptr 返回 `ACLBLAS_STATUS_INVALID_VALUE` |
+| x | 输入 | const float*（FP32） | 输入向量指针，只读，ND 排布，逻辑长度 n，物理长度至少 1 + (n-1) * abs(incx)，Device 内存；n>0 且 alpha!=0 时为 nullptr 返回 `ACLBLAS_STATUS_INVALID_VALUE`（alpha=0 时不校验或引用 x） |
+| incx | 输入 | int | x 的元素间步长，Host 内存；n>0 时 incx 不能为 0 或 `INT_MIN`（否则返回 `ACLBLAS_STATUS_INVALID_VALUE`）；支持其他负步长（反向遍历） |
+| ap | 输入/输出 | float*（FP32） | packed 对称矩阵指针，一维数组长度 n*(n+1)/2，列主序堆叠 uplo 三角（含对角），输入旧值、原地覆写输出，Device 内存；n>0 且 alpha!=0 时为 nullptr 返回 `ACLBLAS_STATUS_INVALID_VALUE`（alpha=0 时不校验或引用 ap） |
 
-返回值 `aclblasStatus_t`：`ACLBLAS_STATUS_SUCCESS`（含 n=0 / alpha=0 合法 no-op）、`ACLBLAS_STATUS_INVALID_VALUE`（n<0 / incx=0 / alpha,x,ap 为 nullptr（n>0 时），以及 Arch35 的 uplo 非法）、`ACLBLAS_STATUS_INVALID_ENUM`（Arch22 的 uplo 非法）、`ACLBLAS_STATUS_HANDLE_IS_NULLPTR`（handle 为 nullptr）。校验序：handle → n<0 → n=0 → uplo 枚举 → incx → 指针 → alpha=0。
+返回值 `aclblasStatus_t`：`ACLBLAS_STATUS_SUCCESS`（含 n=0 / alpha=0 合法 no-op）、`ACLBLAS_STATUS_INVALID_VALUE`（n<0 / n>0 时 incx=0 或 `INT_MIN` / alpha 为 nullptr / alpha!=0 且 n>0 时 x 或 ap 为 nullptr，以及 Arch35 的 uplo 非法）、`ACLBLAS_STATUS_INVALID_ENUM`（Arch22 的 uplo 非法）、`ACLBLAS_STATUS_HANDLE_IS_NULLPTR`（handle 为 nullptr）。校验序：handle → n<0 → n=0 → uplo 枚举与 incx 校验（含 `INT_MIN`）→ alpha 判空与取值 → alpha=0 快速返回（不校验指针）→ alpha!=0 时校验 x/ap 指针。
 
 #### 约束说明
 
 - n >= 0
-- incx != 0
-- alpha 指针不可为 nullptr；n>0 时 x / ap 指针不可为 nullptr（指针校验先于 alpha=0 quick return 执行；alpha=0 时 x 内容不被读取，含 NaN/Inf 输入不影响结果）
+- n > 0 时，incx != 0 且 incx != `INT_MIN`；n = 0 时在步长校验前快速返回
+- alpha 指针不可为 nullptr；alpha=0 时函数在 x/ap 判空前成功快速返回，不校验或引用 x/ap（有效 ap 保持不变，x 含 NaN/Inf 也不影响结果）；alpha!=0 且 n>0 时 x / ap 指针不可为 nullptr
 - 负 incx 语义（Netlib `sspr`）：逻辑元素 x(i)（0 基）取自 `x[(n-1-i)*|incx|]`，x 物理长度 ≥ 1+(n-1)×|incx|
 - 数据类型仅支持 FLOAT32；x 与 ap 均为 ND 连续排布；n / incx 为运行时入参（不要求 dynamic shape 编译）
 - Arch35 使用 Device `alpha` 时，先在 handle stream 上执行标量 D2H 回读并同步该 stream；Host 调用会等待此前 stream 工作及标量回读完成。非零 alpha 的 SSPR kernel 在这次同步之后异步下发，调用成功返回不表示 `ap` 已更新；读回或释放 `x`、`ap` 前仍须同步 handle stream。Host `alpha` 直接读取，不触发这次标量同步。

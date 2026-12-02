@@ -61,7 +61,7 @@ aclblasStatus_t aclblasCherk(aclblasHandle_t handle, aclblasFillMode_t uplo, acl
 
 - n >= 0, k >= 0
 - uplo 为 ACLBLAS_UPPER 或 ACLBLAS_LOWER；arch22 实现中非法值返回 ACLBLAS_STATUS_INVALID_ENUM，arch35 实现中非法值返回 ACLBLAS_STATUS_INVALID_VALUE
-- trans 为 ACLBLAS_OP_N 或 ACLBLAS_OP_C（对齐 netlib/公式口径，HERK 公式仅定义 A 与 A^H 两种路径；cuBLAS 文档错误条件表中列出的 OP_T 属模板化残留，传入 OP_T 返回 ACLBLAS_STATUS_INVALID_VALUE）
+- trans 为 ACLBLAS_OP_N 或 ACLBLAS_OP_C（对齐 netlib/公式口径，HERK 公式仅定义 A 与 A^H 两种路径；cuBLAS 文档错误条件表中列出的 OP_T 属模板化残留；arch22 传入 OP_T 返回 ACLBLAS_STATUS_INVALID_ENUM，arch35 返回 ACLBLAS_STATUS_INVALID_VALUE）
 - trans='N' 时：lda >= max(1, n)
 - trans='C' 时：lda >= max(1, k)
 - ldc >= max(1, n)

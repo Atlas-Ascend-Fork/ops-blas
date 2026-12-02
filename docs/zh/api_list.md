@@ -898,8 +898,6 @@ Level 1 接口在向量之间进行运算，典型操作包括向量缩放（sca
 | [aclblasSaxpy](../../blas/axpy/README.md) | 单精度浮点 AXPY（y = αx + y） |
 | [aclblasCaxpy](../../blas/axpy/README.md) | 复数 AXPY |
 | [aclblasAxpyEx](../../blas/axpy_ex/README.md) | 混合精度向量 AXPY（alpha 为 FP32，x/y 支持 FP16/BF16/FP32） |
-| [aclblasCdgmm](../../blas/dgmm/README.md) | 单精度复数对角缩放。950PR 支持列主序 LEFT / RIGHT，Atlas A2 / Atlas A3 支持行主序 LEFT。 |
-| [aclblasSdgmm](../../blas/dgmm/README.md) | 单精度实数对角矩阵乘法 |
 | [aclblasScopy](../../blas/copy/README.md) | 单精度浮点向量拷贝 |
 | [aclblasCcopy](../../blas/copy/README.md) | 复数向量拷贝 |
 | [aclblasScopy_legacy](../../blas/copy/README.md) | 单精度浮点向量拷贝（legacy 接口） |
@@ -1002,7 +1000,6 @@ Level 3 接口在矩阵之间进行运算，典型操作包括对称矩阵乘法
 |---|---|
 | [aclblasSgemm](../../blas/gemm/README.md) | 单精度浮点通用矩阵乘法 |
 | [aclblasCgemm](../../blas/gemm/README.md) | 复数通用矩阵乘法 |
-| [aclblasCgemmEx](../../blas/gemm_ex/README.md) | 扩展复数通用矩阵乘法，A/B/C 可独立指定元素类型 |
 | [aclblasHgemm](../../blas/gemm/README.md#aclblashgemm) | 半精度浮点通用矩阵乘法（FLOAT32 累加） |
 | [aclblasCgemm3m](../../blas/gemm/README.md#aclblascgemm3m) | 复数三乘法通用矩阵乘法（950PR） |
 | [aclblasSgemmBatched](../../blas/gemm_batched/README.md) | 单精度浮点批量矩阵乘法 |
@@ -1043,7 +1040,7 @@ Level 3 接口在矩阵之间进行运算，典型操作包括对称矩阵乘法
 
 ## BLAS-like Extension
 
-BLAS-like Extension 提供标准 BLAS Level 3 之外的扩展接口，包括扩展 GEMM 和矩阵逐元素运算。`aclblasGemmEx`为19参数，含computeType/algo；`aclblasSgemmEx`和`aclblasCgemmEx`各17参数，含A/B/C的aclDataType，不含computeType/algo。支持类型组合以各架构实现说明为准。
+BLAS-like Extension 提供标准 BLAS Level 1/2/3 之外的矩阵扩展接口，包括对角矩阵乘法（DGMM）、矩阵加法（GEAM）、扩展 GEMM 和矩阵逐元素运算。`aclblasGemmEx`为19参数，含computeType/algo；`aclblasSgemmEx`和`aclblasCgemmEx`各17参数，含A/B/C的aclDataType，不含computeType/algo。支持类型组合以各架构实现说明为准。
 
 算子接口列表如下：
 
@@ -1051,8 +1048,11 @@ BLAS-like Extension 提供标准 BLAS Level 3 之外的扩展接口，包括扩�
 |---|---|
 | [aclblasSgeam](../../blas/geam/README.md) | 单精度矩阵加法：C = alpha * op(A) + beta * op(B) |
 | [aclblasCgeam](../../blas/geam/README.md) | 复数矩阵加法：C = alpha * op(A) + beta * op(B) |
+| [aclblasSdgmm](../../blas/dgmm/README.md) | 对角矩阵与单精度矩阵相乘（按行或按列缩放） |
+| [aclblasCdgmm](../../blas/dgmm/README.md) | 对角矩阵与复数矩阵相乘（当前支持 LEFT 模式） |
 | [aclblasGemmEx](../../blas/gemm_ex/README.md) | 通用矩阵乘法扩展接口，支持 A/B/C 独立数据类型 |
 | [aclblasSgemmEx](../../blas/gemm_ex/README.md) | 单精度通用矩阵乘法（支持转置与 alpha/beta 缩放） |
+| [aclblasCgemmEx](../../blas/gemm_ex/README.md) | 扩展复数通用矩阵乘法，A/B/C 可独立指定元素类型 |
 | [aclblasGemmBatchedEx](../../blas/gemm_batched_ex/README.md) | 通用矩阵乘法批量扩展接口 |
 | [aclblasGemmStridedBatchedEx](../../blas/gemm_strided_batched_ex/README.md) | 通用矩阵乘法跨步批量扩展接口 |
 | [aclblasGemmGroupedBatchedEx](../../blas/gemm_grouped_batched_ex/README.md) | 通用矩阵乘法分组批量扩展接口 |

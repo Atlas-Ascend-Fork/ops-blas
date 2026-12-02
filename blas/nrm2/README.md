@@ -63,6 +63,7 @@ aclblasStatus_t aclblasSnrm2(aclblasHandle_t handle, int n, const float* x, int 
 #include <cstdio>
 #include <memory>
 #include <vector>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
@@ -201,8 +202,8 @@ int main()
 
 - Ascend 950PR：支持
 - Ascend 950DT：不支持
-- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：不支持
-- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：不支持
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持（arch22 实现）
+- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持（arch22 实现）
 
 #### 函数原型
 
@@ -243,6 +244,7 @@ Ascend 950PR 的补充约束与执行行为：
 #include <cstdio>
 #include <memory>
 #include <vector>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
@@ -419,6 +421,7 @@ aclblasStatus_t aclblasSnrm2Ex(aclblasHandle_t handle, aclDataType xtype,
 #include <cstdio>
 #include <memory>
 #include <vector>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"

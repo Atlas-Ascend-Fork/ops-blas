@@ -10,6 +10,15 @@ Sbmv（Symmetric Banded Matrix-Vector Multiplication）算子实现了对称带�
 y = alpha * A * x + beta * y
 ```
 
+### 带状矩阵存储格式
+
+`A` 按列主序带状格式存储，物理数组至少包含 `lda * n` 个元素。令 `i`、`j` 为原矩阵的零基行、列下标：
+
+- `uplo = ACLBLAS_UPPER` 时，对 `max(0, j-k) <= i <= j`，`A(i,j)` 存放在 `A[j * lda + (k + i - j)]`。
+- `uplo = ACLBLAS_LOWER` 时，对 `j <= i <= min(n-1, j+k)`，`A(i,j)` 存放在 `A[j * lda + (i - j)]`。
+
+`uplo` 指定存储的三角部分，另一半由对称性确定。每列有 `k+1` 个带状存储行；当 `lda > k+1` 时，额外行是列间填充，不属于矩阵数据。
+
 包含以下接口：
 
 | 接口名 | 功能简述 |
@@ -43,8 +52,8 @@ aclblasStatus_t aclblasSsbmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 | n | 输入 | int | 方阵阶数，Host 内存 |
 | k | 输入 | int | 次对角线/超对角线数量，Host 内存 |
 | alpha | 输入 | const float*（FP32） | 标量 alpha 的指针，Host 内存 |
-| A | 输入 | const float*（FP32） | 带状对称矩阵，列主序，维度 (k+1)×n，Device 内存 |
-| lda | 输入 | int | A 的主维数，Host 内存 |
+| A | 输入 | const float*（FP32） | 带状对称矩阵，列主序存储，数组维度 lda×n；行映射见上文，Device 内存 |
+| lda | 输入 | int | A 的主维数，相邻列起始位置之间的元素数，Host 内存 |
 | x | 输入 | const float*（FP32） | 输入向量，n 个元素，Device 内存 |
 | incx | 输入 | int | x 的步长（可正可负），Host 内存 |
 | beta | 输入 | const float*（FP32） | 标量 beta 的指针，Host 内存 |
@@ -54,7 +63,8 @@ aclblasStatus_t aclblasSsbmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 #### 约束说明
 
 - n >= 0, k >= 0
-- lda >= k + 1
+- n > 0 时，lda >= k + 1
+- handle 非空且 n == 0 时为合法 no-op，直接返回 `ACLBLAS_STATUS_SUCCESS`；不检查 uplo、k、lda、alpha、beta、A、x、y、incx、incy，y 保持不变。
 - incx != 0, incy != 0，且不为 INT32_MIN（步长无合法使用场景，返回 `ACLBLAS_STATUS_INVALID_VALUE`，issue #1370：arch35 对齐 arch22 口径）
 - (n-1)*|incx|、(n-1)*|incy| 不超过 UINT32_MAX（跨度超出 uint32 承载域返回 `ACLBLAS_STATUS_INVALID_VALUE`，issue #1370：arch35 对齐 arch22 口径）
 
@@ -289,11 +299,11 @@ aclblasStatus_t aclblasChbmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 | alpha | 输入 | const aclblasComplex*（COMPLEX64） | 复数标量乘数，Host 内存 |
 | A | 输入 | const aclblasComplex*（COMPLEX64） | 厄米特带状矩阵，列主序带状紧凑存储，物理维度为 lda x n，对角线元素虚部假定为 0（不参与读取），未存储侧按共轭对称推断，Device 内存 |
 | lda | 输入 | int | 用于存储带状矩阵 A 的二维数组的主维，lda >= k + 1，Host 内存 |
-| x | 输入 | const aclblasComplex*（COMPLEX64） | 输入复数向量，包含 n 个逻辑元素，Device 内存 |
-| incx | 输入 | int | x 中连续元素之间的步长，支持正负非零值（incx != 0），Host 内存 |
+| x | 输入 | const aclblasComplex*（COMPLEX64） | 输入复数向量，逻辑长度为 n；n>0 时物理跨度至少为 `1 + (n-1)×|incx|` 个元素。负步长按反向逻辑顺序读取，参数指向物理缓冲区起始地址，Device 内存 |
+| incx | 输入 | int | x 中连续元素之间的步长，可为正或负但不能为 0；A2/A3 的额外限制见约束说明，Host 内存 |
 | beta | 输入 | const aclblasComplex*（COMPLEX64） | 复数标量乘数；当 beta == (0, 0) 时不读取 y 的输入值，Host 内存 |
-| y | 输入/输出 | aclblasComplex*（COMPLEX64） | 输入/输出复数向量，包含 n 个逻辑元素，原地写回计算结果，Device 内存 |
-| incy | 输入 | int | y 中连续元素之间的步长，支持正负非零值（incy != 0），Host 内存 |
+| y | 输入/输出 | aclblasComplex*（COMPLEX64） | 输入/输出复数向量，逻辑长度为 n；n>0 时物理跨度至少为 `1 + (n-1)×|incy|` 个元素。负步长按反向逻辑顺序读写，参数指向物理缓冲区起始地址，原地写回计算结果，Device 内存 |
+| incy | 输入 | int | y 中连续元素之间的步长，可为正或负但不能为 0；A2/A3 的额外限制见约束说明，Host 内存 |
 
 #### 带状存储格式
 

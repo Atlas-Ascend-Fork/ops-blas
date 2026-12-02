@@ -184,6 +184,7 @@ Atlas A2/A3 实现位于 `blas/tbsv/arch22/`。`n<=4096` 且 `k<=2048` 时使用
 #include <cstdio>
 #include <memory>
 #include <vector>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"

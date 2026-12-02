@@ -59,6 +59,7 @@ aclblasStatus_t aclblasSasum(aclblasHandle_t handle, int n, const float *x, int 
 #include <cstdio>
 #include <memory>
 #include <vector>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"

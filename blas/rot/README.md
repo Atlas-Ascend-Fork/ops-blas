@@ -95,6 +95,7 @@ aclblasStatus_t aclblasCsrot(
 #include <cstdio>
 #include <memory>
 #include <vector>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
@@ -311,6 +312,7 @@ aclblasStatus_t aclblasSrot(
 #include <cstdio>
 #include <memory>
 #include <vector>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"

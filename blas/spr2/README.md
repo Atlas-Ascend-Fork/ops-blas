@@ -55,11 +55,11 @@ aclblasStatus_t aclblasSspr2(aclblasHandle_t handle,
 
 #### 约束说明
 
-- n >= 0 且 n <= 4096，n == 0 时直接返回成功
+- n == 0 时直接返回成功。arch22（Atlas A2/A3）要求 n >= 0 且 n <= 4096；arch35（Ascend 950）要求 n >= 0，不适用 arch22 的 n <= 4096 限制。arch35 正式 UT 已覆盖 n=12288、incx=incy=1。
 - n > 0 且其他参数合法时，若 `*alpha == 0`，则调用成功返回且不引用 x、y、ap；三个数据指针可为 `nullptr`，ap 内容保持不变
 - incx != 0 且 incx != INT_MIN
 - incy != 0 且 incy != INT_MIN
-- x/y 向量长度上限：1 + (n-1)*|incx| <= 12288 且 1 + (n-1)*|incy| <= 12288，超出返回 ACLBLAS_STATUS_INVALID_VALUE
+- arch22 的 x/y 向量长度上限为：1 + (n-1)*|incx| <= 12288 且 1 + (n-1)*|incy| <= 12288，超出返回 ACLBLAS_STATUS_INVALID_VALUE；arch35 Host 实现不执行该 arch22 物理长度检查。
 - 算子输入 shape 为 [n]、[n]，输出 shape 为 [n*(n+1)/2]
 - Host 侧不做流同步，调用方需自行管理同步
 - 对有效 handle 且 n > 0 的调用，非法 uplo 返回码依实现架构而异：Arch22 返回 ACLBLAS_STATUS_INVALID_ENUM，Arch35 返回 ACLBLAS_STATUS_INVALID_VALUE

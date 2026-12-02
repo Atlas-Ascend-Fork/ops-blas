@@ -87,7 +87,7 @@ aclblasStatus_t aclblasSgbmv(
 - **与 cuBLAS 的已知行为差异（保守兼容披露）**：m>0 时要求 kl<m、n>0 时要求 ku<n，违反返回 `ACLBLAS_STATUS_INVALID_VALUE`；cuBLAS/Netlib 对 kl≥m/ku≥n 的退化带状输入照常计算。该校验为本实现的保守加严，与 cuBLAS/Netlib 存在已知行为差异。
 - incx ≠ 0、incy ≠ 0，支持负步长（x/y 可为反向向量，Netlib 语义反向遍历）。
 - alpha、beta 不可为 nullptr（即使取值为 0 也须传有效 Host 指针）。
-- m=0 或 n=0 为合法 no-op 直接返回成功（不引用 A、x、y，此时三者允许为 nullptr——A/x/y 判空在该分支不生效）。
+- m=0 或 n=0 为合法 no-op，不引用 A、x、y，此时三者允许为 nullptr；零维参数校验顺序随架构而异：arch22 在 quick return 前检查 trans（非法返回 INVALID_ENUM）、m/n/kl/ku、lda、incx/incy 及 alpha/beta 非空；arch35 在检查 handle 与 m/n 非负后立即返回成功，不检查其余参数。
 - **alpha=0 特例**：arch22 不读取 A/x，允许 A/x 为 nullptr；beta=1 时 Host quick return，y 逐位不变。arch35 仍要求 A/x 非空，kernel 在应用 alpha 前会读取带内 A 与对应 x 元素；beta=1 时也会下发 kernel，数学结果为原 y，但不保证逐位不变。跨产品调用应始终传入有效的 A/x 指针。
 - beta=0 时 y 的旧值不被读取（可用 NaN 初始化 y），两种实现均将结果写为 alpha 项；alpha=0 时该项为 0。
 - y 为原地覆写，不返回视图；不支持超出 incx/incy/lda 步长语义的非连续内存访问；无 broadcast；确定性计算不做要求。
@@ -158,12 +158,12 @@ aclblasStatus_t aclblasCgbmv(aclblasHandle_t handle, aclblasOperation_t trans, i
 | n | 输入 | int | 矩阵 A 的列数，Host 内存 |
 | kl | 输入 | int | A 的下带宽（主对角线以下的次对角线条数），Host 内存 |
 | ku | 输入 | int | A 的上带宽（主对角线以上的次对角线条数），Host 内存 |
-| alpha | 输入 | const aclblasComplex*（COMPLEX64） | 复数标量乘数，Host/Device 内存 |
+| alpha | 输入 | const aclblasComplex*（COMPLEX64） | 复数标量乘数，Host 内存（arch22/arch35）；Device 内存（仅 arch35） |
 | A | 输入 | const aclblasComplex*（COMPLEX64） | 列主序带状存储的矩阵，数组维度 lda x n，元素 A(i,j)（1-based）存于 A(ku+1+i-j, j)，Device 内存 |
 | lda | 输入 | int | 带状矩阵 A 存储的主维长度，Host 内存 |
 | x | 输入 | const aclblasComplex*（COMPLEX64） | 输入向量，逻辑长度 `lenX = trans=ACLBLAS_OP_N ? n : m`；当 `lenX > 0` 时物理存储至少为 `1 + (lenX - 1) * abs(incx)` 个复数元素，Device 内存 |
 | incx | 输入 | int | x 中连续元素之间的步长，可为负，Host 内存 |
-| beta | 输入 | const aclblasComplex*（COMPLEX64） | 复数标量乘数。beta 为 (0,0) 时不读取 y 的旧值，Host/Device 内存 |
+| beta | 输入 | const aclblasComplex*（COMPLEX64） | 复数标量乘数。beta 为 (0,0) 时不读取 y 的旧值；Host 内存（arch22/arch35）；Device 内存（仅 arch35） |
 | y | 输入/输出 | aclblasComplex*（COMPLEX64） | 输出向量，逻辑长度 `lenY = trans=ACLBLAS_OP_N ? m : n`；当 `lenY > 0` 时物理存储至少为 `1 + (lenY - 1) * abs(incy)` 个复数元素，按原位更新，Device 内存 |
 | incy | 输入 | int | y 中连续元素之间的步长，可为负，Host 内存 |
 
@@ -172,7 +172,7 @@ aclblasStatus_t aclblasCgbmv(aclblasHandle_t handle, aclblasOperation_t trans, i
 - m >= 0，n >= 0；m == 0 或 n == 0 时为合法 no-op：trans、kl/ku 下界、lda、incx/incy、alpha/beta 非空等检查仍先执行，通过后返回 ACLBLAS_STATUS_SUCCESS，不访问 A、x、y。
 - kl >= 0，ku >= 0，lda >= kl + ku + 1；m、n 均大于 0 时还要求 kl <= m - 1，ku <= n - 1。
 - incx != 0，incy != 0；向量长度为 len、步长为 inc 时，len > 0 的物理存储至少包含 `1 + (len - 1) * abs(inc)` 个复数元素。负步长按 BLAS 语义从高地址端开始遍历，逻辑元素 i 的物理下标为 `(len - 1 - i) * abs(inc)`；调用方传入物理存储的起始地址。计算跨度时应先提升到 64 位再取绝对值。
-- alpha、beta 不可为 nullptr，可各自位于 Host 或 Device 内存，由算子内部通过 aclrtPointerGetAttributes 自动判断；位于 Device 时由 kernel 直接读取，不引入同步。
+- alpha、beta 不可为 nullptr；arch22 要求二者位于 Host 内存（Host 侧直接解引用），arch35 支持 Host 或 Device 内存。Device 标量在 arch35 由 kernel 直接读取，不引入同步。
 - m、n 均大于 0 时 A、x、y 不可为 nullptr（y 为输出，beta 为 (0,0) 时同样要求非空）。
 - 非法参数返回 ACLBLAS_STATUS_INVALID_VALUE（含 alpha/beta 指针位置查询失败），trans 取值非法返回 ACLBLAS_STATUS_INVALID_VALUE，handle 为 nullptr 返回 ACLBLAS_STATUS_HANDLE_IS_NULLPTR，获取 AI Vector 核数失败返回 ACLBLAS_STATUS_EXECUTION_FAILED。两种架构上的 aclblasCgbmv 均为非法 trans 返回 INVALID_VALUE；aclblasSgbmv 则在 arch22 返回 INVALID_ENUM、arch35 返回 INVALID_VALUE。
 - alpha == (0,0) 且 beta == (1,0) 时直接返回；alpha == (0,0) 时仅计算 y = beta * y，不读取 A、x。

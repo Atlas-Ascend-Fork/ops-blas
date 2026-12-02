@@ -53,6 +53,8 @@ aclblasStatus_t aclblasSspmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 - Ascend 950PR / Ascend 950DT（Arch35）：n < 0 时返回 ACLBLAS_STATUS_INVALID_VALUE；n == 0 时直接返回 ACLBLAS_STATUS_SUCCESS。
 - Atlas A2 / Atlas A3（Arch22）：在 uplo 合法且 handle 非空时，n <= 0 直接返回 ACLBLAS_STATUS_SUCCESS；n > 0 时校验 incx、incy 及其他指针参数。
 - n > 0 时 incx != 0, incy != 0。
+- n > 0 时，alpha、beta、AP、x、y 均须为非空指针；任一为空返回 ACLBLAS_STATUS_INVALID_VALUE。此要求不因 alpha 或 beta 的值为 0 而豁免。
+- n > 0 且 handle 有效时，uplo 必须为 ACLBLAS_UPPER 或 ACLBLAS_LOWER；其他取值返回 ACLBLAS_STATUS_INVALID_VALUE。
 
 #### 调用示例
 

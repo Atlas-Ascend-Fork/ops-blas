@@ -53,10 +53,9 @@ aclblasStatus_t aclblasSrotm(aclblasHandle_t handle, int n, float *x, int incx, 
 | incx | 输入 | int | x 的步长（可正可负），Host 内存 |
 | y | 输入/输出 | float*（FP32） | 输入/输出向量 y，Device 内存 |
 | incy | 输入 | int | y 的步长（可正可负），Host 内存 |
-| param | 输入 | const float*（FP32） | 5 个元素的旋转参数数组：[flag, h11, h21, h12, h22]，Host 内存 |
+| param | 输入 | const float*（FP32） | 5 个元素的旋转参数数组：[flag, h11, h21, h12, h22]；支持 Host 或 Device 内存，Device 指针会先执行 5 元素 D2H 复制，再由 Host 侧解析 |
 
 #### 约束说明
 
-- n >= 0
-- incx != 0，incx 不可为 INT32_MIN（步长无合法使用场景，对齐同仓已修口径显式拒绝，issue #1407）
-- incy != 0，incy 不可为 INT32_MIN（同上）
+- n <= 0 时直接返回 ACLBLAS_STATUS_SUCCESS，不读取 x、y、param，也不检查 incx/incy；n > 0 时才执行向量旋转。
+- n > 0 时 incx、incy 不能为 0，且不可为 INT32_MIN（步长无合法使用场景，对齐同仓已修口径显式拒绝，issue #1407）。可为正数或负数：逻辑元素 i 的物理下标为 `i * inc`（正步长）或 `(n - 1 - i) * abs(inc)`（负步长）；对应向量至少需要 `1 + (n - 1) * abs(inc)` 个 float 的物理存储空间。n == 1 时无论步长符号，只访问一个元素。

@@ -11,7 +11,7 @@ rotg 算子实现了 Givens 旋转参数的构造，根据输入的两个标量 
 | -s  c | * | b | = | 0 |
 ```
 
-其中 r = ±√(a² + b²)，算法采用 scale = |a| + |b| 进行缩放以避免溢出。
+其中 r = ±√(a² + b²)，算法采用 scale = |a| + |b| 进行缩放以避免溢出。`aclblasSrotg` 的具体符号选择规则见下文参数说明。
 
 包含以下接口：
 
@@ -91,10 +91,12 @@ aclblasStatus_t aclblasSrotg(aclblasHandle_t handle, float *a, float *b, float *
 | 参数名 | 输入/输出 | 参数类型 | 说明 |
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带 stream，Host 内存 |
-| a | 输入/输出 | float*（FP32） | 输入标量 a，运算后覆写为 r = ±√(a²+b²)，Host 或 Device 内存（四个指针须同侧） |
+| a | 输入/输出 | float*（FP32） | 输入标量 a，运算后覆写为旋转范数 r（符号选择见下文），Host 或 Device 内存（四个指针须同侧） |
 | b | 输入/输出 | float*（FP32） | 输入标量 b，运算后覆写为恢复参数 z。对有限且不全为零的输入（`a_in`、`b_in` 为调用前的值），若 `abs(a_in) > abs(b_in)` 则 `z=s`；否则若 `c != 0` 则 `z=1/c`，否则 `z=1`。Host 或 Device 内存（四个指针须同侧） |
 | c | 输出 | float*（FP32） | Givens 旋转矩阵余弦元素，Host 或 Device 内存（四个指针须同侧） |
 | s | 输出 | float*（FP32） | Givens 旋转矩阵正弦元素，Host 或 Device 内存（四个指针须同侧） |
+
+对 `aclblasSrotg` 的有限输入，设原始输入为 `a_in`、`b_in`。二者不全为零时，令 `roe = a_in`（若 `|a_in|>|b_in|`），否则令 `roe = b_in`；`r = (roe >= 0 ? +1 : -1) * √(a_in²+b_in²)`。因此绝对值相等时由 `b_in` 决定 `r` 的符号；此时 `c=a_in/r`、`s=b_in/r`。输入全零时，输出 `r=0`、`z=0`、`c=1`、`s=0`。
 
 #### 约束说明
 
@@ -113,6 +115,7 @@ aclblasStatus_t aclblasSrotg(aclblasHandle_t handle, float *a, float *b, float *
 ```cpp
 #include <cstdio>
 #include <memory>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
@@ -319,6 +322,7 @@ r = sgn(a)·sqrt(|a|²+|b|²)，sgn(a) = a/|a|（a=0 时取 1）
 ```cpp
 #include <cstdio>
 #include <memory>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"

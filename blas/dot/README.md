@@ -45,9 +45,9 @@ aclblasStatus_t aclblasSdot(aclblasHandle_t handle, int n, const float* x, int i
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，内部携带 stream 和 workspace，Host 内存 |
 | n | 输入 | int | 向量元素个数，n >= 0，Host 内存 |
 | x | 输入 | const float*（FP32） | 实数向量，包含 n 个 float 元素，Device 内存 |
-| incx | 输入 | int | 向量 x 的步长，当前仅支持 incx = 1，Host 内存 |
+| incx | 输入 | int | 向量 x 的步长；Atlas A2/A3（arch22）仅支持 `1`，Ascend 950PR/950DT（arch35）支持任意非零有符号步长，Host 内存 |
 | y | 输入 | const float*（FP32） | 实数向量，包含 n 个 float 元素，Device 内存 |
-| incy | 输入 | int | 向量 y 的步长，当前仅支持 incy = 1，Host 内存 |
+| incy | 输入 | int | 向量 y 的步长；Atlas A2/A3（arch22）仅支持 `1`，Ascend 950PR/950DT（arch35）支持任意非零有符号步长，Host 内存 |
 | result | 输出 | float*（FP32） | 点积结果，包含 1 个 float 元素，Device 内存 |
 
 #### 约束说明
@@ -55,7 +55,7 @@ aclblasStatus_t aclblasSdot(aclblasHandle_t handle, int n, const float* x, int i
 - n >= 0；n == 0 时直接返回成功，result 置 0
 - incx != 0，incy != 0；incx/incy 不能为 INT32_MIN（步长无合法使用场景，对齐 arch22 与 snrm2_ex 口径显式拒绝，issue #1325）
 - cdotu/cdotc（arch35）：incx/incy 不能为 0 或 INT32_MIN，其余非零步长（含负步长）均支持（issue #1404）
-- 当前实现仅支持 incx = 1 且 incy = 1，非单位步长尚未支持
+- Atlas A2/A3（arch22）仅支持 incx = 1 且 incy = 1，非单位步长返回 `ACLBLAS_STATUS_INVALID_VALUE`；Ascend 950PR/950DT（arch35）支持任意非零有符号步长（不含 `INT32_MIN`，同上口径拒绝）
 - n > 0 时，x、y、result 不能为 nullptr
 
 
@@ -67,6 +67,7 @@ aclblasStatus_t aclblasSdot(aclblasHandle_t handle, int n, const float* x, int i
 #include <cstdio>
 #include <memory>
 #include <vector>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
@@ -264,6 +265,7 @@ aclblasStatus_t aclblasCdotu(aclblasHandle_t handle, int n, const aclblasComplex
 #include <cstdio>
 #include <memory>
 #include <vector>
+#include <type_traits>
 
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
@@ -428,15 +430,16 @@ aclblasStatus_t aclblasCdotc(aclblasHandle_t handle, int n, const aclblasComplex
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，内部携带 stream 和 workspace，Host 内存 |
 | n | 输入 | int | 复数向量元素个数，n >= 0，Host 内存 |
 | x | 输入 | const aclblasComplex*（复数 FP32） | 复数向量，包含 n 个 aclblasComplex 元素，Device 内存 |
-| incx | 输入 | int | 向量 x 的步长（复数元素单位），支持任意非 0 正负步长，Host 内存 |
+| incx | 输入 | int | 向量 x 的步长（复数元素单位）；Arch22 仅支持 1，Ascend 950（Arch35）支持任意非 0 正负步长，Host 内存 |
 | y | 输入 | const aclblasComplex*（复数 FP32） | 复数向量，包含 n 个 aclblasComplex 元素，Device 内存 |
-| incy | 输入 | int | 向量 y 的步长（复数元素单位），支持任意非 0 正负步长，Host 内存 |
+| incy | 输入 | int | 向量 y 的步长（复数元素单位）；Arch22 仅支持 1，Ascend 950（Arch35）支持任意非 0 正负步长，Host 内存 |
 | result | 输出 | aclblasComplex*（复数 FP32） | 复数点积结果，包含 1 个 aclblasComplex 元素，Device 内存 |
 
 #### 约束说明
 
 - n >= 0；n == 0 时先检查 result 非空，异步将 result 置 (0, 0) 后直接返回成功，此时不检查 x、y、incx、incy（零 stride 合法）
 - n > 0 时要求 incx != 0，incy != 0，并执行 x、y 指针校验
+- Atlas A2/A3（Arch22）仅支持 incx == 1 且 incy == 1；其他步长返回 ACLBLAS_STATUS_INVALID_VALUE
 - Ascend 950 实现支持任意非 0 的 incx/incy（含负步长）
 - n > 0 时，x、y、result 不能为 nullptr
 

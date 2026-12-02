@@ -479,8 +479,7 @@ aclblasStatus_t aclblasChemm(aclblasHandle_t handle, aclblasSideMode_t side, acl
 - ldb >= max(1, m)，ldc >= max(1, m)，否则返回 ACLBLAS_STATUS_INVALID_VALUE
 - Atlas A2/A3（arch22）在 m>0 且 n>0 时还要求 m、n、lda、ldb、ldc 均不大于 INT32_MAX，超出返回 ACLBLAS_STATUS_INVALID_VALUE；m==0 或 n==0 的空操作先于此范围检查返回。
 - m>0 且 n>0 时，alpha、beta 不可为 nullptr，否则返回 ACLBLAS_STATUS_INVALID_VALUE
-- m>0 且 n>0 且 alpha!=(0,0) 时，A、B 不可为 nullptr；alpha==(0,0) 时 A、B 可为 nullptr（BLAS 标准）
-- beta==(0,0) 时不读取 C 的旧值，但 C 仍是输出缓冲；m>0 且 n>0 时 C 必须非空
+- m>0 且 n>0 时指针非空要求按架构区分：arch22（Atlas A2/A3）要求 A、B、C 均不可为 nullptr（即使 alpha==(0,0) 或 beta==(0,0)）；arch35（Ascend 950）在 alpha!=(0,0) 时要求 A、B 不可为 nullptr，alpha==(0,0) 时 A、B 可为 nullptr，beta==(0,0) 时 C 可为 nullptr（BLAS 标准）
 - alpha==(0,0) 时跳过矩阵乘法，仅执行 C = beta * C（快速路径）
 - 矩阵 A、B、C 均按列主序（column-major）存储，复数元素 (row, col) 存储于 col*ld + row 位置，实部在前、虚部在后
 - A 的 Hermitian 性质（A = Aᴴ，对角虚部为 0）由调用方保证，实现不校验；未被引用的三角内容不参与计算，对角虚部按 0 处理

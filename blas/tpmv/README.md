@@ -237,6 +237,8 @@ aclblasStatus_t aclblasCtpmv(aclblasHandle_t handle, aclblasFillMode_t uplo, acl
 #### 约束说明
 
 - n >= 0（n = 0 为合法 no-op，直接返回成功）
+- Arch22（Atlas A2/A3）：`n <= 4096`；当 `n > 4096` 时返回 `ACLBLAS_STATUS_NOT_SUPPORTED`。该上限来自 Arch22 实现，不适用于 Arch35。
+- Arch35（Ascend 950）：当前 Host 参数校验不执行上述 `n <= 4096` 上限检查；实际可用范围仍受 Arch35 实现、设备资源和 workspace 容量约束。
 - incx != 0 且 incx 不可为 INT32_MIN（步长无合法使用场景，对齐 ctpsv 口径显式拒绝，issue #1401）
 - x 物理跨度须满足 2×(1+(n-1)×|incx|) <= UINT32_MAX（kernel 按 uint32 float 粒度寻址 x，超限返回 ACLBLAS_STATUS_NOT_SUPPORTED，issue #1401）
 - diag = ACLBLAS_UNIT 时不读取 AP 的对角位置（对角元素按 1 参与计算）

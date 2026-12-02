@@ -635,14 +635,14 @@ aclblasStatus_t aclblasCgemmEx(aclblasHandle_t handle, aclblasOperation_t transa
 | m | 输入 | int | op(A) 和 C 的行数，M >= 0，Host 内存 |
 | n | 输入 | int | op(B) 和 C 的列数，N >= 0，Host 内存 |
 | k | 输入 | int | op(A) 的列数和 op(B) 的行数，K >= 0，Host 内存 |
-| alpha | 输入 | const aclblasComplex* | 标量 alpha，不可为 nullptr，Host 内存 |
+| alpha | 输入 | const aclblasComplex* | 标量 alpha，不可为 nullptr；arch22 为 Host 标量，arch35 支持 Host 或 Device 标量 |
 | A | 输入 | const void* | 矩阵 A，列主序，元素类型由 typeA 指定；当 m,n,k>0 且 alpha!=0 时不可为 nullptr，Device 内存 |
 | typeA | 输入 | aclDataType | ACL_FLOAT、ACL_COMPLEX64、ACL_FLOAT16、ACL_COMPLEX32，Host 内存；arch22 仅支持 ACL_COMPLEX64 |
 | lda | 输入 | int | 矩阵 A 的主维度（列主序），transA=N 时 lda >= max(1, M)，transA=T/C 时 lda >= max(1, K)，Host 内存 |
 | B | 输入 | const void* | 矩阵 B，列主序，元素类型由 typeB 指定；当 m,n,k>0 且 alpha!=0 时不可为 nullptr，Device 内存 |
 | typeB | 输入 | aclDataType | B 的元素类型（取值同 typeA），Host 内存 |
 | ldb | 输入 | int | 矩阵 B 的主维度（列主序），transB=N 时 ldb >= max(1, K)，transB=T/C 时 ldb >= max(1, N)，Host 内存 |
-| beta | 输入 | const aclblasComplex* | 标量 beta，不可为 nullptr，Host 内存 |
+| beta | 输入 | const aclblasComplex* | 标量 beta，不可为 nullptr；arch22 为 Host 标量，arch35 支持 Host 或 Device 标量 |
 | C | 输入/输出 | void* | 矩阵 C，列主序，元素类型由 typeC 指定；arch35：m>0 且 n>0 时不可为 nullptr；arch22：beta != (0,0) 时不可为 nullptr，beta=(0,0) 时允许为空并返回 SUCCESS、不读写 C。Device 内存 |
 | typeC | 输入 | aclDataType | C 的元素类型（取值同 typeA），Host 内存 |
 | ldc | 输入 | int | 矩阵 C 的主维度（列主序），ldc >= max(1, M)，Host 内存 |
@@ -659,7 +659,7 @@ aclblasStatus_t aclblasCgemmEx(aclblasHandle_t handle, aclblasOperation_t transa
 - transA = N 时 lda >= max(1, m)；transA = T/C 时 lda >= max(1, k)
 - transB = N 时 ldb >= max(1, k)；transB = T/C 时 ldb >= max(1, n)
 - ldc >= max(1, m)
-- alpha、beta 不可为 nullptr
+- alpha、beta 不可为 nullptr；arch22 的 alpha/beta 必须指向 Host 标量，arch35 支持 Host 或 Device 标量，入口会按架构合同解析
 - m>0 且 n>0 时 C 不可为 nullptr
 - m>0、n>0、k>0 且 alpha!=0 时 A、B 不可为 nullptr
 - 矩阵按列主序存储
