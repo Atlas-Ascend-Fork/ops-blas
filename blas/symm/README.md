@@ -511,14 +511,13 @@ Host 按规模、标量、地址范围和 workspace 约束选择 SIMT 或 Cube/A
 // arch35（列主序）调用示例：C = alpha * A * B + beta * C
 // side=LEFT, uplo=LOWER, m=2, n=2, alpha=1+0i, beta=0+0i
 
+#include <cstddef>
+
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
 
 int main()
 {
-    aclblasHandle_t handle = nullptr;
-    aclblasCreate(&handle);
-
     // A 为 2x2 Hermitian 矩阵，仅使用下三角：
     // A = [[2+0i, 3-1i],
     //      [3+1i, 5+0i]]
@@ -527,17 +526,51 @@ int main()
     constexpr int64_t lda = m;
     constexpr int64_t ldb = m;
     constexpr int64_t ldc = m;
+    constexpr std::size_t bytes = 4 * sizeof(aclblasComplex);
 
-    aclblasComplex alpha = {1.0f, 0.0f};
-    aclblasComplex beta = {0.0f, 0.0f};
-    aclblasComplex A[4] = {{2.0f, 0.0f}, {3.0f, 1.0f}, {0.0f, 0.0f}, {5.0f, 0.0f}};
-    aclblasComplex B[4] = {{1.0f, 0.0f}, {2.0f, 0.0f}, {3.0f, 0.0f}, {4.0f, 0.0f}};
-    aclblasComplex C[4] = {};
+    const aclblasComplex alpha = {1.0f, 0.0f};
+    const aclblasComplex beta = {0.0f, 0.0f};
+    aclblasComplex hA[4] = {{2.0f, 0.0f}, {3.0f, 1.0f}, {0.0f, 0.0f}, {5.0f, 0.0f}};
+    aclblasComplex hB[4] = {{1.0f, 0.0f}, {2.0f, 0.0f}, {3.0f, 0.0f}, {4.0f, 0.0f}};
+    aclblasComplex hC[4] = {};
+
+    aclInit(nullptr);
+    aclrtSetDevice(0);
+    aclrtStream stream = nullptr;
+    aclrtCreateStream(&stream);
+
+    aclblasHandle_t handle = nullptr;
+    aclblasCreate(&handle);
+    aclblasSetStream(handle, stream);
+
+    void* dA = nullptr;
+    void* dB = nullptr;
+    void* dC = nullptr;
+    aclrtMalloc(&dA, bytes, ACL_MEM_MALLOC_HUGE_FIRST);
+    aclrtMalloc(&dB, bytes, ACL_MEM_MALLOC_HUGE_FIRST);
+    aclrtMalloc(&dC, bytes, ACL_MEM_MALLOC_HUGE_FIRST);
+    aclrtMemcpy(dA, bytes, hA, bytes, ACL_MEMCPY_HOST_TO_DEVICE);
+    aclrtMemcpy(dB, bytes, hB, bytes, ACL_MEMCPY_HOST_TO_DEVICE);
+    aclrtMemcpy(dC, bytes, hC, bytes, ACL_MEMCPY_HOST_TO_DEVICE);
 
     auto ret = aclblasChemm(
-        handle, ACLBLAS_SIDE_LEFT, ACLBLAS_LOWER, m, n, &alpha, A, lda, B, ldb, &beta, C, ldc);
+        handle, ACLBLAS_SIDE_LEFT, ACLBLAS_LOWER, m, n, &alpha,
+        static_cast<const aclblasComplex*>(dA), lda,
+        static_cast<const aclblasComplex*>(dB), ldb, &beta,
+        static_cast<aclblasComplex*>(dC), ldc);
+    int exitCode = 1;
+    if (ret == ACLBLAS_STATUS_SUCCESS && aclrtSynchronizeStream(stream) == ACL_SUCCESS &&
+        aclrtMemcpy(hC, bytes, dC, bytes, ACL_MEMCPY_DEVICE_TO_HOST) == ACL_SUCCESS) {
+        exitCode = 0;
+    }
 
+    aclrtFree(dA);
+    aclrtFree(dB);
+    aclrtFree(dC);
     aclblasDestroy(handle);
-    return ret == ACLBLAS_STATUS_SUCCESS ? 0 : 1;
+    aclrtDestroyStream(stream);
+    aclrtResetDevice(0);
+    aclFinalize();
+    return exitCode;
 }
 ```
