@@ -17,19 +17,26 @@
 #   - RUN_FLAGS=--no-smoke 关闭抽样；CSV 增量名单仍优先保留
 #
 # 用法：
+#   相对清单路径以调用目录为准。
 #   bash run_example.sh <pr_filelist.txt> [soc_version]           # 增量（默认）
 #   RUN_FLAGS=--no-smoke bash run_example.sh all [soc_version]      # 全量回归
 ROOT_PATH=$(
     cd "$(dirname "$0")"/../..
     pwd
 )
-cd ${ROOT_PATH}
 if [ $# -lt 1 ]; then
     echo "Usage: $0 <pr_filelist.txt|all> [soc_version]"
     exit 1
 fi
 
 pr_filelist=$1
+if [[ "$pr_filelist" != all && "$pr_filelist" != /* ]]; then
+    if [[ -f "$pr_filelist" && -f "$ROOT_PATH/$pr_filelist" && ! "$pr_filelist" -ef "$ROOT_PATH/$pr_filelist" ]]; then
+        echo "Warning: file list also exists under the repository root; using $PWD/$pr_filelist" >&2
+    fi
+    pr_filelist="$PWD/$pr_filelist"
+fi
+cd "${ROOT_PATH}" || exit 1
 soc_version=$2
 
 # all 参数：手动执行时运行全仓全量用例（issue #457）
