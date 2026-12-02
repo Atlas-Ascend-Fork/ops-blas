@@ -171,7 +171,7 @@ int main()
 }
 ```
 
-负步长调用时按上述约定构造物理缓冲，其余步骤与上例相同：
+负步长调用时先在 Host 构造物理缓冲，再按上例申请 Device 缓冲并执行 H2D；`aclblasCgeru` 的 `x`、`y` 参数必须传入 Device 指针，不能直接传入 `std::vector::data()` 的 Host 地址：
 
 ```cpp
 // m = 4, incx = -2：逻辑 x = {x0, x1, x2, x3}
@@ -180,7 +180,21 @@ xbuf[6] = x0;  // 逻辑 x[0] 位于 ptr[(m-1-j)*|incx|]
 xbuf[4] = x1;
 xbuf[2] = x2;
 xbuf[0] = x3;  // 逻辑 x[3] 位于 ptr[0]，即物理低地址端
-aclblasCgeru(handle, m, n, &alpha, xbuf.data(), incx, ybuf.data(), incy, deviceA, lda);
+std::vector<aclblasComplex> ybuf(n);
+
+void* deviceXNeg = nullptr;
+void* deviceYNeg = nullptr;
+const size_t xNegBytes = xbuf.size() * sizeof(aclblasComplex);
+const size_t yNegBytes = ybuf.size() * sizeof(aclblasComplex);
+aclrtMalloc(&deviceXNeg, xNegBytes, ACL_MEM_MALLOC_HUGE_FIRST);
+aclrtMalloc(&deviceYNeg, yNegBytes, ACL_MEM_MALLOC_HUGE_FIRST);
+aclrtMemcpy(deviceXNeg, xNegBytes, xbuf.data(), xNegBytes, ACL_MEMCPY_HOST_TO_DEVICE);
+aclrtMemcpy(deviceYNeg, yNegBytes, ybuf.data(), yNegBytes, ACL_MEMCPY_HOST_TO_DEVICE);
+aclblasCgeru(
+    handle, m, n, &alpha, static_cast<const aclblasComplex*>(deviceXNeg), incx,
+    static_cast<const aclblasComplex*>(deviceYNeg), incy, deviceA, lda);
+aclrtFree(deviceXNeg);
+aclrtFree(deviceYNeg);
 ```
 
 #### 执行路径与浮点语义
