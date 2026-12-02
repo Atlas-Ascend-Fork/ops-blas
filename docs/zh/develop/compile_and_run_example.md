@@ -314,10 +314,10 @@
 3. 若执行结果报错，未出现预期结果，可以使用 `aclGetRecentErrMsg` 接口获取报错具体信息。示例如下：
 
     ```cpp
-    ret = aclblasSscal(handle, n, &alpha, x, incx);
-    if (ret != ACLBLAS_STATUS_SUCCESS) {
-        printf("aclblasSscal failed. ERROR: %d\n[ERROR msg]%s\n", ret, aclGetRecentErrMsg());
-        return ret;
+    blasRet = aclblasSscal(handlePtr.get(), n, &alpha, xDevicePtr.get(), incx);
+    if (blasRet != ACLBLAS_STATUS_SUCCESS) {
+        printf("aclblasSscal failed. ERROR: %d\n[ERROR msg]%s\n", blasRet, aclGetRecentErrMsg());
+        return blasRet;
     }
     ```
 
