@@ -241,6 +241,7 @@ aclblasStatus_t aclblasCgemmBatched(aclblasHandle_t handle, aclblasOperation_t t
 
 - m, n, k >= 0
 - batchCount >= 0
+- `transa` 和 `transb` 仅接受 `ACLBLAS_OP_N`、`ACLBLAS_OP_T` 或 `ACLBLAS_OP_C`；任一值非法时返回 `ACLBLAS_STATUS_INVALID_VALUE`。
 - transa == N 时 lda >= max(1, m)；transa == T 或 C 时 lda >= max(1, k)
 - transb == N 时 ldb >= max(1, k)；transb == T 或 C 时 ldb >= max(1, n)
 - ldc >= max(1, m)
