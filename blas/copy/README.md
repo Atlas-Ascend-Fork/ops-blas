@@ -78,16 +78,20 @@ aclblasStatus_t aclblasScopy(aclblasHandle_t handle, int n, const float *x, int 
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带 stream，Host 内存 |
 | n | 输入 | int | 向量长度（元素个数），Host 内存 |
 | x | 输入 | const float*（FP32） | 源向量 X，只读，Device 内存 |
-| incx | 输入 | int | X 元素的步长（以 float 元素为单位），不可为 0，Host 内存 |
+| incx | 输入 | int | X 元素的步长（以 float 元素为单位），`n > 0` 时不可为 0，Host 内存 |
 | y | 输出 | float*（FP32） | 目标向量 Y，可写，Device 内存 |
-| incy | 输入 | int | Y 元素的步长（以 float 元素为单位），不可为 0，Host 内存 |
+| incy | 输入 | int | Y 元素的步长（以 float 元素为单位），`n > 0` 时不可为 0，Host 内存 |
 
 #### 约束说明
 
-- n >= 0（n < 0 时返回 INVALID_VALUE）
-- incx != 0
-- incy != 0
-- x、y 不可为 nullptr
+- `n < 0` 时返回 `ACLBLAS_STATUS_INVALID_VALUE`。
+- `n == 0` 时为合法 no-op，直接返回 `ACLBLAS_STATUS_SUCCESS`，不访问 `handle`、`x`、`y`、`incx` 或 `incy`。
+- `n > 0` 时 `handle`、`x` 和 `y` 不可为 `nullptr`，且 `incx`、`incy` 必须非零。
+- `n > 0` 时，x 和 y 的物理长度分别至少为
+  `1 + (n - 1) * abs(incx)` 和 `1 + (n - 1) * abs(incy)` 个 float 元素。
+  负步长遵循 BLAS 语义：从物理 span 的高地址逻辑首元素向低地址遍历，调用方传入物理 span 基址。
+
+`n > 0` 的 `aclblasScopy` 调用在 handle 绑定的 stream 上异步执行；读取或复用 y 前，调用方必须同步对应 stream。
 
 #### 调用示例
 
