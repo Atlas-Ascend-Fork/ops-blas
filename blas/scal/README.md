@@ -235,7 +235,8 @@ aclblasStatus_t aclblasCscal(
 - `aclblasComplex` 定义以公共 `include/cann_ops_blas_common.h` 为准，实部、虚部各 float32，按 real／imag 交织，占 8 字节。此接口不是 `aclblasCsscal`。
 - 对 `i=0,...,n-1`，执行 `x[i*incx] = alpha * x[i*incx]`；必须先读两个原始分量，再写回 `(a*c-b*d, a*d+b*c)`。不改变 stride 空隙。
 - 正参数时，x 的有效物理存储至少为 `1+(n-1)*incx` 个复数；支持运行时 n，无额外 leading dimension、broadcast 或视图输出。内部 64 位跨度检查不能替代调用者保证指针及分配有效。
-- 参数处理优先级：空 handle → n／incx 非正 no-op → alpha／x 空指针检查 → alpha=(1,0) no-op → 地址跨度检查 → 启动计算。非正 incx 不是反向遍历。
+- arch35（Ascend 950PR）参数处理优先级：空 handle → n／incx 非正 no-op → alpha／x 空指针检查 → alpha=(1,0) no-op → 地址跨度检查 → 启动计算。非正 incx 不是反向遍历。
+- arch22（Atlas A2/A3）先检查 alpha／x 是否为空，再处理 n<=0 和 incx<=0 的 no-op；因此即使满足 no-op 条件，alpha／x 仍需非空，否则返回 ACLBLAS_STATUS_INVALID_VALUE。
 - alpha=(0,0) 不是 no-op；按本任务文字将选中元素的两个分量置为正零，原地存储的其他位置不变。此约定与原始 Netlib 对部分 Inf／NaN／零符号输入的结果不同，测试单列 raw CBLAS 差异，设计评审需确认该约定。
 - alpha 实虚分量支持 FLOAT32 值域，包括 Inf／NaN；比较 NaN 类别，不保证 NaN payload。alpha=(1,0) 保持输入原字节。
 - handle 中绑定的 stream 必须有效；计算异步执行，接口内不做 stream 同步。读回、释放、复用 x 或跨 stream 消费前，调用者负责同步和依赖关系。
