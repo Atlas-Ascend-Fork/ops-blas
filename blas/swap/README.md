@@ -48,7 +48,7 @@ aclblasStatus_t aclblasSswap(aclblasHandle_t handle, int n, float* x, int incx, 
 
 #### 约束说明
 
-- n == 0 时直接返回成功，不执行任何操作；n < 0 返回 ACLBLAS_STATUS_INVALID_VALUE
+- n == 0 时直接返回成功，不执行任何操作；n < 0：Arch22 在 handle、x、y 校验通过后返回 ACLBLAS_STATUS_INVALID_VALUE；Arch35 在其他参数校验前返回 ACLBLAS_STATUS_SUCCESS，并作为 no-op。
 - handle 不可为 nullptr
 - x、y 不可为 nullptr
 - incx != 0, incy != 0；incx/incy 不能为 INT32_MIN（步长无合法使用场景，对齐 arch22 口径显式拒绝，issue #1327）
