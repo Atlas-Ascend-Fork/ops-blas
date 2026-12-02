@@ -121,9 +121,9 @@ aclblasHandle_t handle;
 aclblasCreate(&handle);
 
 // 在设备侧分配矩阵内存（列主序存储）
-size_t sizeA = (size_t)M * K * sizeof(half);
-size_t sizeB = (size_t)K * N * sizeof(half);
-size_t sizeC = (size_t)M * N * sizeof(half);
+size_t sizeA = (size_t)M * K * sizeof(aclFloat16);
+size_t sizeB = (size_t)K * N * sizeof(aclFloat16);
+size_t sizeC = (size_t)M * N * sizeof(aclFloat16);
 
 void* dA[batchCount];
 void* dB[batchCount];
