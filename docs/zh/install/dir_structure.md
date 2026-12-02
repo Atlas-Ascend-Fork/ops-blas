@@ -65,7 +65,7 @@
 │   ├── format_cpp.sh                                   # clang-format 格式化辅助
 │   ├── oat_check.sh                                    # OAT 合规检查
 │   └── select_device.py                                # 测试设备选择（--device/--devices）
-├── agent                                               # Agent 工作流配置（技能定义与初始化脚本）
+├── .agent                                              # Agent 工作流配置（技能定义与初始化脚本）
 │   ├── init.sh                                         # Agent 环境初始化脚本
 │   └── skills                                          # Agent 技能定义（repo-build-guide、repo-coding-rules 等）
 ├── tests                                               # Host 侧脚本自测（区别于 test/ 的算子级 C++ 测试）
