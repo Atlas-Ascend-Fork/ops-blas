@@ -61,7 +61,7 @@ aclblasStatus_t aclblasSspr(aclblasHandle_t handle, aclblasFillMode_t uplo, int 
 - alpha 指针不可为 nullptr；n>0 时 x / ap 指针不可为 nullptr（指针校验先于 alpha=0 quick return 执行；alpha=0 时 x 内容不被读取，含 NaN/Inf 输入不影响结果）
 - 负 incx 语义（Netlib `sspr`）：逻辑元素 x(i)（0 基）取自 `x[(n-1-i)*|incx|]`，x 物理长度 ≥ 1+(n-1)×|incx|
 - 数据类型仅支持 FLOAT32；x 与 ap 均为 ND 连续排布；n / incx 为运行时入参（不要求 dynamic shape 编译）
-- 异步执行：依赖 `aclblasSetStream` 绑定 stream；读回 Device 结果前须同步 stream
+- Arch35 使用 Device `alpha` 时，先在 handle stream 上执行标量 D2H 回读并同步该 stream；Host 调用会等待此前 stream 工作及标量回读完成。非零 alpha 的 SSPR kernel 在这次同步之后异步下发，调用成功返回不表示 `ap` 已更新；读回或释放 `x`、`ap` 前仍须同步 handle stream。Host `alpha` 直接读取，不触发这次标量同步。
 
 #### 调用示例
 
