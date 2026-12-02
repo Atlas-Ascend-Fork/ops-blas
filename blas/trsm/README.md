@@ -63,6 +63,7 @@ aclblasStatus_t aclblasStrsm(aclblasHandle_t handle, aclblasSideMode_t side, acl
 - `alpha != 0` 且 `diag == ACLBLAS_NON_UNIT` 时由调用方保证 A 的对角元非零，本接口不做奇异性检测
 - blocked 与 RIGHT 大 n 路径使用内部 workspace 存放转置与分块中间结果，默认 workspace 不足时自动扩展；派生矩阵字节大小与工作区大小采用 64 位计算
 - 算子在 handle 绑定的 stream 上异步执行，读回结果前需要同步 stream
+- 返回 `ACLBLAS_STATUS_SUCCESS` 仅表示参数检查、资源准备和任务下发成功，不表示 B 已经完成更新；调用方在读取或复用 B 前必须同步该 stream。库 workspace 不足而自动扩容时，会先同步 handle 绑定的 stream；提前配置足量 workspace 可避免这次扩容同步
 
 #### 调用示例
 
@@ -275,6 +276,7 @@ aclblasStatus_t aclblasCtrsm(aclblasHandle_t handle, aclblasSideMode_t side, acl
 - `alpha == (0,0)` 时不引用 A，将 B 的有效 `m * n` 区域置零
 - `alpha != (0,0)` 且 `diag == ACLBLAS_NON_UNIT` 时由调用方保证 A 的对角元非零，本接口不做奇异性检测
 - 算子在 handle 绑定的 stream 上异步执行，读回结果前需要同步 stream
+- 返回 `ACLBLAS_STATUS_SUCCESS` 仅表示参数检查、资源准备和任务下发成功，不表示 B 已经完成更新；调用方在读取或复用 B 前必须同步该 stream。库 workspace 不足而自动扩容时，会先同步 handle 绑定的 stream；提前配置足量 workspace 可避免这次扩容同步
 - 派生矩阵字节大小、工作区大小及行距采用 64 位计算；无法表示的存储大小或超出 Matmul 接口有符号整数行距范围时，返回 `ACLBLAS_STATUS_INVALID_VALUE`，不启动 kernel
 
 #### 调用示例

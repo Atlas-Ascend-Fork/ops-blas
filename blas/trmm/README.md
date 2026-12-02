@@ -75,6 +75,8 @@ aclblasStatus_t aclblasStrmm(aclblasHandle_t handle, aclblasSideMode_t side, acl
 - C 不可为 nullptr，否则返回 ACLBLAS_STATUS_INVALID_VALUE（C 为纯输出矩阵，无 beta*C 项，必须提供有效写入目标，alpha==0 时也不例外；与 symm 不同，symm 在 beta==0 时 C 可为 nullptr）
 - alpha == 0 时，A 和 B 不需要是有效的输入指针（可为 nullptr），结果 C 的 m×n 区域全为 0
 - alpha != 0 时，A、B 不可为 nullptr，否则返回 ACLBLAS_STATUS_INVALID_VALUE
+- `alpha` 为 Device 指针时，接口会在 handle 绑定的 stream 上执行一次 D2H 标量读取并同步该 stream，然后再下发乘法任务；标量读取或同步失败返回 `ACLBLAS_STATUS_INTERNAL_ERROR`。`alpha` 为 Host 指针时不发生这次标量同步
+- 乘法任务在 handle 绑定的 stream 上异步执行；返回 `ACLBLAS_STATUS_SUCCESS` 仅表示任务已下发，读取或复用 C 前必须同步该 stream。库 workspace 不足而自动扩容时，会先同步 handle 绑定的 stream
 
 #### 原地调用
 
@@ -237,6 +239,7 @@ aclblasStatus_t aclblasCtrmm(
 - 本算子当前仅支持 `device` 指针的 `A`/`B`/`C`（`alpha` 支持 Host 或 Device 内存，
   Device 指针时内部会同步回读）。
 - 不支持非连续 Tensor 语义之外的额外布局（仅 lda/ldb/ldc 前导维）；不涉及广播与 dynamic shape。
+- `alpha` 为 Device 指针时，接口会先在 handle 绑定的 stream 上执行 8 字节 D2H 标量读取并同步，再下发计算；标量读取或同步失败返回 `ACLBLAS_STATUS_INTERNAL_ERROR`。返回 `ACLBLAS_STATUS_SUCCESS` 仅表示任务已下发
 
 #### 精度验证
 
@@ -379,6 +382,7 @@ aclblasStatus_t aclblasCtrmm(aclblasHandle_t handle, aclblasSideMode_t side, acl
 - 非有效三角不参与计算；diag=ACLBLAS_UNIT 时不读取 A 的对角线，并将其视为 1+0i。
 - 算子所需 workspace 上限为 2 GiB，超过上限、用户提供的 workspace 容量不足或分配失败时返回 ACLBLAS_STATUS_ALLOC_FAILED。无法获取有效 AIV 核数时返回 ACLBLAS_STATUS_INTERNAL_ERROR。
 - 算子在 handle 绑定的 stream 上异步执行，读回 C 或释放输入输出缓冲区前需同步。默认 workspace 扩容沿用库的同步机制，提前配置足量 workspace 后的调用无需 Host 同步。
+- `alpha` 为 Host 指针，不会为读取标量额外同步 stream；返回 `ACLBLAS_STATUS_SUCCESS` 仅表示任务已下发
 
 #### 精度验证
 
