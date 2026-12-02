@@ -425,3 +425,4 @@ int main()
     return 0;
 }
 ```
+- trans 取值不在 {ACLBLAS_OP_N, ACLBLAS_OP_T, ACLBLAS_OP_C} 时返回 ACLBLAS_STATUS_INVALID_VALUE
