@@ -282,9 +282,9 @@ int main()
 
 - Ascend 950PR / Ascend 950DT：支持（arch35 实现）
 - Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持（arch22 实现）
-- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：不支持
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持（arch22 实现）
 
-> 两套架构实现并存：`arch22/` 面向 Atlas A2，`arch35/` 面向 Ascend 950PR。
+> 当前构建配置会为 `ascend910_93*`（打包标识 A3）选择 `arch22/`；`arch22/` 也用于 Atlas A2，`arch35/` 用于 Ascend 950PR。
 > 两者接口签名一致，但 `trans` 取值域不同，见下方「约束说明」。
 
 #### 函数原型
