@@ -67,6 +67,7 @@ aclblasStatus_t aclblasChemm(aclblasHandle_t handle, aclblasSideMode_t side, acl
 - 当 `m<0`、`n<0`、`alpha`/`beta` 为空指针或前导维不满足下界时，返回 `ACLBLAS_STATUS_INVALID_VALUE`。
 - `m==0` 或 `n==0` 属合法的空操作，直接返回 `ACLBLAS_STATUS_SUCCESS`（先于前导维校验）。
 - 前导维下界：`lda >= max(1, side==LEFT ? m : n)`、`ldb >= max(1, m)`、`ldc >= max(1, m)`。
+- Atlas A2/A3（arch22）在 `m>0` 且 `n>0` 时还要求 `m`、`n`、`lda`、`ldb`、`ldc` 均不大于 `INT32_MAX`，超出返回 `ACLBLAS_STATUS_INVALID_VALUE`；空操作在此范围检查前返回。
 - 当 `beta=(0,0)` 时不读取 C 的旧值，但 C 仍作为输出缓冲。
 - 计算下发到 handle 所绑定的 stream，读取输出前需先同步该 stream。
 

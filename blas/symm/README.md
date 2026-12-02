@@ -491,6 +491,7 @@ aclblasStatus_t aclblasChemm(aclblasHandle_t handle, aclblasSideMode_t side, acl
 - m==0 或 n==0 时直接返回 ACLBLAS_STATUS_SUCCESS，不访问任何指针、不校验 ld 参数（BLAS 标准）
 - side=LEFT 时：lda >= max(1, m)；side=RIGHT 时：lda >= max(1, n)
 - ldb >= max(1, m)，ldc >= max(1, m)，否则返回 ACLBLAS_STATUS_INVALID_VALUE
+- Atlas A2/A3（arch22）在 m>0 且 n>0 时还要求 m、n、lda、ldb、ldc 均不大于 INT32_MAX，超出返回 ACLBLAS_STATUS_INVALID_VALUE；m==0 或 n==0 的空操作先于此范围检查返回。
 - m>0 且 n>0 时，alpha、beta 不可为 nullptr，否则返回 ACLBLAS_STATUS_INVALID_VALUE
 - m>0 且 n>0 且 alpha!=(0,0) 时，A、B 不可为 nullptr；alpha==(0,0) 时 A、B 可为 nullptr（BLAS 标准）
 - beta==(0,0) 时不读取 C 的旧值，但 C 仍是输出缓冲；m>0 且 n>0 时 C 必须非空
