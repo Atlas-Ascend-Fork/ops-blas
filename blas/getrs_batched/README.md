@@ -45,7 +45,7 @@ aclblasStatus_t aclblasSgetrsBatched(aclblasHandle_t handle, aclblasOperation_t 
 | devIpiv | 输入 | const int* | 大小为 n × batchCount 的数组，存储每个矩阵的主元序列（来自 aclblasSgetrfBatched 输出，按 LAPACK 约定为 1-based），可为 NULL，Device 内存 |
 | Barray | 输入/输出 | float *const []（FP32） | Device 侧指针数组，每个元素指向 Device 内存中 n×nrhs float 矩阵（列主序），输入时为右端矩阵 B，输出时被覆盖为解矩阵 X，Device 内存 |
 | ldb | 输入 | int | 每个矩阵 Barray[i] 的 leading dimension，ldb >= max(1, n)，Host 内存 |
-| info | 输出 | int* | 仅反映参数级错误，*info == 0 表示参数校验通过；*info = -j 表示第 j 个参数非法，Host 内存 |
+| info | 输出 | int* | 可为 NULL；为 NULL 时不写入诊断值，调用结果仍通过返回状态报告。非空时仅反映参数级错误：*info == 0 表示参数校验通过；*info = -j 表示第 j 个参数非法，Host 内存 |
 | batchCount | 输入 | int | 指针数组中包含的矩阵数量，batchCount >= 0，Host 内存 |
 
 #### 约束说明
