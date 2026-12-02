@@ -69,6 +69,8 @@ aclblasStatus_t aclblasSgemm3m(
 - m>0 且 n>0 且 k>0 且 alpha!=0 时，A 和 B 不能为 nullptr
 - 与 gemm 不同（gemm 仅在 k == 0 且 beta == 0 时允许 C 为 nullptr），gemm3m 在 m>0 且 n>0 时无论 beta、k 取值均要求 C 非 nullptr
 - 仅支持 FP32 数据类型
+- 当 `m>0`、`n>0`、`k>0`、`alpha!=0` 且（`alpha!=1` 或 `beta!=0`）时，需要至少 `m*n*sizeof(float)` 字节的 handle workspace；容量不足时返回 `ACLBLAS_STATUS_EXECUTION_FAILED`
+- `aclblasCreate` 默认提供 32 MiB workspace。容量不足时可通过 `aclblasSetWorkspace` 配置更大的 Device 缓冲区。
 - transA=C（共轭转置）对实数矩阵等价于 transA=T
 
 边界情况处理：
