@@ -103,10 +103,14 @@ aclblasStatus_t LaunchIsaminKernel(aclblasHandle_t handle, int n, const float* x
         return ACLBLAS_STATUS_ALLOC_FAILED;
     }
 
-    isamin_kernel_do(
+    const aclError launchErr = isamin_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<float*>(x)), reinterpret_cast<uint8_t*>(result),
         reinterpret_cast<uint8_t*>(GetEffectiveWorkspace(handle)), tiling, tiling.useCoreNum,
         reinterpret_cast<void*>(handle->stream));
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasIsamin", "isamin_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 

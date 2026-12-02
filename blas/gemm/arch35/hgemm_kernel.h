@@ -11,6 +11,7 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "gemm_tiling_data.h"
 
 #ifndef GM_ADDR
@@ -20,12 +21,13 @@
 // FP16 (half) GEMM kernel launchers. The cube kernel computes op(A)*op(B) with
 // FLOAT32 accumulation in L0C; the epilogue kernels apply alpha/beta scaling
 // in FLOAT32 precision and round the final result back to FLOAT16.
-void hgemm_kernel_do(
+// Each launcher returns the thread-level launch status (issue #1752).
+aclError hgemm_kernel_do(
     uint32_t numBlocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, int32_t outputFp32,
     const GemmTilingData& tilingData);
 
-void hgemm_alpha_beta_do(
+aclError hgemm_alpha_beta_do(
     uint32_t numBlocks, void* stream, GM_ADDR tempAB, GM_ADDR cOrig, GM_ADDR cOut, const GemmTilingData& tilingData);
 
-void hgemm_scale_do(
+aclError hgemm_scale_do(
     uint32_t numBlocks, void* stream, GM_ADDR cInOut, int32_t m, int32_t n, int32_t ldc, float betaReal);

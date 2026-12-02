@@ -8,15 +8,13 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#ifndef CCOPY_KERNEL_H
-#define CCOPY_KERNEL_H
+#pragma once
 
 #include <cstdint>
 
+#include "acl/acl.h"
 #include "ccopy_tiling_data.h"
 
-void ccopy_kernel_do(uint8_t* x, uint8_t* y, const CcopyTilingData& tiling, uint32_t numBlocks, void* stream);
-void ccopy_contiguous_simt_kernel_do(
+aclError ccopy_kernel_do(uint8_t* x, uint8_t* y, const CcopyTilingData& tiling, uint32_t numBlocks, void* stream);
+aclError ccopy_contiguous_simt_kernel_do(
     uint8_t* x, uint8_t* y, uint32_t totalN, uint32_t threadCount, uint32_t numBlocks, void* stream);
-
-#endif // CCOPY_KERNEL_H

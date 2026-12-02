@@ -111,9 +111,13 @@ aclblasStatus_t LaunchContiguousCcopy(
         std::min(CeilAlign<uint32_t>(CeilDiv<uint32_t>(totalN, numBlocks), SIMT_MIN_THREAD_NUM), SIMT_MAX_THREAD_NUM);
     OP_LOGD(
         "aclblasCcopy", "launching contiguous SIMT path: n=%u blocks=%u threads=%u", totalN, numBlocks, threadCount);
-    ccopy_contiguous_simt_kernel_do(
+    const aclError launchErr = ccopy_contiguous_simt_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(y), totalN, threadCount,
         numBlocks, handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCcopy", "ccopy_contiguous_simt_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -132,9 +136,13 @@ aclblasStatus_t LaunchGeneralCcopy(
         "tiling: totalN=%u perCoreN=%u extra=%u tail=%u tileSize=%u queueBuffers=%u blocks=%u incx=%d incy=%d",
         tiling.totalN, tiling.perCoreN, tiling.extraBlockCores, tiling.tailElements, tiling.tileSize,
         tiling.queueBufferCount, numBlocks, tiling.incx, tiling.incy);
-    ccopy_kernel_do(
+    const aclError launchErr = ccopy_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(y), tiling, numBlocks,
         handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCcopy", "ccopy_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 

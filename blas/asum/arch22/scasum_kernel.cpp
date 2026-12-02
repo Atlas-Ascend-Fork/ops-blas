@@ -79,8 +79,7 @@ __aicore__ inline void ScasumKernel<T>::Init(GM_ADDR inDevice, GM_ADDR outDevice
     constexpr int32_t elementsPerRepeat = 256 / typeSize;
     constexpr int32_t firstMaxRepeat =
         (static_cast<int32_t>(SCASUM_PAD_CHUNK_FLOATS) + elementsPerRepeat - 1) / elementsPerRepeat;
-    constexpr int32_t iter1AlignEnd =
-        (firstMaxRepeat + elementsPerBlock - 1) / elementsPerBlock * elementsPerBlock;
+    constexpr int32_t iter1AlignEnd = (firstMaxRepeat + elementsPerBlock - 1) / elementsPerBlock * elementsPerBlock;
     pipe.InitBuffer(workBuf, iter1AlignEnd * typeSize + 32);
 
     pipe.InitBuffer(inQueue, BUFFER_NUM, (SCASUM_PAD_CHUNK_FLOATS + ACC_LANE_NUM) * sizeof(T));
@@ -120,8 +119,8 @@ __aicore__ inline void ScasumKernel<T>::Process()
     } else {
         const uint64_t spanPerElement = 2ULL * static_cast<uint64_t>(this->incx);
         uint64_t capBySpan = (static_cast<uint64_t>(this->maxDataCount) - 2ULL) / spanPerElement + 1ULL;
-        uint32_t complexPerChunk = static_cast<uint32_t>(capBySpan > STRIDED_CHUNK_COMPLEX ? STRIDED_CHUNK_COMPLEX
-                                                                                           : capBySpan);
+        uint32_t complexPerChunk =
+            static_cast<uint32_t>(capBySpan > STRIDED_CHUNK_COMPLEX ? STRIDED_CHUNK_COMPLEX : capBySpan);
         if (complexPerChunk == 0) {
             complexPerChunk = 1;
         }
@@ -173,8 +172,8 @@ template <typename T>
 __aicore__ inline void ScasumKernel<T>::CopyInStrided(uint32_t complexBase, uint32_t cnt)
 {
     const uint64_t spanStart = static_cast<uint64_t>(complexBase) * static_cast<uint64_t>(this->incx) * 2ULL;
-    const uint32_t spanFloats = static_cast<uint32_t>(
-        (static_cast<uint64_t>(cnt) - 1ULL) * static_cast<uint64_t>(this->incx) * 2ULL + 2ULL);
+    const uint32_t spanFloats =
+        static_cast<uint32_t>((static_cast<uint64_t>(cnt) - 1ULL) * static_cast<uint64_t>(this->incx) * 2ULL + 2ULL);
 
     LocalTensor<T> inSpan = inQueue.AllocTensor<T>();
     DataCopyParams spanParams{1, static_cast<uint16_t>(spanFloats * static_cast<uint32_t>(sizeof(T))), 0, 0};
@@ -244,11 +243,14 @@ __global__ __aicore__ void scasum_kernel(GM_ADDR inGM, GM_ADDR outGM, GM_ADDR wo
     op.Process();
 }
 
-aclblasStatus_t scasum_kernel_do(
+aclError scasum_kernel_do(
     uint8_t* inGM, uint8_t* outGM, uint8_t* workSpace, const ScasumTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     auto aclStream = static_cast<aclrtStream>(stream);
 
+    // Drain any stale thread-level error so the post-launch check only reports
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     scasum_kernel<<<numBlocks, nullptr, aclStream>>>(inGM, outGM, workSpace, tiling);
-    return ACLBLAS_STATUS_SUCCESS;
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

@@ -11,7 +11,8 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "isamin_tiling_data.h"
 
-void isamin_kernel_do(
+aclError isamin_kernel_do(
     uint8_t* x, uint8_t* result, uint8_t* workspace, const IsaminTilingData& tiling, uint32_t numBlocks, void* stream);

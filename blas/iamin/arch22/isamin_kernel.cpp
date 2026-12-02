@@ -285,8 +285,12 @@ extern "C" __global__ __aicore__ void isamin_kernel(
     op.Process();
 }
 
-void isamin_kernel_do(
+aclError isamin_kernel_do(
     uint8_t* x, uint8_t* result, uint8_t* workspace, const IsaminTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch check only reports
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     isamin_kernel<<<numBlocks, nullptr, stream>>>(x, result, workspace, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

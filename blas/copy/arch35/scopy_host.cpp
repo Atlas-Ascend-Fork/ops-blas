@@ -17,7 +17,7 @@
 #include "common/helper/aclblas_handle_internal.h"
 #include "common/helper/host_utils.h"
 
-void scopy_kernel_do(
+aclError scopy_kernel_do(
     uint8_t* x, uint8_t* y, uint8_t* workSpace, const ScopyTilingData& tiling, uint32_t numBlocks, void* stream);
 
 static aclblasStatus_t ValidateScopyParams(const float* x, const float* y, int incx, int incy)
@@ -119,13 +119,19 @@ static uint8_t* PrepareOffsetWorkspace(_aclblas_handle* h, int incx, int incy, u
     return static_cast<uint8_t*>(ws);
 }
 
-static void LaunchScopyKernel(
+static aclblasStatus_t LaunchScopyKernel(
     const ScopyTilingData& tiling, const float* x, float* y, uint8_t* workSpace, uint32_t numBlocks,
     aclrtStream useStream)
 {
-    scopy_kernel_do(
+    // issue #1753: launch 状态不可丢弃，失败须显式上报，避免静默假成功
+    const aclError launchErr = scopy_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<float*>(x)), reinterpret_cast<uint8_t*>(y), workSpace, tiling, numBlocks,
         useStream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasScopy", "scopy_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 // issue #1028: 偏移表工作区准备与 kernel 下发段拆出独立函数——该段（含
@@ -136,8 +142,7 @@ static aclblasStatus_t PrepareAndLaunchScopy(
     float* y, int incx, int incy)
 {
     uint8_t* wsPtr = PrepareOffsetWorkspace(h, incx, incy, tiling.tileSize);
-    LaunchScopyKernel(tiling, x, y, wsPtr, numBlocks, useStream);
-    return ACLBLAS_STATUS_SUCCESS;
+    return LaunchScopyKernel(tiling, x, y, wsPtr, numBlocks, useStream);
 }
 
 aclblasStatus_t aclblasScopy(aclblasHandle_t handle, int n, const float* x, int incx, float* y, int incy)

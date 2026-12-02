@@ -11,9 +11,9 @@
 #pragma once
 
 #include <cstdint>
-#include "cann_ops_blas_common.h"
+#include "acl/acl.h"
 #include "scasum_tiling_data.h"
 
-aclblasStatus_t scasum_kernel_do(
+aclError scasum_kernel_do(
     uint8_t* inGM, uint8_t* outGM, uint8_t* workSpace, const ScasumTilingData& tiling, uint32_t numBlocks,
     void* stream);

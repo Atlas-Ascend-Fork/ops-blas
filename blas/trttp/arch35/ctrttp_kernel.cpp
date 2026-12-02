@@ -127,8 +127,8 @@ __aicore__ inline void CtrttpKernel::IssueRun(uint64_t srcElem, uint64_t dstElem
             chunk = tiling_.tileElems;
         }
         const uint64_t laneOffset = static_cast<uint64_t>(done) * CTRTTP_LANES_PER_COMPLEX;
-        IssueBurst(srcElem * CTRTTP_LANES_PER_COMPLEX + laneOffset, dstElem * CTRTTP_LANES_PER_COMPLEX + laneOffset,
-                   chunk);
+        IssueBurst(
+            srcElem * CTRTTP_LANES_PER_COMPLEX + laneOffset, dstElem * CTRTTP_LANES_PER_COMPLEX + laneOffset, chunk);
         done += chunk;
     }
 }
@@ -163,7 +163,11 @@ __global__ __aicore__ void ctrttp_kernel(GM_ADDR a, GM_ADDR packed, CtrttpTiling
     op.Process();
 }
 
-void ctrttp_kernel_do(uint8_t* A, uint8_t* AP, const CtrttpTilingData& tiling, uint32_t numBlocks, void* stream)
+aclError ctrttp_kernel_do(uint8_t* A, uint8_t* AP, const CtrttpTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch check only reports
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     ctrttp_kernel<<<numBlocks, nullptr, stream>>>(A, AP, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

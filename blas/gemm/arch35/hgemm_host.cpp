@@ -204,7 +204,12 @@ static aclblasStatus_t HandleHgemmAlphaZero(aclblasHandle_t handle, int m, int n
             return ACLBLAS_STATUS_INTERNAL_ERROR;
         }
         uint32_t vecBlocksZero = std::min(aivCoreNumZero, static_cast<uint32_t>(n));
-        hgemm_scale_do(vecBlocksZero, hZero->stream, reinterpret_cast<uint8_t*>(C), m, n, ldc, 0.0f);
+        const aclError scaleErrZero =
+            hgemm_scale_do(vecBlocksZero, hZero->stream, reinterpret_cast<uint8_t*>(C), m, n, ldc, 0.0f);
+        if (scaleErrZero != ACL_SUCCESS) {
+            OP_LOGE("aclblasHgemm", "hgemm_scale_do (beta=0) launch failed: %d", static_cast<int>(scaleErrZero));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
         return ACLBLAS_STATUS_SUCCESS;
     }
     if (betaVal == 1.0f) {
@@ -217,7 +222,11 @@ static aclblasStatus_t HandleHgemmAlphaZero(aclblasHandle_t handle, int m, int n
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
     uint32_t vecBlocks = std::min(aivCoreNum, static_cast<uint32_t>(n));
-    hgemm_scale_do(vecBlocks, h->stream, reinterpret_cast<uint8_t*>(C), m, n, ldc, betaVal);
+    const aclError scaleErr = hgemm_scale_do(vecBlocks, h->stream, reinterpret_cast<uint8_t*>(C), m, n, ldc, betaVal);
+    if (scaleErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasHgemm", "hgemm_scale_do launch failed: %d", static_cast<int>(scaleErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -251,8 +260,12 @@ static aclblasStatus_t LaunchHgemmAlphaBetaKernel(
     uint32_t vecBlocks = std::min(aivCoreNum, static_cast<uint32_t>(n));
     GemmTilingData tiling = abTiling;
     tiling.usedCoreNum = static_cast<int32_t>(vecBlocks);
-    hgemm_alpha_beta_do(
+    const aclError abErr = hgemm_alpha_beta_do(
         vecBlocks, stream, tempABDevice, reinterpret_cast<uint8_t*>(C), reinterpret_cast<uint8_t*>(C), tiling);
+    if (abErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasHgemm", "hgemm_alpha_beta_do launch failed: %d", static_cast<int>(abErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -301,7 +314,12 @@ static aclblasStatus_t LaunchHgemmKernel(
     }
     uint8_t* cDevicePtr = needPostProcess ? tempABDevice : reinterpret_cast<uint8_t*>(C);
 
-    hgemm_kernel_do(numBlocks, stream, aDevicePtr, bDevicePtr, cDevicePtr, needPostProcess ? 1 : 0, tiling);
+    const aclError launchErr =
+        hgemm_kernel_do(numBlocks, stream, aDevicePtr, bDevicePtr, cDevicePtr, needPostProcess ? 1 : 0, tiling);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasHgemm", "hgemm_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     if (needPostProcess) {
         return LaunchHgemmAlphaBetaKernel(stream, tempABDevice, C, n, abTiling);

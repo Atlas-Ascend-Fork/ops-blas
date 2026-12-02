@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "scopy_tiling_data.h"
 
@@ -424,8 +425,12 @@ extern "C" __global__ __aicore__ void scopy_kernel(GM_ADDR x, GM_ADDR y, GM_ADDR
     op.Process();
 }
 
-void scopy_kernel_do(
+aclError scopy_kernel_do(
     uint8_t* x, uint8_t* y, uint8_t* workSpace, const ScopyTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch check only reports
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     scopy_kernel<<<numBlocks, nullptr, stream>>>(x, y, workSpace, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

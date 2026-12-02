@@ -67,9 +67,14 @@ static aclblasStatus_t ValidateScasumParams(
 static aclblasStatus_t ScasumExecuteKernel(
     _aclblas_handle* h, const aclblasComplex* x, float* result, uint32_t numBlocks, const ScasumTilingData& tiling)
 {
-    return scasum_kernel_do(
-        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(result), nullptr,
-        tiling, numBlocks, h->stream);
+    const aclError launchErr = scasum_kernel_do(
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(result), nullptr, tiling,
+        numBlocks, h->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasScasum", "scasum_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 } // namespace
@@ -115,9 +120,8 @@ aclblasStatus_t aclblasScasum(aclblasHandle_t handle, int n, const aclblasComple
     tiling.incx = incx;
 
     OP_LOGD(
-        "aclblasScasum", "tiling: n=%ld incx=%ld useCoreNum=%u perCoreN=%u remainder=%u",
-        static_cast<long>(tiling.n), static_cast<long>(tiling.incx), tiling.useCoreNum, tiling.perCoreN,
-        tiling.remainder);
+        "aclblasScasum", "tiling: n=%ld incx=%ld useCoreNum=%u perCoreN=%u remainder=%u", static_cast<long>(tiling.n),
+        static_cast<long>(tiling.incx), tiling.useCoreNum, tiling.perCoreN, tiling.remainder);
 
     auto* h = handle;
     return ScasumExecuteKernel(h, x, result, numBlocks, tiling);

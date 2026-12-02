@@ -12,11 +12,13 @@
 
 #include <cstdint>
 
+#include "acl/acl.h"
 #include "ctrttp_tiling_data.h"
 
 // Launches the aclblasCtrttp AIV kernel: every block packs the columns j = blockIdx,
 // blockIdx + useCoreNum, ... of the triangular matrix.
 // The launch is asynchronous; the caller must synchronize the bound stream before
 // reading AP back.
-void ctrttp_kernel_do(uint8_t* A, uint8_t* AP, const CtrttpTilingData& tiling, uint32_t numBlocks, void* stream);
-
+// Returns the thread-level launch status (issue #1755): a failed launch must be
+// reported instead of silently leaving AP with stale/untouched content.
+aclError ctrttp_kernel_do(uint8_t* A, uint8_t* AP, const CtrttpTilingData& tiling, uint32_t numBlocks, void* stream);

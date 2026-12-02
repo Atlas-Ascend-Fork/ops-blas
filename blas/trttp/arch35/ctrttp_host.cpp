@@ -104,9 +104,13 @@ aclblasStatus_t LaunchCtrttpKernel(
         tiling.uplo, tiling.useCoreNum, tiling.tileElems, static_cast<unsigned long long>(tiling.totalPacked));
     OP_LOGI("aclblasCtrttp", "launching kernel: blocks=%u", numBlocks);
 
-    ctrttp_kernel_do(
+    const aclError launchErr = ctrttp_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)), reinterpret_cast<uint8_t*>(AP), tiling, numBlocks,
         handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCtrttp", "ctrttp_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 

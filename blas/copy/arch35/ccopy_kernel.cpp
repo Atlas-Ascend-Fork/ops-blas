@@ -342,13 +342,19 @@ extern "C" __global__ __aicore__ void ccopy_contiguous_simt_kernel(
         reinterpret_cast<__gm__ uint64_t*>(y));
 }
 
-void ccopy_kernel_do(uint8_t* x, uint8_t* y, const CcopyTilingData& tiling, uint32_t numBlocks, void* stream)
+aclError ccopy_kernel_do(uint8_t* x, uint8_t* y, const CcopyTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch check only reports
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     ccopy_kernel<<<numBlocks, nullptr, stream>>>(x, y, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void ccopy_contiguous_simt_kernel_do(
+aclError ccopy_contiguous_simt_kernel_do(
     uint8_t* x, uint8_t* y, uint32_t totalN, uint32_t threadCount, uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     ccopy_contiguous_simt_kernel<<<numBlocks, nullptr, stream>>>(x, y, totalN, threadCount);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
