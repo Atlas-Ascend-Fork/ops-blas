@@ -2,13 +2,15 @@
 
 ## 算子概述
 
-syr (Symmetric Rank-1 Update) 实现对称矩阵的秩-1更新操作。该算子将 `alpha * x * x^T` 加到对称矩阵 A 的指定三角区域，仅上三角或下三角区域被引用和更新。
+syr (Symmetric Rank-1 Update) 实现对称矩阵的秩-1更新操作。对于 `aclblasSsyr` 和 `aclblasCsyr`，该算子将 `alpha * x * x^T` 加到对称矩阵 A 的指定三角区域；`aclblasCher` 是 Hermitian 秩-1更新，使用共轭转置，公式见下方接口说明。
 
-数学表达式：
+数学表达式（`aclblasSsyr` / `aclblasCsyr`）：
 
 ```
 A := alpha * x * x^T + A
 ```
+
+`aclblasCher` 使用 Hermitian 公式 `A := alpha * x * x^H + A`，其中 `x^H` 为共轭转置；其详细说明见下方 `aclblasCher` 接口章节。
 
 包含以下接口：
 
