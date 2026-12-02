@@ -73,7 +73,7 @@ aclblasStatus_t aclblasSgemmStridedBatched(aclblasHandle_t handle, aclblasOperat
 #### 约束说明
 
 - handle 不可为 nullptr，否则返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`
-- transA、transB 必须属于 {ACLBLAS_OP_N, ACLBLAS_OP_T, ACLBLAS_OP_C}，非法取值返回 `ACLBLAS_STATUS_INVALID_ENUM`
+- transA、transB 必须属于 {ACLBLAS_OP_N, ACLBLAS_OP_T, ACLBLAS_OP_C}；非法取值在 Arch22 返回 `ACLBLAS_STATUS_INVALID_ENUM`，在 Arch35 返回 `ACLBLAS_STATUS_INVALID_VALUE`
 - m >= 0、n >= 0、k >= 0、batchCount >= 0
 - alpha、beta 不可为 nullptr
 - transA=N 时 lda >= max(1, m)；transA=T/C 时 lda >= max(1, k)
