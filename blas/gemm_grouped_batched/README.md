@@ -104,10 +104,25 @@ int ldbArray[]     = {4, 4};
 int ldcArray[]     = {4, 8};
 int groupSizeArray[] = {3, 2};
 
-// A/B/C 指针数组（共 5 个 batch，Host 侧数组），元素指向 Device 上的列主序矩阵
-const float* Aarray[5];
-const float* Barray[5];
-float*       Carray[5];
+// 本例最大矩阵为 8×8；Host 指针数组中的每项必须指向有效的 Device 矩阵。示例末尾重置设备以释放这些缓冲区。
+constexpr int matrixBufferBytes = 64 * sizeof(float);
+void* dA[5] = {nullptr};
+void* dB[5] = {nullptr};
+void* dC[5] = {nullptr};
+const float* Aarray[5] = {nullptr};
+const float* Barray[5] = {nullptr};
+float*       Carray[5] = {nullptr};
+for (int i = 0; i < 5; ++i) {
+    aclrtMalloc(&dA[i], matrixBufferBytes, ACL_MEM_MALLOC_HUGE_FIRST);
+    aclrtMalloc(&dB[i], matrixBufferBytes, ACL_MEM_MALLOC_HUGE_FIRST);
+    aclrtMalloc(&dC[i], matrixBufferBytes, ACL_MEM_MALLOC_HUGE_FIRST);
+    aclrtMemset(dA[i], matrixBufferBytes, 0, matrixBufferBytes);
+    aclrtMemset(dB[i], matrixBufferBytes, 0, matrixBufferBytes);
+    aclrtMemset(dC[i], matrixBufferBytes, 0, matrixBufferBytes);
+    Aarray[i] = static_cast<const float*>(dA[i]);
+    Barray[i] = static_cast<const float*>(dB[i]);
+    Carray[i] = static_cast<float*>(dC[i]);
+}
 
 aclblasStatus_t ret = aclblasSgemmGroupedBatched(
     handle, groupCount,
