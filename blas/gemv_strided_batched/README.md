@@ -95,7 +95,7 @@ aclblasStatus_t aclblasSgemvStridedBatched(aclblasHandle_t handle, aclblasOperat
 示例代码如下。在项目根目录执行以下命令编译和运行aclblasSgemvStridedBatched算子示例：
 
 ```bash
-bash build.sh --pkg --soc=${soc_version} --ops=gemv_strided_batched --run
+bash build.sh --pkg --soc=ascend950 --ops=gemv_strided_batched --run
 ```
 
 具体编译和执行细节请参见[编译与运行示例](https://gitcode.com/cann/ops-blas/blob/master/docs/zh/develop/compile_and_run_example.md)。
