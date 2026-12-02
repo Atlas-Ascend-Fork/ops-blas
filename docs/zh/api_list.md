@@ -900,7 +900,6 @@ Level 1 接口在向量之间进行运算，典型操作包括向量缩放（sca
 | [aclblasAxpyEx](../../blas/axpy_ex/README.md) | 混合精度向量 AXPY（alpha 为 FP32，x/y 支持 FP16/BF16/FP32） |
 | [aclblasCdgmm](../../blas/dgmm/README.md) | 单精度复数对角缩放。950PR 支持列主序 LEFT / RIGHT，Atlas A2 / Atlas A3 支持行主序 LEFT。 |
 | [aclblasSdgmm](../../blas/dgmm/README.md) | 单精度实数对角矩阵乘法 |
-| [aclblasComplexMatDot](../../extensions/complexmatdot/README.md) | 复数矩阵逐元素点乘 |
 | [aclblasScopy](../../blas/copy/README.md) | 单精度浮点向量拷贝 |
 | [aclblasCcopy](../../blas/copy/README.md) | 复数向量拷贝 |
 | [aclblasScopy_legacy](../../blas/copy/README.md) | 单精度浮点向量拷贝（legacy 接口） |
@@ -1042,7 +1041,7 @@ Level 3 接口在矩阵之间进行运算，典型操作包括对称矩阵乘法
 
 ## BLAS-like Extension
 
-BLAS-like Extension 提供标准 BLAS Level 3 之外的扩展GEMM接口。`aclblasGemmEx`为19参数，含computeType/algo；`aclblasSgemmEx`和`aclblasCgemmEx`各17参数，含A/B/C的aclDataType，不含computeType/algo。支持类型组合以各架构实现说明为准。
+BLAS-like Extension 提供标准 BLAS Level 3 之外的扩展接口，包括扩展 GEMM 和矩阵逐元素运算。`aclblasGemmEx`为19参数，含computeType/algo；`aclblasSgemmEx`和`aclblasCgemmEx`各17参数，含A/B/C的aclDataType，不含computeType/algo。支持类型组合以各架构实现说明为准。
 
 算子接口列表如下：
 
@@ -1055,6 +1054,7 @@ BLAS-like Extension 提供标准 BLAS Level 3 之外的扩展GEMM接口。`aclbl
 | [aclblasGemmBatchedEx](../../blas/gemm_batched_ex/README.md) | 通用矩阵乘法批量扩展接口 |
 | [aclblasGemmStridedBatchedEx](../../blas/gemm_strided_batched_ex/README.md) | 通用矩阵乘法跨步批量扩展接口 |
 | [aclblasGemmGroupedBatchedEx](../../blas/gemm_grouped_batched_ex/README.md) | 通用矩阵乘法分组批量扩展接口 |
+| [aclblasComplexMatDot](../../extensions/complexmatdot/README.md) | 复数矩阵逐元素点乘 |
 
 ## aclBLASLt Datatypes Reference
 
