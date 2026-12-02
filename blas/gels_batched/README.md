@@ -51,7 +51,7 @@ aclblasStatus_t aclblasSgelsBatched(aclblasHandle_t handle, aclblasOperation_t t
 | nrhs | 输入 | int | 右端项个数（C[i] 的列数），nrhs >= 0，Host 内存 |
 | Aarray | 输入/输出 | float *const []（FP32） | 设备指针数组，含 batchSize 个指针，每个指向 m x n 的 float 矩阵（列主序）。分解后 A 被覆盖为 QR/LQ 因子，Device 内存 |
 | lda | 输入 | int | A[i] 的 leading dimension，lda >= max(1, m)，Host 内存 |
-| Carray | 输入/输出 | float *const []（FP32） | 设备指针数组，含 batchSize 个指针，每个指向 max(m,n) x nrhs 的 float 矩阵（列主序）。输入时前 m 行为右端项 b，输出时前 n 行为解 X，Device 内存 |
+| Carray | 输入/输出 | float *const []（FP32） | 设备指针数组，含 batchSize 个指针，每个指向 max(m,n) x nrhs 的 float 矩阵（列主序）。输入时前 m 行为右端项 b；输出时 `trans=ACLBLAS_OP_N` 的前 n 行为解 X，`trans=ACLBLAS_OP_T` 的前 m 行为解 X，Device 内存 |
 | ldc | 输入 | int | C[i] 的 leading dimension，ldc >= max(1, m, n)，Host 内存 |
 | devInfo | 输出 | int* | 设备整数数组（长度 batchSize）。devInfo[i]=0 表示第 i 批次成功；devInfo[i]>0 表示第 i 批次秩亏损，Device 内存 |
 | batchSize | 输入 | int | 批次数量，batchSize >= 0，Host 内存 |
@@ -63,6 +63,7 @@ aclblasStatus_t aclblasSgelsBatched(aclblasHandle_t handle, aclblasOperation_t t
 - ldc >= max(1, m, n)
 - trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T
 - m==0 或 n==0 或 nrhs==0 或 batchSize==0 时直接返回成功
+- 解矩阵 X 的行数由 `op(A)` 决定：`trans=ACLBLAS_OP_N` 时为 n 行，`trans=ACLBLAS_OP_T` 时为 m 行；Carray 的其余容量用于满足 `ldc >= max(1, m, n)`，不属于解矩阵逻辑区域
 
 #### 调用示例
 
