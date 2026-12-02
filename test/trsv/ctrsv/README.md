@@ -49,14 +49,16 @@ cmake -S . -B build-o2 -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_ASC_FLAGS_RELEASE='-O2 -DNDEBUG' \
   -DCTRSV_NETLIB_LIBRARY=/lib64/libblas.so.3.12.0
 cmake --build build-o2 --target ctrsv_test -j8
-CTRSV_TEST_CSV=/absolute/path/to/official/ctrsv_test.csv \
+CTRSV_TEST_CSV="$PWD/test/trsv/ctrsv/arch22/ctrsv_test.csv" \
   ASCEND_DEVICE_ID=0 build-o2/test/trsv/ctrsv/ctrsv_test \
   --gtest_filter='Trsv/CtrsvArch22Test.CsvDriven/*-*TC_PF_*' \
   --gtest_output=xml:accuracy_netlib.xml
 ```
 
 `CTRSV_TEST_CSV` overrides the CSV input without modifying the repository's
-local cases. The filter selects only CSV correctness cases, excluding both
+local cases. This command uses the corrected Arch22 working CSV bundled in the
+repository; do not substitute the untouched task CSV whose `TC_ED_095` row is
+described below. The filter selects only CSV correctness cases, excluding both
 performance cases and additional direct GTests. Invalid-argument cases check
 the ACLBLAS return code against the CSV; valid numerical cases call Netlib
 and retain the existing MERE/MARE thresholds and nonfinite-value checks.
