@@ -240,7 +240,7 @@ aclblasStatus_t aclblasCsyr2(
 | 参数 | 说明 |
 | --- | --- |
 | handle | 有效库句柄，使用 `aclblasSetStream` 绑定执行 stream。 |
-| uplo | `ACLBLAS_UPPER` 或 `ACLBLAS_LOWER`，仅更新对应三角区域。 |
+| uplo | `ACLBLAS_UPPER` 或 `ACLBLAS_LOWER`，仅更新对应三角区域；非法值返回 `ACLBLAS_STATUS_INVALID_ENUM`。 |
 | n | 矩阵阶数，`n >= 0`。 |
 | alpha | complex64 标量指针；Atlas A2/A3 支持 Host/Device，Ascend 950PR 使用 Host。 |
 | x / incx | Device 只读向量，`incx != 0`。 |
