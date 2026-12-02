@@ -548,3 +548,4 @@ int main()
     return 0;
 }
 ```
+- n > 0 时计算异步提交到 handle 绑定的 stream；返回成功不表示 result 已完成。调用方从 Host 读取 result 前必须同步该 stream，在其他 stream 消费 result 前必须建立 stream 依赖。n == 0 时通过同步 Host 到 Device 拷贝写入零值，返回时已完成
