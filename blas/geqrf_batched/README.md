@@ -50,6 +50,13 @@ aclblasStatus_t aclblasSgeqrfBatched(aclblasHandle_t handle, int m, int n, float
 - m >= 0, n >= 0, batchSize >= 0
 - lda >= max(1, m)
 
+#### info 返回值与错误状态
+
+- `handle == NULL` 时返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`，此时不写入 `info`；`info == NULL` 时返回 `ACLBLAS_STATUS_INVALID_VALUE`，因没有可写的输出指针，不写入 `info`。
+- `info` 使用 LAPACK 风格的参数编号，不计入 `handle` 和 `info` 本身。参数校验失败时返回 `ACLBLAS_STATUS_INVALID_VALUE`，并将 `info` 设为对应的负参数序号：`m` 为 `-1`，`n` 为 `-2`，`Aarray` 为 `-3`，`lda` 为 `-4`，`TauArray` 为 `-5`，`batchSize` 为 `-6`。
+- 参数校验顺序为 `handle`、`info`、`m`、`n`、`lda`、`batchSize`、数组指针。`batchSize > 0` 时 `Aarray` 不能为空；仅当 `batchSize > 0` 且 `m > 0` 且 `n > 0` 时 `TauArray` 不能为空。
+- 参数有效且 `m == 0`、`n == 0` 或 `batchSize == 0` 时，不执行分解，返回 `ACLBLAS_STATUS_SUCCESS` 并将 `info` 设为 `0`。正常完成分解时也将 `info` 设为 `0`。
+
 #### 调用示例
 
 示例代码如下，仅供参考，具体编译和执行过程请参考[编译与运行样例](https://gitcode.com/cann/ops-blas/blob/master/docs/zh/develop/compile_and_run_example.md)。
