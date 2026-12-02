@@ -11,7 +11,7 @@ side='L': op(A[i]) * X[i] = alpha * B[i]
 side='R': X[i] * op(A[i]) = alpha * B[i]
 ```
 
-其中 op(A) 由 trans 参数决定：trans='N' 时 op(A)=A，trans='T' 时 op(A)=A^T，trans='C' 时 op(A)=A^H（实数下等价于 A^T）。
+其中 op(A) 由 trans 参数决定；本接口按架构区分支持范围：arch22 支持 trans='N' 和 trans='T'，arch35 支持 trans='N'、trans='T' 和 trans='C'。trans='N' 时 op(A)=A，trans='T' 时 op(A)=A^T；arch35 的 trans='C' 时 op(A)=A^H（实数下等价于 A^T）。
 
 包含以下接口：
 
@@ -28,9 +28,9 @@ side='R': X[i] * op(A[i]) = alpha * B[i]
 
 | 产品 | 实现支持 | 验证状态 |
 |---|---|---|
-| Ascend 950PR / Ascend 950DT | 支持（arch35） | 沿用原实现 |
-| Atlas A3 训练/推理系列（含 Atlas 800I A3） | 支持（arch22） | 1200 项测试全部通过 |
-| Atlas A2 训练/推理系列（含 Atlas 800I A2） | 支持（arch22） | 1200 项测试全部通过 |
+| Ascend 950PR / Ascend 950DT | 支持（arch35，trans=N/T/C） | 沿用原实现 |
+| Atlas A3 训练/推理系列（含 Atlas 800I A3） | 支持（arch22，trans=N/T） | 1200 项测试全部通过 |
+| Atlas A2 训练/推理系列（含 Atlas 800I A2） | 支持（arch22，trans=N/T） | 1200 项测试全部通过 |
 
 > Ascend 950PR/Ascend 950DT 上的 strsmbatched 依赖 CANN asc-devkit >= 9.1（`ASC_DEVKIT_MAJOR >= 9 && ASC_DEVKIT_MINOR >= 1`），低于该版本时编译与运行将跳过此算子。
 
@@ -60,7 +60,7 @@ aclblasStatus_t aclblasStrsmBatched(
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带 stream，Host 内存 |
 | side | 输入 | aclblasSideMode_t | 三角矩阵位置：ACLBLAS_SIDE_LEFT（A 在左侧）/ ACLBLAS_SIDE_RIGHT（A 在右侧），Host 内存 |
 | uplo | 输入 | aclblasFillMode_t | 三角存储模式：ACLBLAS_UPPER（上三角）/ ACLBLAS_LOWER（下三角），Host 内存 |
-| trans | 输入 | aclblasOperation_t | 转置模式：ACLBLAS_OP_N（不转置）/ ACLBLAS_OP_T（转置）/ ACLBLAS_OP_C（共轭转置，实数下等价于 T），Host 内存 |
+| trans | 输入 | aclblasOperation_t | 转置模式：arch22 支持 ACLBLAS_OP_N（不转置）/ ACLBLAS_OP_T（转置）；arch35 还支持 ACLBLAS_OP_C（共轭转置，实数下等价于 T），Host 内存 |
 | diag | 输入 | aclblasDiagType_t | 对角线类型：ACLBLAS_NON_UNIT（非单位对角线）/ ACLBLAS_UNIT（单位对角线，假定为 1 不访问），Host 内存 |
 | m | 输入 | int | B 的行数，>= 0，Host 内存 |
 | n | 输入 | int | B 的列数，>= 0，Host 内存 |
@@ -77,7 +77,7 @@ aclblasStatus_t aclblasStrsmBatched(
 - batchCount >= 0；batchCount == 0 为合法 no-op（对齐 cuBLAS 批量族约定）：标量参数（side/uplo/trans/diag/m/n/alpha/batchCount/lda/ldb）仍完整校验、非法组合照常报错，仅 A/B 指针数组不被校验与访问（允许为 nullptr），校验通过后直接返回 ACLBLAS_STATUS_SUCCESS；batchCount < 0 返回 ACLBLAS_STATUS_INVALID_VALUE
 - side 必须为 ACLBLAS_SIDE_LEFT 或 ACLBLAS_SIDE_RIGHT
 - uplo 必须为 ACLBLAS_UPPER 或 ACLBLAS_LOWER
-- trans 必须为 ACLBLAS_OP_N、ACLBLAS_OP_T 或 ACLBLAS_OP_C
+- trans 按架构取值：arch22 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T；arch35 必须为 ACLBLAS_OP_N、ACLBLAS_OP_T 或 ACLBLAS_OP_C
 - diag 必须为 ACLBLAS_NON_UNIT 或 ACLBLAS_UNIT
 - alpha 不为 nullptr
 - B 不为 nullptr（当 batchCount > 0 时）
