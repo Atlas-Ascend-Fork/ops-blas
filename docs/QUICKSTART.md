@@ -57,12 +57,12 @@ Self-extractable archive "cann-<芯片名>-ops-blas_${cann_version}_linux-${arch
 
 通用的运行命令格式：`bash build.sh --soc=${soc_version} --ops=<算子名> --run`。
 
-以scopy算子为例，其提供了简单算子样例`test/copy/scopy/arch22/scopy_test.cpp`，运行该样例验证算子功能是否正常。
+以scopy算子为例，其测试样例位于`test/copy/scopy/arch22/scopy_test.cpp`，运行该样例验证本次源码编译生成的算子功能是否正常。此处不传`--pkg`：该命令运行本次源码构建的测试程序，不会打包或验证上一步安装的run包。如需在独立工程中链接并验证已安装的库，请参阅[编译与运行样例](zh/develop/compile_and_run_example.md)。
 
 ```bash
-bash build.sh --pkg --soc=${soc_version} --ops=scopy --run
+bash build.sh --soc=${soc_version} --ops=scopy --run
 ```
-预期输出：打印算子`scopy`的计算结果，表明算子已成功部署并正确执行。
+预期输出：`scopy_test`完成Scopy数据比对。该测试入口还会运行Ccopy，因此完整日志包含Scopy与Ccopy两组比对和两项空handle负例提示；下方仅摘录Scopy的数据比对部分。
 
 ```
 ========== Running scopy_test ==========

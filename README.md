@@ -28,6 +28,7 @@ git clone -b ${tag_version} https://gitcode.com/cann/ops-blas.git
 ## 📖学习教程
 
 - [快速入门](docs/QUICKSTART.md)：从零开始快速体验项目核心基础能力，涵盖源码编译、算子调用、开发与调试等操作。
+- [编译与运行样例](docs/zh/develop/compile_and_run_example.md)：在独立工程中编译并链接已安装的 ops-blas 库。
 
 ## 💬相关信息
 
