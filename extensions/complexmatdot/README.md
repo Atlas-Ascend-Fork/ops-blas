@@ -51,4 +51,7 @@ aclblasStatus_t aclblasComplexMatDot(
 
 #### 约束说明
 
-无
+- `m > 0` 且 `n > 0`，不支持零维度或负维度。
+- `m * n` 的结果必须不超过 `0xFFFFFFFF`，乘积按无符号 64 位计算。
+- `handle` 不能为 `nullptr`；当 `m`、`n` 均为正数时，`matx`、`maty` 和 `result` 也不能为 `nullptr`。
+- `handle` 为空时返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`；其他非法维度、乘积或矩阵指针返回 `ACLBLAS_STATUS_INVALID_VALUE`。
