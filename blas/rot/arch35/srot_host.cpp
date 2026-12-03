@@ -90,7 +90,9 @@ static void CalSrotTilingContiguous(uint32_t n, uint32_t numBlocks, SrotTilingDa
     // Five UB tiles: inQueueX + inQueueY + outNewX + outNewY + workBuf.
     // tileSize is the per-copy UB cap; kept block-aligned for UB buffer allocation.
     constexpr uint32_t alignUnit = SROT_ELEMENTS_PER_BLOCK;
-    constexpr uint32_t bufferCount = 5;
+    constexpr uint32_t kQueueCount = 4;
+    constexpr uint32_t kWorkBufCount = 1;
+    constexpr uint32_t bufferCount = kQueueCount * BUFFER_NUM + kWorkBufCount;
     uint32_t maxElements = UB_SIZE / (bufferCount * sizeof(float)); // UB_SIZE from kernel_constant.h
     tiling.tileSize = (maxElements / alignUnit) * alignUnit;
 }
