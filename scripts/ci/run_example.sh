@@ -249,7 +249,7 @@ while IFS= read -r filepath || [ -n "$filepath" ]; do
         fi
         # 与 git 基线比对：新增/修改行的 case_name（删除行无法在本分支取到，不纳入）
         # 管道口径：'^[+][^+]' 取新增数据行（排除 +++ 头），awk 剥离 + 前缀后取
-        # 首列 case_name，排除 header
+        # 首列 case_name，跳过空白与注释行，排除 header
         # issue #1069：基线不可解析时跳过提取（resolve_diff_base 已显式报错），
         # op_cases 为空 → 走下方"no changed cases parsed"既有按算子全量回退路径
         resolve_diff_base
@@ -260,7 +260,7 @@ while IFS= read -r filepath || [ -n "$filepath" ]; do
                 op_cases[$op]="${op_cases[$op]:-},${case_name}"
             done < <(git diff "$base_branch" HEAD -- "$filepath" 2>/dev/null \
                      | grep -E '^[+][^+]' \
-                     | awk -F, '{s=$1; gsub(/^\+/, "", s); print s}' || true)
+                     | awk -F, '!/^[+][[:space:]]*(#|$)/ {s=$1; gsub(/^\+/, "", s); print s}' || true)
         fi
         # git diff 无基线信息（基线不可解析或 filelist 缺失）时退化为全量
         if [ -z "${op_cases[$op]:-}" ]; then
