@@ -346,13 +346,14 @@ aclblasStatus_t aclblasCsscal(
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带 stream，Host 内存 |
 | n | 输入 | int | 向量 x 的复数元素个数，Host 内存；n ≤ 0 时为 no-op |
-| alpha | 输入 | const float*（FP32） | 指向实数标量乘数的指针，Host 内存 |
+| alpha | 输入 | const float*（FP32） | 指向实数标量乘数的指针，Host 或 Device 内存（Device 指针经句柄 stream 同步 D2H 读取） |
 | x | 输入/输出 | aclblasComplex*（FP32 complex） | 复数向量，Device 内存，原地更新 |
-| incx | 输入 | int | x 中连续复数元素之间的步长，Host 内存；incx ≤ 0 时为 no-op |
+| incx | 输入 | int | x 中连续复数元素之间的步长，Host 内存；arch35 下 incx < 0 返回 ACLBLAS_STATUS_NOT_SUPPORTED、incx == 0 返回 ACLBLAS_STATUS_INVALID_VALUE，arch22 下不做校验并按 incx=1 处理 |
 
 #### 约束说明
 
-- n ≤ 0 或 incx ≤ 0 时为 no-op（返回 ACLBLAS_STATUS_SUCCESS，不修改 x）
+- n ≤ 0 时为 no-op（返回 ACLBLAS_STATUS_SUCCESS，不修改 x）；arch35 下 incx < 0 返回 ACLBLAS_STATUS_NOT_SUPPORTED，incx == 0 返回 ACLBLAS_STATUS_INVALID_VALUE，incx > 1 走跳步访问路径（对齐 scalex 口径）
+- arch22（Atlas A2/A3）实现未启用 incx 参数、一律按连续向量 incx=1 处理，不做 incx 校验（与本节末尾 arch22 约定一致）
 - alpha=0.0 时为置零操作（非 no-op）
 - alpha=1.0 时允许提前返回
 - n > 0 且 incx > 0 时 alpha、x 不得为 nullptr
