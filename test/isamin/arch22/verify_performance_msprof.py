@@ -46,8 +46,9 @@ def load_cases():
             reference["incx"]
         ):
             raise RuntimeError("GPU baseline parameter mismatch: " + case["case_name"])
-        if float(reference["gpu_ms"]) <= 0:
-            raise RuntimeError("Invalid GPU baseline: " + case["case_name"])
+        gpu_us = float(reference["gpu_ms"]) * 1000.0
+        if not math.isfinite(gpu_us) or gpu_us <= 0:
+            raise RuntimeError("Expected finite positive GPU baseline: " + case["case_name"])
     return rows, baseline
 
 
