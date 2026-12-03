@@ -40,8 +40,9 @@ TEST_F(SscalArch35Test, NullHandleTakesPrecedenceOverQuickReturn)
 TEST_F(SscalArch35Test, QuickReturnSkipsDataPointerValidation)
 {
     EXPECT_EQ(aclblasSscal(SscalArch35Test::handle_, 0, nullptr, nullptr, 1), ACLBLAS_STATUS_SUCCESS);
-    EXPECT_EQ(aclblasSscal(SscalArch35Test::handle_, 5, nullptr, nullptr, 0), ACLBLAS_STATUS_SUCCESS);
-    EXPECT_EQ(aclblasSscal(SscalArch35Test::handle_, 5, nullptr, nullptr, -1), ACLBLAS_STATUS_SUCCESS);
+    EXPECT_EQ(aclblasSscal(SscalArch35Test::handle_, -3, nullptr, nullptr, 0), ACLBLAS_STATUS_SUCCESS);
+    EXPECT_EQ(aclblasSscal(SscalArch35Test::handle_, 5, nullptr, nullptr, 0), ACLBLAS_STATUS_INVALID_VALUE);
+    EXPECT_EQ(aclblasSscal(SscalArch35Test::handle_, 5, nullptr, nullptr, -1), ACLBLAS_STATUS_NOT_SUPPORTED);
 }
 
 // issue #1111: alpha 支持 host/device 双位置——device alpha 经同步 D2H 读取后
