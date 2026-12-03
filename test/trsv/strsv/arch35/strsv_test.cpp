@@ -21,6 +21,32 @@
 
 class TrsvArch35Test : public BlasTest<TrsvParam> {};
 
+// issue #1252: UNIT 三角求解忽略存储对角线，原"对角线增强"对 UNIT 用例不生效，
+// 大维度随机单位三角阵求解数值爆炸（golden 与 NPU 均出现大量 NaN）。据此分流：
+// NON_UNIT 沿用对角线增强；UNIT 改为按同一 boost 缩放全部非对角元，使矩阵成为
+// 对角占优的单位三角阵（I + 小扰动），求解数值稳定且 golden 与 NPU 侧数据一致。
+inline void StabilizeTrsvTestMatrix(std::vector<float>& aHost, int64_t allocN, int64_t allocLda, aclblasDiagType_t diag)
+{
+    if (aHost.empty()) {
+        return;
+    }
+    const float boost = std::max(5.0f, static_cast<float>(allocN));
+    if (diag != ACLBLAS_UNIT) {
+        for (int64_t i = 0; i < allocN; i++) {
+            float& diagVal = aHost[i + i * allocLda];
+            diagVal += (diagVal >= 0.0f ? boost : -boost);
+        }
+        return;
+    }
+    for (int64_t col = 0; col < allocN; col++) {
+        for (int64_t row = 0; row < allocN; row++) {
+            if (row != col) {
+                aHost[col * allocLda + row] /= boost;
+            }
+        }
+    }
+}
+
 TEST_F(TrsvArch35Test, NullHandle)
 {
     // aclblasStrsv host checks handle first: null handle returns
@@ -60,13 +86,7 @@ TEST_P(TrsvArch35Test, CsvDriven)
 
     // ── Generate A matrix ──
     auto aHost = makeBlasArray(allocLda * allocN, p.A, p.randomSeed);
-    if (!aHost.empty()) {
-        float boost = std::max(5.0f, static_cast<float>(allocN));
-        for (int64_t i = 0; i < allocN; i++) {
-            float& diag = aHost[i + i * allocLda];
-            diag += (diag >= 0.0f ? boost : -boost);
-        }
-    }
+    StabilizeTrsvTestMatrix(aHost, allocN, allocLda, p.diag);
 
     // ── Generate x vector (RHS) with stride ──
     const int ni = static_cast<int>(p.n);
