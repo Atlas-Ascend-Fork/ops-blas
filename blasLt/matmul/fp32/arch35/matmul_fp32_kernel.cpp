@@ -19,6 +19,13 @@
 #include "matmul_fp32_tiling_data.h"
 #include "matmul_fp32_kernel_utils.h"
 
+__aicore__ inline uint64_t MatmulL1SlotElements(uint64_t rows, uint64_t cols, bool transpose)
+{
+    const uint64_t physicalRows = transpose ? cols : rows;
+    const uint64_t physicalCols = transpose ? rows : cols;
+    return CeilAlign(physicalRows, AscendC::BLOCK_CUBE) * CeilAlign(physicalCols, BlasLtGetC0Size<float>());
+}
+
 template <typename T>
 __aicore__ inline void MatmulCopyInA1(
     const AscendC::GlobalTensor<T>& aGlobal, const AscendC::LocalTensor<T>& al1Local, uint64_t curML1, uint64_t curKL1,
@@ -137,6 +144,11 @@ __global__ __aicore__ void MatmulFp32Kernel(GM_ADDR aGm, GM_ADDR bGm, GM_ADDR dG
     const uint32_t lda = tiling.lda > 0 ? tiling.lda : (transA ? tiling.m : k);
     const uint32_t ldb = tiling.ldb > 0 ? tiling.ldb : (transB ? k : n);
 
+    // ND2NZ pads physical rows to 16 and FP32 columns to 8 elements.
+    // Reserve each ping-pong slot from its maximum NZ footprint, including transpose.
+    const uint64_t aL1Slot = MatmulL1SlotElements(baseM, kL1, transA);
+    const uint64_t bL1Slot = MatmulL1SlotElements(kL1, baseN, transB);
+
     AscendC::GlobalTensor<float> aGlobal;
     AscendC::GlobalTensor<float> bGlobal;
     AscendC::GlobalTensor<float> dGlobal;
@@ -191,7 +203,7 @@ __global__ __aicore__ void MatmulFp32Kernel(GM_ADDR aGm, GM_ADDR bGm, GM_ADDR dG
             const uint64_t l1BufId = l1PingPong & 0x1;
 
             AscendC::WaitFlag<AscendC::HardEvent::MTE1_MTE2>(l1BufId);
-            const uint64_t offsetAL1 = baseM * kL1 * l1BufId;
+            const uint64_t offsetAL1 = aL1Slot * l1BufId;
             if (transA) {
                 MatmulCopyInA1<float>(aGlobal[offsetA], l1Local[offsetAL1], curKL1, mL1, lda);
                 offsetA += curKL1 * lda;
@@ -199,7 +211,7 @@ __global__ __aicore__ void MatmulFp32Kernel(GM_ADDR aGm, GM_ADDR bGm, GM_ADDR dG
                 MatmulCopyInA1<float>(aGlobal[offsetA], l1Local[offsetAL1], mL1, curKL1, lda);
                 offsetA += curKL1;
             }
-            const uint64_t offsetBL1 = baseM * kL1 * 2 + baseN * kL1 * l1BufId;
+            const uint64_t offsetBL1 = aL1Slot * DOUBLE_BUFFER_COUNT + bL1Slot * l1BufId;
             if (transB) {
                 MatmulCopyInB1<float>(bGlobal[offsetB], l1Local[offsetBL1], curKL1, nL1, ldb);
                 offsetB += curKL1;
