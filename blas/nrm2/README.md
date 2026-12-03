@@ -45,15 +45,16 @@ aclblasStatus_t aclblasSnrm2(aclblasHandle_t handle, int n, const float* x, int 
 | 参数名 | 输入/输出 | 参数类型 | 说明 |
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，内部携带 stream 和 workspace，Host 内存 |
-| n | 输入 | int | 向量元素个数，n >= 0（n <= 0 时直接返回 0.0），Host 内存 |
-| x | 输入 | const float\*（FP32） | 输入向量，当 n > 0 时不可为 nullptr，Device 内存 |
-| incx | 输入 | int | x 中相邻元素之间的步长，incx != 0；Atlas A2 / Atlas A3（Arch22）仅支持 incx = 1，Host 内存 |
+| n | 输入 | int | 向量元素个数，Host 内存 |
+| x | 输入 | const float\*（FP32） | 输入向量，参与计算时不可为 `nullptr`，Device 内存 |
+| incx | 输入 | int | `x` 中相邻元素之间的步长，Host 内存 |
 | result | 输出 | float\*（FP32） | 欧几里得范数结果，不可为 nullptr，Device 内存 |
 
 #### 约束说明
 
-- n >= 0
-- incx != 0；Atlas A2 / Atlas A3（Arch22）kernel 按连续内存读取 x，仅支持 incx = 1：n > 0 且 incx != 1 时返回 ACLBLAS_STATUS_INVALID_VALUE，不启动 kernel，incx < 0 不再静默写 0。Arch35 支持任意 incx >= 1 的步长
+- `n <= 0` 时向 `result` 写入 `0.0`，此时 `x` 可为 `nullptr`。
+- Atlas A2 / Atlas A3（Arch22）在 `n > 0` 时只支持 `incx == 1`。其他步长返回 `ACLBLAS_STATUS_INVALID_VALUE`。
+- Ascend 950（Arch35）在 `n > 0` 且 `incx <= 0` 时向 `result` 写入 `0.0`，此时 `x` 可为 `nullptr`。`incx > 0` 时按指定步长读取 `x`。
 
 #### 调用示例
 
