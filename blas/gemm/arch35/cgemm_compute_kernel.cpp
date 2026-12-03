@@ -992,5 +992,6 @@ void gemm_cgemm3m_path_do(
 }
 
 #include "cgemm_onchip_kernel.h"
+#include "../../herk/arch35/cherk3m_ex_onchip.h"
 
 #endif

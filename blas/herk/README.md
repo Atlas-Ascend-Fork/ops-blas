@@ -18,6 +18,7 @@ trans='C': C = alpha * A^H * A + beta * C
 | 接口名 | 功能简述 |
 |--------|---------|
 | aclblasCherk | 单精度复数 Hermitian 秩-k更新 |
+| aclblasCherk3mEx | 950PR 上的 3M Hermitian 秩-k 更新，支持交错 complex-int8 和 complex64 输入 |
 
 ## 算子执行接口
 
@@ -289,3 +290,9 @@ int main()
     return 0;
 }
 ```
+
+## aclblasCherk3mEx
+
+支持 Ascend 950PR（arch35），使用 handle 绑定的 stream。A 和 C 均按列主序存储，前导维度以复元素为单位。A 支持 `ACL_COMPLEX64` 和 `ACL_INT8`（实部、虚部各一个有符号字节），C 使用 `ACL_COMPLEX64`。alpha 和 beta 为 FP32 实数标量，可位于 host 或 device。
+
+令 X 为 A（OP_N）或 A 的共轭转置（OP_C）。算子将 alpha·X·Xᴴ + beta·C 原地写入 uplo 指定的三角，正常写回时将对角虚部清零。OP_T 返回 INVALID_ENUM。n=0 时直接返回，k=0 或 alpha=0 时只处理 beta 缩放，beta=1 时直接返回。beta=0 时忽略旧 C。接口签名见 `include/cann_ops_blas.h`。

@@ -857,6 +857,10 @@ aclblasStatus_t aclblasCherk(
     aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k, const float* alpha,
     const aclblasComplex* A, int lda, const float* beta, aclblasComplex* C, int ldc);
 
+aclblasStatus_t aclblasCherk3mEx(
+    aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k, const float* alpha,
+    const void* A, aclDataType Atype, int lda, const float* beta, aclblasComplex* C, aclDataType Ctype, int ldc);
+
 aclblasStatus_t aclblasCher2k(
     aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k, const aclblasComplex* alpha,
     const aclblasComplex* A, int lda, const aclblasComplex* B, int ldb, const float* beta, aclblasComplex* C, int ldc);
