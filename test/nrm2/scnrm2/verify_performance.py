@@ -248,6 +248,13 @@ def main():
     parser, args = parse_args()
     repo, baseline_path = validate_paths(parser, args)
 
+    try:
+        perf_cases = parse_perf_params(repo, args.soc)
+        baseline = load_baseline(baseline_path)
+    except (OSError, ValueError) as exc:
+        LOGGER.error("ERROR: %s", exc)
+        return 1
+
     if not args.skip_build and not build(repo, args.soc):
         LOGGER.error("ERROR: build failed")
         return 1
@@ -258,13 +265,6 @@ def main():
         LOGGER.error("ERROR: scnrm2_test binary not found")
         return 1
     LOGGER.info("binary: %s", binary)
-
-    try:
-        perf_cases = parse_perf_params(repo, args.soc)
-        baseline = load_baseline(baseline_path)
-    except (OSError, ValueError) as exc:
-        LOGGER.error("ERROR: %s", exc)
-        return 1
 
     returncode, timings = run_gtest(binary, args.device, args.timeout, args.strict)
     rows = collect_rows(perf_cases, baseline, timings, args.strict)

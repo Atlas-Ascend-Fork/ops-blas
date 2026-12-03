@@ -151,6 +151,17 @@ class BaselineValidationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verifier.load_baseline(self.path)
 
+    def test_main_rejects_malformed_baseline_before_build(self):
+        baseline = self.write_baseline({0: "not-a-time"})
+        repo = Path(__file__).resolve().parents[3]
+        argv = ["verify_performance.py", "--repo", str(repo), "--soc", "ascend950",
+                "--baseline", str(baseline)]
+        with mock.patch("sys.argv", argv), mock.patch.object(verifier, "build") as build, \
+                mock.patch.object(verifier, "find_binary") as find_binary:
+            self.assertEqual(verifier.main(), 1)
+        build.assert_not_called()
+        find_binary.assert_not_called()
+
     def test_preserves_exact_baseline_row_count(self):
         for count in [199, 201]:
             with self.subTest(rows=count):
