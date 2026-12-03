@@ -47,11 +47,14 @@ TEST_F(ScalexArch35Test, QuickReturnSkipsDataPointerValidation)
         aclblasScalex(ScalexArch35Test::handle_, 0, nullptr, ACL_FLOAT, nullptr, ACL_FLOAT, 1, ACL_FLOAT),
         ACLBLAS_STATUS_SUCCESS);
     EXPECT_EQ(
-        aclblasScalex(ScalexArch35Test::handle_, 5, nullptr, ACL_FLOAT, nullptr, ACL_FLOAT, 0, ACL_FLOAT),
+        aclblasScalex(ScalexArch35Test::handle_, -3, nullptr, ACL_FLOAT, nullptr, ACL_FLOAT, 0, ACL_FLOAT),
         ACLBLAS_STATUS_SUCCESS);
     EXPECT_EQ(
+        aclblasScalex(ScalexArch35Test::handle_, 5, nullptr, ACL_FLOAT, nullptr, ACL_FLOAT, 0, ACL_FLOAT),
+        ACLBLAS_STATUS_INVALID_VALUE);
+    EXPECT_EQ(
         aclblasScalex(ScalexArch35Test::handle_, 5, nullptr, ACL_FLOAT, nullptr, ACL_FLOAT, -1, ACL_FLOAT),
-        ACLBLAS_STATUS_SUCCESS);
+        ACLBLAS_STATUS_NOT_SUPPORTED);
 }
 
 // ── TEST_F: alpha nullptr (not in CSV) ───────────────────────────────────────
