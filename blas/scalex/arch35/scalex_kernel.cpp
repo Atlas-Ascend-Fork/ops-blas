@@ -36,8 +36,8 @@ private:
 
     TPipe* pipe_;
     GlobalTensor<XType> xGM_;
-    TQue<QuePosition::VECIN, 1> inQueue_;
-    TQue<QuePosition::VECOUT, 1> outQueue_;
+    TQue<QuePosition::VECIN, BUFFER_NUM> inQueue_;
+    TQue<QuePosition::VECOUT, BUFFER_NUM> outQueue_;
     TBuf<TPosition::VECCALC> midBuf_;
     ScalexTilingData tiling_;
     float alphaVal_;
@@ -64,8 +64,8 @@ __aicore__ inline void ScalexAIV<XType>::Init(GM_ADDR x, GM_ADDR alpha,
     xGM_.SetGlobalBuffer(reinterpret_cast<__gm__ XType*>(x), tiling_.totalN);
 
     uint32_t bufSize = tiling_.tileSize * sizeof(XType);
-    pipe_->InitBuffer(inQueue_, 1, bufSize);
-    pipe_->InitBuffer(outQueue_, 1, bufSize);
+    pipe_->InitBuffer(inQueue_, BUFFER_NUM, bufSize);
+    pipe_->InitBuffer(outQueue_, BUFFER_NUM, bufSize);
 
     if constexpr (!std::is_same<XType, float>::value) {
         pipe_->InitBuffer(midBuf_, tiling_.tileSize * sizeof(float));

@@ -32,10 +32,11 @@ static uint32_t GetBytePerElement(uint32_t xType)
     constexpr uint32_t kFp16Bf16Size = 2; // sizeof(half) == sizeof(bfloat16_t)
     constexpr uint32_t kFloatSize = sizeof(float);
 
+    constexpr uint32_t kQueueCount = 2;
     if (xType == static_cast<uint32_t>(ACL_FLOAT)) {
-        return 2 * kFloatSize; // inQueue + outQueue
+        return kQueueCount * BUFFER_NUM * kFloatSize; // double-buffered inQueue + outQueue
     }
-    return 2 * kFp16Bf16Size + kFloatSize; // inQueue + outQueue + midBuf(cast to float)
+    return kQueueCount * BUFFER_NUM * kFp16Bf16Size + kFloatSize; // double-buffered inQueue + outQueue + midBuf
 }
 
 static uint32_t GetAlignUnit(uint32_t xType)
