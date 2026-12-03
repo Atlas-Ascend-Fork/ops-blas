@@ -287,6 +287,32 @@ if [ -n "$include_ops" ]; then
     done
 fi
 
+# blasLtMatmul 随每个 PR 的冒烟运行（社区任务 !795 引入 1200 例 TaskCases 套件）。
+# 其 CSV 无 classification 列但含 case_name/expect_result，冒烟抽样器可直接消费；
+# 若不生成抽样名单，本分支 cases_env 非空时不会追加 --smoke，套件将每次全量执行
+# （TC_PF 巨型形状族单例可达数十秒，两轮全量必然击穿 PreSmoke 预算）。
+# 因此：该算子未带显式用例清单（非本 PR CSV 增量）时，就地抽样生成名单并剔除
+# TC_PF 巨型性能族（全量回归保留），经 BLAS_TEST_CASES 下发由 test_main.cpp 消费。
+if [ -z "${op_cases[blasLtMatmul]:-}" ]; then
+    # 仓内存在两个 blasLtMatmul_test.csv（test/blasLtMatmul/arch35 旧套件与
+    # test/lt_matmul/arch22 社区任务套件），冒烟计算二进制按 build.sh 语义
+    # 仅 arch22（lt_matmul），故抽样显式传 arch22 避免全局 glob 选中旧套件
+    _blt_sampled=$(python3 "${ROOT_PATH}/scripts/ci/smoke_sample.py" arch22 blasLtMatmul 2>/dev/null || true)
+    _blt_cases=${_blt_sampled#blasLtMatmul:}
+    _blt_cases=${_blt_cases%;}
+    if [ -n "$_blt_cases" ]; then
+        _blt_filtered=""
+        IFS=',' read -ra _blt_arr <<< "$_blt_cases"
+        for _blt_case in "${_blt_arr[@]}"; do
+            [[ "$_blt_case" == TC_PF_* ]] && continue
+            _blt_filtered="${_blt_filtered:+$_blt_filtered,}$_blt_case"
+        done
+        if [ -n "$_blt_filtered" ]; then
+            op_cases[blasLtMatmul]="$_blt_filtered"
+        fi
+    fi
+fi
+
 ops+=("blasLtMatmul")
 
 declare -A _seen

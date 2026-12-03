@@ -111,7 +111,10 @@ __aicore__ inline void StrsvKernel<T, UPLO, TRANS, DIAG>::Compute(int64_t row)
 
     T sum = xLocal.GetValue(0);
 
-    if constexpr (UPLO == UploMode::LOWER) {
+    // issue #1749: TRANS 时求解 A^T x = b（列主序下等效三角翻转）：
+    // CopyIn 按列读取 aLocal[j]=A(j,row)，累加区间必须与 OP_N 互补，
+    // 且与 Process 的遍历方向翻转保持一致，否则读入非存储三角区域。
+    if constexpr ((UPLO == UploMode::LOWER) != (TRANS == TransMode::TRANS)) {
         for (int64_t col = 0; col < row; ++col) {
             T aVal = aLocal.GetValue(col);
             T xVal = xGM.GetValue(col);
@@ -171,8 +174,10 @@ __aicore__ inline void StrsvKernel<T, UPLO, TRANS, DIAG>::ProcessUpper(int64_t r
 template <typename T, UploMode UPLO, TransMode TRANS, DiagMode DIAG>
 __aicore__ inline void StrsvKernel<T, UPLO, TRANS, DIAG>::Process()
 {
-    // 三角求解行间顺序依赖（后行消费前行结果），恒单核全行串行执行
-    if constexpr (UPLO == UploMode::LOWER) {
+    // 三角求解行间顺序依赖（后行消费前行结果），恒单核全行串行执行；
+    // TRANS 时有效三角翻转，遍历方向随之翻转（issue #1749，对齐 ctrsv arch22 /
+    // arch35 strsv 的 kForward 口径）
+    if constexpr ((UPLO == UploMode::LOWER) != (TRANS == TransMode::TRANS)) {
         ProcessLower(0, n);
     } else {
         ProcessUpper(0, n);
