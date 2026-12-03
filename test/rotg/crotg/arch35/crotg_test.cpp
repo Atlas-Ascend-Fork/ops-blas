@@ -363,17 +363,18 @@ TEST_P(CrotgArch35Test, CsvPerfDevice)
     CrotgDevBuffers buf;
     ASSERT_TRUE(buf.Init(sizeof(aclblasComplex), sizeof(float)));
     const size_t cBytes = sizeof(aclblasComplex);
-    aclrtMemcpy(buf.a, cBytes, &p.a, cBytes, ACL_MEMCPY_HOST_TO_DEVICE);
-    aclrtMemcpy(buf.b, cBytes, &p.b, cBytes, ACL_MEMCPY_HOST_TO_DEVICE);
+    ASSERT_EQ(aclrtMemcpy(buf.a, cBytes, &p.a, cBytes, ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMemcpy(buf.b, cBytes, &p.b, cBytes, ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
     aclblasCrotg(CrotgArch35Test::handle_, static_cast<aclblasComplex*>(buf.a),
                  static_cast<aclblasComplex*>(buf.b), static_cast<float*>(buf.c),
                  static_cast<aclblasComplex*>(buf.s));
-    aclrtSynchronizeStream(CrotgArch35Test::stream_);
-    aclrtMemcpy(buf.a, cBytes, &p.a, cBytes, ACL_MEMCPY_HOST_TO_DEVICE);
-    aclrtMemcpy(buf.b, cBytes, &p.b, cBytes, ACL_MEMCPY_HOST_TO_DEVICE);
+    ASSERT_EQ(aclrtSynchronizeStream(CrotgArch35Test::stream_), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMemcpy(buf.a, cBytes, &p.a, cBytes, ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMemcpy(buf.b, cBytes, &p.b, cBytes, ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
 
     int nLaunch = std::max(p.iters, 200);
     double avgMs = CrotgTimedBatchLaunch(buf.a, buf.b, buf.c, buf.s, p.a, p.b, cBytes,
                                          nLaunch, CrotgArch35Test::handle_, CrotgArch35Test::stream_);
+    ASSERT_GE(avgMs, 0.0) << "CrotgTimedBatchLaunch failed on aclrt call";
     printf("[PERF] %s %.6f\n", p.caseName.c_str(), avgMs);
 }
