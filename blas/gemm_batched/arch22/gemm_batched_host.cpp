@@ -677,6 +677,16 @@ aclblasStatus_t DispatchBatchedGemm(
     if (st != ACLBLAS_STATUS_SUCCESS || quickReturn) {
         return st;
     }
+    // issue #1420: 进入 cube 派发路径的静态 MDL Matmul 对 GM 步长的寻址宽度上限为
+    // 16 位（实测 lda/ldb >= 65536 时结果静默错误），超限必须显式拒绝而不是返回
+    // 成功但输出错值；scaleOnly/quickReturn 不读 A/B 无此限制，AIV tiny1x1/rank1/
+    // ultraTiny 路径按 uint64 元素偏移寻址同样不受限，予以放行（对齐 smallCube/
+    // hgemmFastCube/shortK 路径内同口径守卫的回落约定）
+    const bool aivStrideSafe = (m == 1 && n == 1 && k == 1) || (k == 1) || (m <= 4 && n <= 4 && k <= 4);
+    if (!scaleOnly && !aivStrideSafe && (lda > 65535 || ldb > 65535)) {
+        OP_LOGE(apiName, "lda/ldb exceed 65535 (arch22 batched compute-path GM stride limit): lda=%d ldb=%d", lda, ldb);
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
     auto* h = reinterpret_cast<_aclblas_handle*>(handle);
     const uint32_t aivCores = CachedAivCores(h);
     const uint32_t aicCores = CachedAicCores(h);
