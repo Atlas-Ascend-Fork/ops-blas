@@ -92,6 +92,15 @@ static aclblasStatus_t ValidateStrmvParams(
         LOG_PRINT("aclblasStrmv: invalid lda=%d, n=%d\n", lda, n);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
+    // issue #1756: kernel load_matrix_gm2ub 的段间隙 srcGap 为 uint32 字节域，
+    // (lda − m_real) * 4 超过 UINT32_MAX 时回绕，第 2 段起读到回绕偏移输出全错。
+    // 分块 m_real 最小可为 1，n >= 2 时按能力域前置拒绝（ctpsv/stpsv span 守卫、
+    // #1401 同口径）。
+    if (n >= 2 &&
+        static_cast<int64_t>(lda - 1) * static_cast<int64_t>(sizeof(float)) > static_cast<int64_t>(UINT32_MAX)) {
+        LOG_PRINT("aclblasStrmv: lda=%d exceeds uint32 srcGap domain with n=%d\n", lda, n);
+        return ACLBLAS_STATUS_NOT_SUPPORTED;
+    }
     if (incx == 0) {
         LOG_PRINT("aclblasStrmv: incx must not be zero\n");
         return ACLBLAS_STATUS_INVALID_VALUE;

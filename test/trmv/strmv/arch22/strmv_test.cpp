@@ -390,6 +390,18 @@ int TestStrmvLowerT()
 }
 
 // issue #580: handle 为空与非法参数须返回对应错误码，而非解引用崩溃或按垃圾参数下发内核
+static int ExpectStrmvStatus(
+    aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag, int n, int lda,
+    const float* A, float* x, int incx, aclblasStatus_t expected, const char* what)
+{
+    aclblasStatus_t ret = aclblasStrmv(handle, uplo, trans, diag, n, A, lda, x, incx);
+    if (ret == expected) {
+        return 0;
+    }
+    std::cout << "[FAIL] " << what << ": expected " << expected << " got " << ret << std::endl;
+    return 1;
+}
+
 int TestStrmvNegative()
 {
     std::cout << "Testing strmv negative cases:" << std::endl;
@@ -406,47 +418,36 @@ int TestStrmvNegative()
     }
 
     // handle 为空：期望 HANDLE_IS_NULLPTR
-    auto ret = aclblasStrmv(nullptr, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, &dummy, 8, &dummy, 1);
-    if (ret != ACLBLAS_STATUS_HANDLE_IS_NULLPTR) {
-        std::cout << "[FAIL] null handle: expected " << ACLBLAS_STATUS_HANDLE_IS_NULLPTR << " got " << ret << std::endl;
-        ++failed;
-    }
+    failed += ExpectStrmvStatus(
+        nullptr, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, 8, &dummy, &dummy, 1,
+        ACLBLAS_STATUS_HANDLE_IS_NULLPTR, "null handle");
     // 非法 uplo
-    ret = aclblasStrmv(
-        handle, static_cast<aclblasFillMode_t>(0), ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, &dummy, 8, &dummy, 1);
-    if (ret != ACLBLAS_STATUS_INVALID_VALUE) {
-        std::cout << "[FAIL] invalid uplo: expected " << ACLBLAS_STATUS_INVALID_VALUE << " got " << ret << std::endl;
-        ++failed;
-    }
+    failed += ExpectStrmvStatus(
+        handle, static_cast<aclblasFillMode_t>(0), ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, 8, &dummy, &dummy, 1,
+        ACLBLAS_STATUS_INVALID_VALUE, "invalid uplo");
     // 负 n
-    ret = aclblasStrmv(handle, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, -1, &dummy, 8, &dummy, 1);
-    if (ret != ACLBLAS_STATUS_INVALID_VALUE) {
-        std::cout << "[FAIL] negative n: expected " << ACLBLAS_STATUS_INVALID_VALUE << " got " << ret << std::endl;
-        ++failed;
-    }
+    failed += ExpectStrmvStatus(
+        handle, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, -1, 8, &dummy, &dummy, 1, ACLBLAS_STATUS_INVALID_VALUE,
+        "negative n");
     // lda 过小
-    ret = aclblasStrmv(handle, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, &dummy, 4, &dummy, 1);
-    if (ret != ACLBLAS_STATUS_INVALID_VALUE) {
-        std::cout << "[FAIL] small lda: expected " << ACLBLAS_STATUS_INVALID_VALUE << " got " << ret << std::endl;
-        ++failed;
-    }
+    failed += ExpectStrmvStatus(
+        handle, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, 4, &dummy, &dummy, 1, ACLBLAS_STATUS_INVALID_VALUE,
+        "small lda");
+    // issue #1756: 大 lda 使 (lda-1)*4 超出 kernel 段间隙 uint32 字节域，n>=2 时拒绝
+    failed += ExpectStrmvStatus(
+        handle, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 2, 0x40000001, &dummy, &dummy, 1,
+        ACLBLAS_STATUS_NOT_SUPPORTED, "lda beyond srcGap domain");
     // incx 为 0
-    ret = aclblasStrmv(handle, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, &dummy, 8, &dummy, 0);
-    if (ret != ACLBLAS_STATUS_INVALID_VALUE) {
-        std::cout << "[FAIL] zero incx: expected " << ACLBLAS_STATUS_INVALID_VALUE << " got " << ret << std::endl;
-        ++failed;
-    }
-    ret = aclblasStrmv(handle, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, &dummy, 8, &dummy, -1);
-    if (ret != ACLBLAS_STATUS_INVALID_VALUE) {
-        std::cout << "[FAIL] negative incx: expected " << ACLBLAS_STATUS_INVALID_VALUE << " got " << ret << std::endl;
-        ++failed;
-    }
+    failed += ExpectStrmvStatus(
+        handle, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, 8, &dummy, &dummy, 0, ACLBLAS_STATUS_INVALID_VALUE,
+        "zero incx");
+    failed += ExpectStrmvStatus(
+        handle, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, 8, &dummy, &dummy, -1, ACLBLAS_STATUS_INVALID_VALUE,
+        "negative incx");
     // A 为空
-    ret = aclblasStrmv(handle, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, nullptr, 8, &dummy, 1);
-    if (ret != ACLBLAS_STATUS_INVALID_VALUE) {
-        std::cout << "[FAIL] null A: expected " << ACLBLAS_STATUS_INVALID_VALUE << " got " << ret << std::endl;
-        ++failed;
-    }
+    failed += ExpectStrmvStatus(
+        handle, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, 8, nullptr, &dummy, 1, ACLBLAS_STATUS_INVALID_VALUE,
+        "null A");
     aclblasDestroy(handle);
     aclrtResetDevice(deviceId);
     aclFinalize();

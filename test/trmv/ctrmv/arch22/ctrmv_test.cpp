@@ -144,6 +144,11 @@ static int32_t TestCtrmvNegative(aclblasHandle_t handle)
     expect(
         aclblasCtrmv(handle, ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, &dummy, 4, &dummy, 1),
         ACLBLAS_STATUS_INVALID_VALUE, "small lda");
+    // issue #1756: complex64 每元素 8 字节，大 lda 使 (lda-1)*8 超出段间隙
+    // uint32 字节域，n>=2 时拒绝 NOT_SUPPORTED
+    expect(
+        aclblasCtrmv(handle, ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 2, &dummy, 0x20000001, &dummy, 1),
+        ACLBLAS_STATUS_NOT_SUPPORTED, "lda beyond srcGap domain");
     expect(
         aclblasCtrmv(handle, ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 8, &dummy, 8, &dummy, 0),
         ACLBLAS_STATUS_INVALID_VALUE, "zero incx");

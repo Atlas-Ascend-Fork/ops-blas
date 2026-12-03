@@ -134,6 +134,14 @@ aclblasStatus_t ValidateCtrmvArgs(
         LOG_PRINT("aclblasCtrmv: invalid lda=%d, n=%d\n", lda, n);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
+    // issue #1756: kernel loda_matrix_gm2ub 的段间隙 srcGap 为 uint32 字节域，
+    // complex64 每元素 8 字节，(lda − m_real) * 8 超过 UINT32_MAX 时回绕致整块
+    // 数据错位。分块 m_real 最小可为 1，n >= 2 时按能力域前置拒绝（#1401 同口径）。
+    if (n >= 2 && static_cast<int64_t>(lda - 1) * static_cast<int64_t>(ELEMENTS_EACH_COMPLEX64 * sizeof(float)) >
+                      static_cast<int64_t>(UINT32_MAX)) {
+        LOG_PRINT("aclblasCtrmv: lda=%d exceeds uint32 srcGap domain with n=%d\n", lda, n);
+        return ACLBLAS_STATUS_NOT_SUPPORTED;
+    }
     if (incx <= 0) {
         LOG_PRINT("aclblasCtrmv: incx must be positive on arch22\n");
         return ACLBLAS_STATUS_INVALID_VALUE;
