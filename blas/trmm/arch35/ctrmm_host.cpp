@@ -526,16 +526,20 @@ static void ReportCtrmmPhaseTiming(
     aclrtStream stream, aclrtEvent t0, aclrtEvent t1, aclrtEvent t2, aclrtEvent t3, uint32_t uM, uint32_t uN,
     aclblasSideMode_t side)
 {
-    aclrtRecordEvent(t3, stream);
+    if (aclrtRecordEvent(t3, stream) != ACL_SUCCESS) {
+        return;
+    }
     if (aclrtSynchronizeStream(stream) != ACL_SUCCESS) {
         return;
     }
     float msA = 0.0f;
     float msB = 0.0f;
     float msC = 0.0f;
-    aclrtEventElapsedTime(&msA, t0, t1);
-    aclrtEventElapsedTime(&msB, t1, t2);
-    aclrtEventElapsedTime(&msC, t2, t3);
+    if (aclrtEventElapsedTime(&msA, t0, t1) != ACL_SUCCESS ||
+        aclrtEventElapsedTime(&msB, t1, t2) != ACL_SUCCESS ||
+        aclrtEventElapsedTime(&msC, t2, t3) != ACL_SUCCESS) {
+        return;
+    }
     std::printf(
         "[CTRMM-PHASES] m=%u n=%u side=%u A_us=%.1f B_us=%.1f C_us=%.1f total_us=%.1f\n", uM, uN,
         static_cast<unsigned>(side == ACLBLAS_SIDE_LEFT ? 1 : 2), msA * 1000.0f, msB * 1000.0f, msC * 1000.0f,
