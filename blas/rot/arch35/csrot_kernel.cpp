@@ -65,10 +65,10 @@ private:
 
     GlobalTensor<float> xGM_;            // float-lane view of the complex x buffer (2*totalN lanes)
     GlobalTensor<float> yGM_;            // float-lane view of the complex y buffer (2*totalN lanes)
-    TQue<TPosition::VECIN, 1> inQueueX_; // MTE2 input for x (EnQue signals MTE2 done)
-    TQue<TPosition::VECIN, 1> inQueueY_; // MTE2 input for y (EnQue signals MTE2 done)
-    TQue<TPosition::VECOUT, 1> outNewX_; // Vector output for new x (EnQue signals Vector done)
-    TQue<TPosition::VECOUT, 1> outNewY_; // Vector output for new y (EnQue signals Vector done)
+    TQue<TPosition::VECIN, BUFFER_NUM> inQueueX_; // MTE2 input for x (EnQue signals MTE2 done)
+    TQue<TPosition::VECIN, BUFFER_NUM> inQueueY_; // MTE2 input for y (EnQue signals MTE2 done)
+    TQue<TPosition::VECOUT, BUFFER_NUM> outNewX_; // Vector output for new x (EnQue signals Vector done)
+    TQue<TPosition::VECOUT, BUFFER_NUM> outNewY_; // Vector output for new y (EnQue signals Vector done)
     TBuf<TPosition::VECCALC> workBuf_;   // pure-Vector scratch (round(s*y) / round(-s*x)), no MTE traffic
     CsrotTilingData tiling_;
     float cosValue_;
@@ -107,10 +107,10 @@ __aicore__ inline void CsrotKernel::Init(
     yGM_.SetGlobalBuffer(y, tiling_.totalN * CSROT_FLOATS_PER_COMPLEX);
 
     uint32_t bufSize = tiling_.tileSize * CSROT_FLOATS_PER_COMPLEX * sizeof(float);
-    pipe->InitBuffer(inQueueX_, 1, bufSize);
-    pipe->InitBuffer(inQueueY_, 1, bufSize);
-    pipe->InitBuffer(outNewX_, 1, bufSize);
-    pipe->InitBuffer(outNewY_, 1, bufSize);
+    pipe->InitBuffer(inQueueX_, BUFFER_NUM, bufSize);
+    pipe->InitBuffer(inQueueY_, BUFFER_NUM, bufSize);
+    pipe->InitBuffer(outNewX_, BUFFER_NUM, bufSize);
+    pipe->InitBuffer(outNewY_, BUFFER_NUM, bufSize);
     pipe->InitBuffer(workBuf_, bufSize);
 }
 

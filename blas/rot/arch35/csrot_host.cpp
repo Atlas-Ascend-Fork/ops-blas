@@ -92,7 +92,9 @@ static void CalCsrotTilingContiguous(uint32_t n, uint32_t numBlocks, CsrotTiling
     // tileSize is the per-copy UB cap (in complex elements); kept block-aligned
     // for UB buffer allocation.
     constexpr uint32_t alignUnit = CSROT_ELEMENTS_PER_BLOCK;
-    constexpr uint32_t bufferCount = 5;
+    constexpr uint32_t kQueueCount = 4;
+    constexpr uint32_t kWorkBufCount = 1;
+    constexpr uint32_t bufferCount = kQueueCount * BUFFER_NUM + kWorkBufCount;
     uint32_t maxElements = UB_SIZE / (bufferCount * CSROT_ELEMENT_SIZE);
     tiling.tileSize = (maxElements / alignUnit) * alignUnit;
 }
