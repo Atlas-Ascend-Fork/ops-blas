@@ -387,7 +387,10 @@ static inline double CsymmPerfSampleLoop(
     const bool pfEventPoll = pfEventEnv && std::atoi(pfEventEnv) == 1;
     aclrtEvent pollEvt = nullptr;
     if (pfEventPoll) {
-        aclrtCreateEvent(&pollEvt);
+        if (aclrtCreateEvent(&pollEvt) != ACL_SUCCESS) {
+            ADD_FAILURE() << "perf aclrtCreateEvent failed";
+            return -1.0;
+        }
     }
     const int pfBatch = [] {
         const char* e = std::getenv("CSYMM_PF_BATCH");
@@ -414,6 +417,8 @@ static inline double CsymmPerfSampleLoop(
         }
         if (pfEventPoll) {
             if (aclrtRecordEvent(pollEvt, stream) != ACL_SUCCESS) {
+                ADD_FAILURE() << "perf aclrtRecordEvent failed, sample data invalid";
+                aclrtDestroyEvent(pollEvt);
                 return -1.0;
             }
             aclrtEventStatus evtStatus = ACL_EVENT_STATUS_NOT_READY;
@@ -423,7 +428,11 @@ static inline double CsymmPerfSampleLoop(
 #else
                 __asm__ __volatile__("yield");
 #endif
-                aclrtQueryEvent(pollEvt, &evtStatus);
+                if (aclrtQueryEvent(pollEvt, &evtStatus) != ACL_SUCCESS) {
+                    ADD_FAILURE() << "perf aclrtQueryEvent failed, sample data invalid";
+                    aclrtDestroyEvent(pollEvt);
+                    return -1.0;
+                }
             }
         } else if (aclrtSynchronizeStream(stream) != ACL_SUCCESS) {
             // issue #605: 同步失败时本轮数据无效
