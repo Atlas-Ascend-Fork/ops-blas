@@ -85,20 +85,35 @@ echo "[OAT] Project: $REPO_NAME"
 # ---------------------------------------------------------------------------
 if [ $# -gt 0 ]; then
     # Called directly with file arguments (e.g. manual test)
-    FILE_COUNT=$#
+    # issue #1158: 显式路径先按调用方 cwd 解析（子目录手工调用时相对路径按
+    # 仓库根解析会静默漏掉实际存在的文件），再回退仓库根解析；都不存在则
+    # 显式报错退出，不静默跳过；绝对路径同样统一做存在性校验，杜绝幻影
+    # 文件进入 FILE_LIST/FILE_COUNT 导致计数失真与合规检查静默放行；
+    # FILE_COUNT 以实际入队数为准
     FILE_LIST=""
+    FILE_COUNT=0
     for _f in "$@"; do
-        # Convert relative paths to absolute
         case "$_f" in
             /*) _abs="$_f" ;;
-            *)  _abs="$REPO_ROOT/$_f" ;;
+            *)
+                if [ -f "$_f" ]; then
+                    _abs=$(cd "$(dirname -- "$_f")" && pwd -P)/$(basename -- "$_f")
+                elif [ -f "$REPO_ROOT/$_f" ]; then
+                    _abs="$REPO_ROOT/$_f"
+                else
+                    _abs=""
+                fi ;;
         esac
-        [ -f "$_abs" ] || continue
+        if [ -z "$_abs" ] || [ ! -f "$_abs" ]; then
+            echo "[OAT] [ERROR] File not found: $_f (checked cwd $(pwd -P) and repo root)" >&2
+            exit 1
+        fi
         if [ -z "$FILE_LIST" ]; then
             FILE_LIST="$_abs"
         else
             FILE_LIST="$FILE_LIST,$_abs"
         fi
+        FILE_COUNT=$((FILE_COUNT + 1))
     done
 else
     _STAGED=$(git diff --cached --name-only --diff-filter=ACM 2>/dev/null || true)

@@ -53,11 +53,17 @@ for dir in "${EXCLUDE_DIRS[@]}"; do
     FIND_EXPR+=( -path "$REPO_ROOT/${dir%/}" -prune -o )
 done
 
-mapfile -d '' FILES < <(
-    find "$FORMAT_DIR" "${FIND_EXPR[@]}" \
-        \( -name '*.cpp' -o -name '*.h' -o -name '*.hpp' -o -name '*.cc' -o -name '*.hh' -o -name '*.cxx' -o -name '*.hxx' \) \
-        -type f -print0
-)
+# issue #1134: 进程替换会吞掉 find 的退出码，遍历失败会被 mapfile 掩盖成
+# "No files to format" 或只格式化部分目录；改为先落盘并显式校验 find 退出码
+FILE_LIST_FILE=$(mktemp "${TMPDIR:-/tmp}/format_cpp_files.XXXXXX")
+trap 'rm -f "$FILE_LIST_FILE"' EXIT
+if ! find "$FORMAT_DIR" "${FIND_EXPR[@]}" \
+    \( -name '*.cpp' -o -name '*.h' -o -name '*.hpp' -o -name '*.cc' -o -name '*.hh' -o -name '*.cxx' -o -name '*.hxx' \) \
+    -type f -print0 > "$FILE_LIST_FILE"; then
+    echo "Error: file traversal failed; refusing to format a partial tree." >&2
+    exit 1
+fi
+mapfile -d '' FILES < "$FILE_LIST_FILE"
 
 TOTAL="${#FILES[@]}"
 echo "Found $TOTAL files to format."
