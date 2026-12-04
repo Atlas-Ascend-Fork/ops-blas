@@ -796,7 +796,7 @@ __aicore__ inline void CsyrkKernel::FullQuadRead2D(uint32_t iBase, uint32_t jAbs
     LocalTensor<float> q2Ub = q2Buf_.Get<float>();
     LocalTensor<float> q3Ub = q3Buf_.Get<float>();
     uint64_t qStride = static_cast<uint64_t>(tiling_.n) * tempLdc;
-    uint64_t baseOff = jAbs * tempLdc + iBase;
+    uint64_t baseOff = static_cast<uint64_t>(jAbs) * tempLdc + iBase;
     DataCopyPadExtParams<float> pp{true, 0, 0, 0.0f};
     DataCopyExtParams cpT{
         static_cast<uint16_t>(cols), static_cast<uint32_t>(rowsA * sizeof(float)),
@@ -1202,7 +1202,7 @@ __aicore__ inline void CsyrkKernel::ProcessBetaHalf(
     if (rowsA > 0) {
         uint32_t cnt = rowsA * cols;
         // issue #1364: iBase 项乘法前显式升宽到 64 位，防止 iBase*2 在 32 位内截断
-        uint64_t cOff = jAbs * ldc * 2ULL + static_cast<uint64_t>(iBase) * 2ULL;
+        uint64_t cOff = static_cast<uint64_t>(jAbs) * ldc * 2ULL + static_cast<uint64_t>(iBase) * 2ULL;
         LoadCOldHalf(cInUb, reUb, imUb, cGM_, cOff, rowsA, cols, ldc);
         PipeBarrier<PIPE_ALL>();
 
