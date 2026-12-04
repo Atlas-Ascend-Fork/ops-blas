@@ -35,7 +35,7 @@
 #include "srotmg_tiling_data.h"
 
 // Forward declaration — defined in srotmg_kernel.cpp
-void srotmg_kernel_do(
+aclError srotmg_kernel_do(
     uint8_t* d1, uint8_t* d2, uint8_t* x1, uint8_t* y1, uint8_t* param, const SrotmgTilingData& tiling,
     uint32_t numBlocks, void* stream);
 
@@ -256,6 +256,24 @@ static aclblasStatus_t ValidateSrotmgParams(
 //   - All device → device kernel
 //   - Mixed     → ACLBLAS_STATUS_INVALID_VALUE
 // ==========================================================================
+// Keep the kernel launch and its status check in a separate helper so that
+// aclblasSrotmg stays within the codecheck function-size limit.
+static aclblasStatus_t LaunchSrotmgKernel(aclblasHandle_t handle, float* d1, float* d2, float* x1,
+                                          const float* y1, float* param)
+{
+    auto* h = handle;
+    SrotmgTilingData tiling{};
+    const aclError launchRet = srotmg_kernel_do(
+        reinterpret_cast<uint8_t*>(d1), reinterpret_cast<uint8_t*>(d2), reinterpret_cast<uint8_t*>(x1),
+        reinterpret_cast<uint8_t*>(const_cast<float*>(y1)), reinterpret_cast<uint8_t*>(param), tiling, 1,
+        h->stream);
+    if (launchRet != ACL_SUCCESS) {
+        OP_LOGE("aclblasSrotmg", "kernel launch failed, ACL error %d.", static_cast<int>(launchRet));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 aclblasStatus_t aclblasSrotmg(aclblasHandle_t handle, float* d1, float* d2, float* x1, const float* y1, float* param)
 {
     aclblasStatus_t status = ValidateSrotmgParams(handle, d1, d2, x1, y1, param);
@@ -296,13 +314,7 @@ aclblasStatus_t aclblasSrotmg(aclblasHandle_t handle, float* d1, float* d2, floa
 
     // ── All device: kernel computation ──
     if (allDevice) {
-        auto* h = handle;
-        SrotmgTilingData tiling{};
-        srotmg_kernel_do(
-            reinterpret_cast<uint8_t*>(d1), reinterpret_cast<uint8_t*>(d2), reinterpret_cast<uint8_t*>(x1),
-            reinterpret_cast<uint8_t*>(const_cast<float*>(y1)), reinterpret_cast<uint8_t*>(param), tiling, 1,
-            h->stream);
-        return ACLBLAS_STATUS_SUCCESS;
+        return LaunchSrotmgKernel(handle, d1, d2, x1, y1, param);
     }
 
     // ── Mixed host/device pointers: not supported ──

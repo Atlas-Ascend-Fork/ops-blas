@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "acl/acl_rt.h"
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
 #include "cann_ops_blas_common.h"
@@ -144,7 +145,10 @@ __global__ __aicore__ void chpr2_kernel(GM_ADDR x, GM_ADDR y, GM_ADDR ap, const 
     }
 }
 
-void chpr2_kernel_do(GM_ADDR x, GM_ADDR y, GM_ADDR ap, const Chpr2TilingData& tiling, uint32_t numBlocks, void* stream)
+aclError chpr2_kernel_do(GM_ADDR x, GM_ADDR y, GM_ADDR ap, const Chpr2TilingData& tiling, uint32_t numBlocks,
+                         void* stream)
 {
     chpr2_kernel<<<numBlocks, nullptr, stream>>>(x, y, ap, tiling);
+    // issue #1239: 返回发射阶段错误码，host 据此返回 EXECUTION_FAILED（对齐 sspmv 口径）
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

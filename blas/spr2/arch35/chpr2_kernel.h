@@ -11,10 +11,12 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "chpr2_tiling_data.h"
 
 #ifndef GM_ADDR
 #define GM_ADDR uint8_t*
 #endif
 
-void chpr2_kernel_do(GM_ADDR x, GM_ADDR y, GM_ADDR ap, const Chpr2TilingData& tiling, uint32_t numBlocks, void* stream);
+aclError chpr2_kernel_do(GM_ADDR x, GM_ADDR y, GM_ADDR ap, const Chpr2TilingData& tiling, uint32_t numBlocks,
+                         void* stream);

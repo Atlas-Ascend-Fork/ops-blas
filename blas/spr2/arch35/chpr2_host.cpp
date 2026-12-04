@@ -19,6 +19,22 @@
 #include "common/helper/aclblas_handle_internal.h"
 #include "common/helper/host_utils.h"
 
+// Keep the kernel launch and its status check in a separate helper so that
+// aclblasChpr2 stays within the codecheck function-size limit.
+static aclblasStatus_t LaunchChpr2Kernel(const aclblasComplex* x, const aclblasComplex* y, aclblasComplex* ap,
+                                         const Chpr2TilingData& tiling, uint32_t numBlocks, void* stream)
+{
+    const aclError launchRet = chpr2_kernel_do(
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(y)), reinterpret_cast<uint8_t*>(ap), tiling, numBlocks,
+        stream);
+    if (launchRet != ACL_SUCCESS) {
+        OP_LOGE("aclblasChpr2", "kernel launch failed, ACL error %d.", static_cast<int>(launchRet));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 aclblasStatus_t aclblasChpr2(
     aclblasHandle_t handle, aclblasFillMode_t uplo, const int n, const aclblasComplex* alpha, const aclblasComplex* x,
     const int incx, const aclblasComplex* y, const int incy, aclblasComplex* ap)
@@ -71,9 +87,5 @@ aclblasStatus_t aclblasChpr2(
     const uint64_t tiles = (tiling.packedLength + CHPR2_THREADS - 1) / CHPR2_THREADS;
     const uint32_t numBlocks = static_cast<uint32_t>(std::min<uint64_t>(tiles, coreCount));
     tiling.elementsPerBlock = ((tiles + numBlocks - 1) / numBlocks) * CHPR2_THREADS;
-    chpr2_kernel_do(
-        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)),
-        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(y)), reinterpret_cast<uint8_t*>(ap), tiling, numBlocks,
-        handle->stream);
-    return ACLBLAS_STATUS_SUCCESS;
+    return LaunchChpr2Kernel(x, y, ap, tiling, numBlocks, handle->stream);
 }

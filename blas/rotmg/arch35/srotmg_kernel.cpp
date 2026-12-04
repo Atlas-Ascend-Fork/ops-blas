@@ -17,6 +17,7 @@
  */
 
 #include <cstdint>
+#include "acl/acl_rt.h"
 #include "kernel_operator.h"
 #include "common/helper/kernel_constant.h"
 #include "srotmg_tiling_data.h"
@@ -224,9 +225,11 @@ __global__ __aicore__ void srotmg_kernel(
 // ==========================================================================
 // Kernel launcher
 // ==========================================================================
-void srotmg_kernel_do(
+aclError srotmg_kernel_do(
     uint8_t* d1, uint8_t* d2, uint8_t* x1, uint8_t* y1, uint8_t* param, const SrotmgTilingData& tiling,
     uint32_t numBlocks, void* stream)
 {
     srotmg_kernel<<<numBlocks, nullptr, stream>>>(d1, d2, x1, y1, param, tiling);
+    // issue #1236: 返回发射阶段错误码，host 据此返回 EXECUTION_FAILED（对齐 sspmv 口径）
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
