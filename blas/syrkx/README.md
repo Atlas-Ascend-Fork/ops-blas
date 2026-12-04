@@ -32,9 +32,9 @@ C = alpha * op(A) * op(B)^T + beta * C
 
 #### 产品支持情况
 
-- Ascend 950PR / Ascend 950DT：支持
-- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：不支持
-- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：不支持
+- Ascend 950PR / Ascend 950DT：支持（arch35）
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持（arch22）
+- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持（arch22，性能基线 Atlas 800T A2 / 910B3）
 
 #### 函数原型
 
@@ -79,12 +79,12 @@ aclblasStatus_t aclblasSsyrkx(
 - k >= 0
 - uplo 为 ACLBLAS_UPPER 或 ACLBLAS_LOWER
 - trans 为 ACLBLAS_OP_N、ACLBLAS_OP_T 或 ACLBLAS_OP_C（实数域 OP_C 等价于 OP_T）
-- handle 有效且 n、k 均非负时，uplo 或 trans 为上述合法枚举范围之外的值，返回 ACLBLAS_STATUS_INVALID_VALUE。
+- handle 有效时，uplo 或 trans 为上述合法枚举范围之外的值，返回 ACLBLAS_STATUS_INVALID_ENUM（枚举校验先于 n/k 非负校验：n<0 或 k<0 且枚举非法时同样返回 INVALID_ENUM，与任务书 §2.5 的校验顺序一致）。该口径在 arch22 与 arch35 上已统一，但与同族 arch22 aclblasSsyrk（历史实现返回 ACLBLAS_STATUS_INVALID_VALUE）不同，属有意差异；cuBLAS 对非法 uplo/trans 返回 CUBLAS_STATUS_INVALID_VALUE，同样与此处不同。
 - alpha 不可为 nullptr
 - beta 不可为 nullptr
 - A 在 n > 0 且 k > 0 时不可为 nullptr
 - B 在 n > 0 且 k > 0 时不可为 nullptr
-- C 在 n > 0 时不可为 nullptr。该校验为有意严于 cuBLAS 的差异：cuBLAS 仅在 beta != 0 时将 C 为 nullptr 视为错误，本实现为保证错误码口径一致，n > 0 时一律要求非空。差异根因是实现层面对 C 的无条件读取（beta = 0 时非 uplo 段仍按 C_old 恒等回写，见下方边界情况说明），放行 C == nullptr 会触发空指针访问；同族 herkx 实现在 beta = 0 且 C == nullptr 时直接成功返回（cuBLAS 口径），两入口的该维度差异为各自文档化的有意口径（另见 herkx README）
+- C 在 n > 0 时不可为 nullptr。该校验为有意严于 cuBLAS 的差异：cuBLAS 仅在 beta != 0 时将 C 为 nullptr 视为错误，本实现为保证错误码口径一致，n > 0 时一律要求非空。差异根因是两代实现都必须持有可写的 C 基址：arch35 对 C 存在无条件读取（beta = 0 时非 uplo 段仍按 C_old 恒等回写，见下方边界情况说明），arch22 的 combine 阶段按列写回 uplo 三角；放行 C == nullptr 会触发空指针访问。同族 herkx 实现在 beta = 0 且 C == nullptr 时直接成功返回（cuBLAS 口径），两入口的该维度差异为各自文档化的有意口径（另见 herkx README）
 - trans = ACLBLAS_OP_N 时：lda >= max(1, n)，ldb >= max(1, n)
 - trans = ACLBLAS_OP_T 或 ACLBLAS_OP_C 时：lda >= max(1, k)，ldb >= max(1, k)
 - ldc >= max(1, n)
@@ -94,11 +94,16 @@ aclblasStatus_t aclblasSsyrkx(
 边界情况处理：
 
 - n = 0 时为合法 no-op：参数校验（含 alpha/beta 非空、前导维等）仍会执行，校验通过后不启动任何计算，直接返回 ACLBLAS_STATUS_SUCCESS
-- beta = 0 时 C 的取值无需有效（cuBLAS 契约 "If beta == 0 then C does not have to be a valid input"）：uplo 指定三角不读取 C 旧值做缩放、直接写为新值（含全零），其结果不依赖 C 旧值，C 旧值中的 NaN/Inf 不进入 uplo 三角的结果；但 C 指针仍须有效（n > 0 时非空校验不变），且实现上 C 仍被读取——对角跨越 64×64 块的非 uplo 段按 C_old 原值恒等回写（语义上不修改，该段的 NaN/Inf 原位保留、不扩散到 uplo 三角）
+- beta = 0 时 C 的取值无需有效（cuBLAS 契约 "If beta == 0 then C does not have to be a valid input"）：uplo 指定三角不读取 C 旧值做缩放、直接写为新值（含全零），其结果不依赖 C 旧值，C 旧值中的 NaN/Inf 不进入 uplo 三角的结果；但 C 指针仍须有效（n > 0 时非空校验不变）。arch35 实现上 C 仍被读取——对角跨越 64×64 块的非 uplo 段按 C_old 原值恒等回写（语义上不修改，该段的 NaN/Inf 原位保留、不扩散到 uplo 三角）；arch22 实现按列写回，beta = 0 时不读取被更新三角的 C 旧值，非 uplo 段与 ldc padding 列不做任何访问
 
 workspace 说明（arch35）：
 
 - arch35 实现在启动矩阵乘（alpha ≠ 0 且 k ≠ 0）时需 n * align(n, 8) * 4 字节（再向上 32 字节对齐）库工作区暂存 op(B)·op(A)^T 中间结果（约为 4·n²，n 非 8 的倍数时略大）；alpha = 0 或 k = 0 的纯缩放路径不申请该工作区。任一情况超出 ACLBLAS_MAX_WORKSPACE_SIZE（2 GiB）时返回 ACLBLAS_STATUS_ALLOC_FAILED
+
+workspace 说明（arch22）：
+
+- arch22 实现在 alpha ≠ 0 且 k ≠ 0 时使用 temp 中转：temp 为 n×n 列主序，行跨度 tempLd = align(n, 128)，占用 tempLd * n * 4 字节并向上按 512 字节对齐（n ≤ 8192 时不超过 256 MiB；n = 10007 时约 386 MiB）；alpha = 0 或 k = 0 的纯缩放路径不申请该工作区，超出 ACLBLAS_MAX_WORKSPACE_SIZE（2 GiB）时返回 ACLBLAS_STATUS_ALLOC_FAILED
+- arch22 实现方式：AIC 用 AscendC::Matmul 只计算与 uplo 三角相交的 128×128 tile 得到 temp（A、B 分别使用各自的 lda/ldb 与转置标志），AIV 按列分核完成 C = alpha * temp + beta * C；beta = 0 时不读取 C 旧值，非 uplo 三角与 ldc padding 列不被读写
 
 #### 精度验证
 
@@ -106,7 +111,7 @@ workspace 说明（arch35）：
 
 | 数据类型 | rtol | atol | required_matched_ratio | max_abs_error_limit |
 |----------|------|------|----------------------|-------------------|
-| FLOAT32 | 2^-10 (9.77e-4) | 2^-16 (1.53e-5) | 0.99 | 1e-2 或 32·ULP |
+| FLOAT32 | 2^-13 (1.22e-4) | 2^-13 (1.22e-4) | 0.99 | 1e-2 或 32·ULP |
 
 其中，ULP（Unit in the Last Place，末位单位）表示给定浮点数与相邻可表示值之间的间距。
 `max_abs_error_limit` 按输出元素逐个计算：第`i`个元素的误差上限为
