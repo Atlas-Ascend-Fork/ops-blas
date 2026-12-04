@@ -42,7 +42,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="aclblasCrot memory-safety runner")
     parser.add_argument("--repo", default=None, help="ops-blas repo root")
     parser.add_argument("--filter", default=DEFAULT_FILTER, help="GTest filter")
-    parser.add_argument("--device", type=int, default=None, help="ASCEND_DEVICE_ID")
+    parser.add_argument("--device", type=int, default=None, help="BLAS_DEVICE_ID")
     parser.add_argument("--timeout", type=int, default=3600, help="timeout in seconds")
     parser.add_argument("--output", default="memcheck_summary.json", help="summary JSON path")
     return parser.parse_args()
@@ -92,7 +92,7 @@ def main():
     env = dict(os.environ)
     env["ASCEND_LAUNCH_BLOCKING"] = "1"
     if args.device is not None:
-        env["ASCEND_DEVICE_ID"] = str(args.device)
+        env["BLAS_DEVICE_ID"] = str(args.device)
     command = (tool or []) + [str(binary), "--gtest_filter=" + args.filter]
     proc = run_binary(command, repo, env, args.timeout)
     parsed = parse_gtest_output(proc.stdout)

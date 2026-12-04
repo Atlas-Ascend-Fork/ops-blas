@@ -43,7 +43,7 @@ LOGGER = logging.getLogger("crot_self_test")
 def parse_args():
     parser = argparse.ArgumentParser(description="aclblasCrot self-test gate")
     parser.add_argument("--repo", default=None, help="ops-blas repo root")
-    parser.add_argument("--device", type=int, default=None, help="ASCEND_DEVICE_ID")
+    parser.add_argument("--device", type=int, default=None, help="BLAS_DEVICE_ID")
     parser.add_argument("--timeout", type=int, default=7200, help="timeout in seconds")
     parser.add_argument("--output", default="self_test_summary.json", help="summary JSON path")
     return parser.parse_args()
@@ -126,7 +126,7 @@ def main():
 
     env = dict(os.environ)
     if args.device is not None:
-        env["ASCEND_DEVICE_ID"] = str(args.device)
+        env["BLAS_DEVICE_ID"] = str(args.device)
     proc = run_binary([str(binary)], repo, env, args.timeout)
     parsed = parse_gtest_output(proc.stdout)
     perf_rows = parse_perf(proc.stdout)

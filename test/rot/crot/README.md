@@ -43,7 +43,7 @@ bash build.sh --soc=ascend950 --ops=crot
 ./build/test/rot/crot/crot_test --gtest_filter='*TC_PF_1001*' # 单条性能用例
 
 # 指定设备
-ASCEND_DEVICE_ID=1 ./build/test/rot/crot/crot_test --gtest_filter='-*TC_PF*'
+BLAS_DEVICE_ID=1 ./build/test/rot/crot/crot_test --gtest_filter='-*TC_PF*'
 ```
 
 或用自检门禁脚本（会自行编译并解析结果，详见下文「自检门禁」）：
