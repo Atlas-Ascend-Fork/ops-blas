@@ -14,9 +14,11 @@
 import contextlib
 import importlib.util
 import io
+import os
 import subprocess
 import sys
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import ANY, patch
 
@@ -28,6 +30,18 @@ SPEC.loader.exec_module(SELECTOR)
 
 
 class DeviceThresholdTests(unittest.TestCase):
+    def test_library_resolution_supports_architecture_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            lib_dir = package / "aarch64-linux" / "lib64"
+            lib_dir.mkdir(parents=True)
+            library = lib_dir / "libascendcl.so"
+            library.touch()
+            with patch.dict(os.environ, {"ASCEND_HOME_PATH": tmp}, clear=True), \
+                    patch("platform.machine", return_value="aarch64"):
+                self.assertEqual(SELECTOR.resolve_lib_path(), str(library))
+                self.assertEqual(SELECTOR.resolve_lib_path("/explicit.so"), "/explicit.so")
+
     def test_unusable_acl_library_reports_acl_error(self):
         failures = (OSError("cannot load library"),
                     AttributeError("undefined symbol: aclrtGetDeviceUtilizationRate"))

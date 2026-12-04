@@ -48,6 +48,7 @@ import argparse
 import ctypes
 import math
 import os
+import platform
 import sys
 
 EXIT_OK = 0
@@ -74,10 +75,13 @@ def resolve_lib_path(explicit=None):
         return explicit
     for env_key in ("ASCEND_HOME_PATH", "ASCEND_TOOLKIT_HOME"):
         home = os.environ.get(env_key)
-        if home:
-            cand = os.path.join(home, "lib64", "libascendcl.so")
-            if os.path.isfile(cand):
-                return cand
+        if not home:
+            continue
+        arch_root = os.path.join(home, "{}-linux".format(platform.machine()))
+        for root in (home, arch_root):
+            candidate = os.path.join(root, "lib64", "libascendcl.so")
+            if os.path.isfile(candidate):
+                return candidate
     return DEFAULT_LIB_FALLBACK
 
 
