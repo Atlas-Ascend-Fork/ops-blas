@@ -142,6 +142,56 @@ __aicore__ inline void DotexKernel<T>::ParseTilingData(const DotexTilingData& ti
     }
 }
 
+// issue #1780: ReduceSum 暂存实际只需覆盖单次调用规模（Compute 按 tile 调用，
+// 历史遗留 final reduce 按核数），旧公式按每核总量 calCount 定容（约
+// calCount/16 字节）：超大 n 时固定开销吃满 UB，avail<=0 直接 return 会跳过
+// 全部 InitBuffer 而 Process 照常运行，输出未初始化垃圾（API 仍返回 SUCCESS）；
+// 窄 avail 窗口还会得到 tileSize==0 的除零。此处按 tile 规模上界反推暂存定容
+// 重新放大 avail，不再随每核总量线性增长；infeasible 置 false 表示 UB 放不下。
+template <typename T>
+__aicore__ inline uint32_t CalcDotexReduceTmpBytes(
+    int32_t calCount, uint32_t ubBufferWeight, uint32_t& fixedBytes, uint32_t& avail, bool& infeasible)
+{
+    constexpr int32_t kBlock = static_cast<int32_t>(32 / sizeof(float));
+    constexpr int32_t kRepeat = static_cast<int32_t>(256 / sizeof(float));
+    infeasible = false;
+    int32_t repeatTimes = (calCount + kRepeat - 1) / kRepeat;
+    if (repeatTimes < 1)
+        repeatTimes = 1;
+    int32_t reduceTmpElems = ((repeatTimes + kBlock - 1) / kBlock) * kBlock;
+    uint32_t reduceTmpBytes = static_cast<uint32_t>(reduceTmpElems) * sizeof(float);
+
+    // 固定开销（不随 tile 增长）
+    fixedBytes = reduceTmpBytes  // ReduceSum 暂存空间
+                 + sizeof(float) // 累加器 resTmp
+                 + BLOCK_SIZE;   // TPipe 安全边界 32B
+    avail = (UB_SIZE > fixedBytes) ? (UB_SIZE - fixedBytes) : 0;
+
+    constexpr uint32_t kFixedFloor = sizeof(float) + BLOCK_SIZE;
+    if (avail == 0 || avail * sizeof(T) < BLOCK_SIZE * ubBufferWeight) {
+        uint32_t probeAvail = (UB_SIZE > kFixedFloor) ? (UB_SIZE - kFixedFloor) : 0;
+        if (probeAvail == 0) {
+            infeasible = true;
+            return 0;
+        }
+        uint32_t probeQueueBytes = static_cast<uint32_t>(sizeof(T) / static_cast<float>(ubBufferWeight) * probeAvail) /
+                                   BLOCK_SIZE * BLOCK_SIZE;
+        int32_t probeTileSize = static_cast<int32_t>(probeQueueBytes / sizeof(T));
+        int32_t probeRepeatTimes = (probeTileSize + kRepeat - 1) / kRepeat;
+        if (probeRepeatTimes < 1)
+            probeRepeatTimes = 1;
+        reduceTmpElems = ((probeRepeatTimes + kBlock - 1) / kBlock) * kBlock;
+        reduceTmpBytes = static_cast<uint32_t>(reduceTmpElems) * sizeof(float);
+        fixedBytes = reduceTmpBytes + sizeof(float) + BLOCK_SIZE;
+        avail = (UB_SIZE > fixedBytes) ? (UB_SIZE - fixedBytes) : 0;
+        if (avail == 0) {
+            infeasible = true;
+            return 0;
+        }
+    }
+    return reduceTmpBytes;
+}
+
 template <typename T>
 __aicore__ inline void DotexKernel<T>::Init(
     TPipe* pipe, GM_ADDR x, GM_ADDR y, GM_ADDR result, const DotexTilingData& tilingData, GM_ADDR workSpace)
@@ -157,27 +207,17 @@ __aicore__ inline void DotexKernel<T>::Init(
     if (calCount == 0)
         return;
 
-    constexpr int32_t kBlock = static_cast<int32_t>(32 / sizeof(float));
-    constexpr int32_t kRepeat = static_cast<int32_t>(256 / sizeof(float));
-    int32_t repeatTimes = (calCount + kRepeat - 1) / kRepeat;
-    if (repeatTimes < 1)
-        repeatTimes = 1;
-    int32_t tmpDataCount = repeatTimes;
-    int32_t reduceTmpElems = ((tmpDataCount + kBlock - 1) / kBlock) * kBlock;
-    uint32_t reduceTmpBytes = static_cast<uint32_t>(reduceTmpElems) * sizeof(float);
-
-    // 固定开销（不随 tile 增长）
-    uint32_t fixedBytes = reduceTmpBytes  // ReduceSum 暂存空间
-                          + sizeof(float) // 累加器 resTmp
-                          + BLOCK_SIZE;   // TPipe 安全边界 32B
-    uint32_t avail = (UB_SIZE > fixedBytes) ? (UB_SIZE - fixedBytes) : 0;
-
-    if (avail <= 0)
-        return;
     // 均分的份数：输入个数*doubleBuffer + x需要Cast（无论是否需要cast，这个都需要存mul的中间值） + y是否需要Cast
     // 权重 = xQueue + yQueue(各 BUFFER_NUM 份 T) + xTmpBuf(1 份 float) + yTmpBuf(FP16/BF16 才需要)
     uint32_t ubBufferWeight =
         BUFFER_NUM * 2 * sizeof(T) + sizeof(float) + (std::is_same_v<T, float> ? 0 : sizeof(float));
+
+    uint32_t fixedBytes = 0;
+    uint32_t avail = 0;
+    bool infeasible = false;
+    uint32_t reduceTmpBytes = CalcDotexReduceTmpBytes<T>(calCount, ubBufferWeight, fixedBytes, avail, infeasible);
+    if (infeasible)
+        return;
 
     uint32_t inputQueueUb =
         static_cast<uint32_t>(sizeof(T) / static_cast<float>(ubBufferWeight) * avail) / BLOCK_SIZE * BLOCK_SIZE;
@@ -185,6 +225,9 @@ __aicore__ inline void DotexKernel<T>::Init(
         static_cast<uint32_t>(sizeof(float) / static_cast<float>(ubBufferWeight) * avail) / BLOCK_SIZE * BLOCK_SIZE;
 
     tileSize = static_cast<int32_t>(inputQueueUb / sizeof(T));
+    // issue #1780: 兜底防护（tile 维度定容后理论不可达），避免下方 tileNum 除零
+    if (tileSize <= 0)
+        return;
     tileNum = calCount / tileSize;
     remainderCount = calCount % tileSize;
 
