@@ -35,7 +35,7 @@ struct StreamRestore {
     aclrtStream original, alternate;
     ~StreamRestore()
     {
-        aclrtSynchronizeStream(alternate);
+        (void)aclrtSynchronizeStream(alternate);
         aclblasSetStream(handle, original);
         aclrtDestroyStream(alternate);
     }
