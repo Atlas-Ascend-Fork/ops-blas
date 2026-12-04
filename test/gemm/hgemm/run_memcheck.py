@@ -19,6 +19,7 @@ over the FP32 workspace, and the AIV beta scaling used by the k=0 and
 alpha=0 degenerate paths.
 """
 import argparse
+from collections import Counter
 import csv
 import json
 import logging
@@ -100,10 +101,10 @@ def run_pattern(sanitizer, binary, pattern, expected_pass, env):
     for line in verdicts.splitlines():
         if bad_word.search(line) and 'No error detected.' not in line:
             diagnostics.append(line)
-    started = set(re.findall(r'Start memcheck sanitizer on kernel (\S+)', verdicts))
-    finished_ok = re.findall(r'Sanitizer finished on kernel \S+\. No error detected\.', verdicts)
+    started = Counter(re.findall(r'Start memcheck sanitizer on kernel (\S+)', verdicts))
+    finished_ok = Counter(re.findall(r'Sanitizer finished on kernel (\S+)\. No error detected\.', verdicts))
     ok = (result.returncode == 0 and passed and int(passed[0]) == expected_pass
-          and not failed and not diagnostics and len(finished_ok) == len(started))
+          and not failed and not diagnostics and finished_ok == started)
     return dict(passed=bool(ok), returncode=result.returncode, reported_tests=passed,
                 kernels=sorted(started), diagnostics=diagnostics[:8])
 
