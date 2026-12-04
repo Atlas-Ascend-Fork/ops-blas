@@ -124,7 +124,7 @@ arch35（Ascend 950）实现：
 
 #### 精度验证
 
-采用 `MIXED_TOLERANCE` 混合容差策略（对齐[生态算子开源精度标准](https://gitcode.com/cann/opbase/blob/master/docs/zh/ops_precision_standard/experimental_standard.md) §2.1 的 2026-09-17 修订口径），complex64 输出按实部/虚部拆分后分别按 FP32 口径校验：
+采用 `MIXED_TOLERANCE` 混合容差策略（对齐[生态算子开源精度标准](https://gitcode.com/cann/opbase/blob/master/docs/zh/ops_precision_standard/mixed_tolerance_standard.md) §2.1 的 2026-09-17 修订口径），complex64 输出按实部/虚部拆分后分别按 FP32 口径校验：
 
 | 数据类型 | rtol | atol | required_matched_ratio | max_abs_error_limit |
 |----------|------|------|----------------------|-------------------|

@@ -73,7 +73,7 @@
 |------|------|---------|
 | 代码交付件 | 需提供算子 Host 侧实现、Device 侧 Kernel 实现、算子测试文件 | [快速入门](docs/QUICKSTART.md) |
 | 文档交付件 | 算子 README 文档为必选，其余文档可视情况提供 | 参考已有算子 README（如 [blas/gemm_ex/README.md](blas/gemm_ex/README.md)） |
-| 精度要求 | 新贡献算子需满足精度标准 | [生态算子开源精度标准](https://gitcode.com/cann/opbase/blob/master/docs/zh/ops_precision_standard/experimental_standard.md) |
+| 精度要求 | 新贡献算子需满足精度标准 | [生态算子开源精度标准](https://gitcode.com/cann/opbase/blob/master/docs/zh/ops_precision_standard/mixed_tolerance_standard.md) |
 
 **合规检查：**
 
