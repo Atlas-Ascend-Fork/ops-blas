@@ -279,7 +279,7 @@ __aicore__ inline void CsrotKernel::Process()
 // __simt_vf__ itself is reserved for asc_vf_call entries and must return void),
 // same pattern as caxpy's AbsStride.
 __simt_callee__ __aicore__ inline void CsrotRotateElement(
-    __gm__ float* xGm, __gm__ float* yGm, uint32_t xIdx, uint32_t yIdx, float c, float s)
+    __gm__ float* xGm, __gm__ float* yGm, uint64_t xIdx, uint64_t yIdx, float c, float s)
 {
     const float xr = xGm[xIdx];
     const float xi = xGm[xIdx + 1];
@@ -315,8 +315,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void csrot_simt_
         for (uint32_t i = 0; i < n; i++) {
             uint32_t jx = (zeroIncX != 0) ? 0U : ((negX != 0) ? (n - 1 - i) : i);
             uint32_t jy = (zeroIncY != 0) ? 0U : ((negY != 0) ? (n - 1 - i) : i);
-            uint32_t xIdx = jx * absIncX * CSROT_FLOATS_PER_COMPLEX;
-            uint32_t yIdx = jy * absIncY * CSROT_FLOATS_PER_COMPLEX;
+            uint64_t xIdx = static_cast<uint64_t>(jx) * absIncX * CSROT_FLOATS_PER_COMPLEX;
+            uint64_t yIdx = static_cast<uint64_t>(jy) * absIncY * CSROT_FLOATS_PER_COMPLEX;
             CsrotRotateElement(xGm, yGm, xIdx, yIdx, c, s);
         }
         return;
@@ -331,8 +331,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void csrot_simt_
     for (uint32_t i = tidGlobal; i < n; i += gridStride) {
         uint32_t jx = (negX != 0) ? (n - 1 - i) : i;
         uint32_t jy = (negY != 0) ? (n - 1 - i) : i;
-        uint32_t xIdx = jx * absIncX * CSROT_FLOATS_PER_COMPLEX;
-        uint32_t yIdx = jy * absIncY * CSROT_FLOATS_PER_COMPLEX;
+        uint64_t xIdx = static_cast<uint64_t>(jx) * absIncX * CSROT_FLOATS_PER_COMPLEX;
+        uint64_t yIdx = static_cast<uint64_t>(jy) * absIncY * CSROT_FLOATS_PER_COMPLEX;
         CsrotRotateElement(xGm, yGm, xIdx, yIdx, c, s);
     }
 }
