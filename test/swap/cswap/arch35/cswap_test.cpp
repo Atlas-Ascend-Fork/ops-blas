@@ -24,10 +24,16 @@
 
 class CswapTest : public BlasTest<CswapParam> {};
 
-TEST_F(CswapTest, NonPositiveLengthIgnoresOtherArguments)
+TEST_F(CswapTest, ZeroLengthIgnoresOtherArguments)
 {
     EXPECT_EQ(aclblasCswap_npu(nullptr, 0, nullptr, 0, nullptr, 0), ACLBLAS_STATUS_SUCCESS);
-    EXPECT_EQ(aclblasCswap_npu(nullptr, -5, nullptr, 0, nullptr, 0), ACLBLAS_STATUS_SUCCESS);
+}
+
+// issue #1782: n < 0 显式拒绝（对齐同目录 sswap #1083 口径与 arch22 cswap 既有实现），
+// 不再静默假成功
+TEST_F(CswapTest, NegativeLengthRejected)
+{
+    EXPECT_EQ(aclblasCswap_npu(nullptr, -5, nullptr, 0, nullptr, 0), ACLBLAS_STATUS_INVALID_VALUE);
 }
 
 TEST_F(CswapTest, NullHandle)

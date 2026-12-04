@@ -48,7 +48,14 @@ aclblasStatus_t ValidateCswapParams(const aclblasComplex* x, const aclblasComple
 extern "C" aclblasStatus_t aclblasCswap(
     aclblasHandle_t handle, int n, aclblasComplex* x, int incx, aclblasComplex* y, int incy)
 {
-    if (n <= 0) {
+    // issue #1782: 对齐同目录 sswap（#1083 口径）与 arch22 cswap 既有实现——
+    // n < 0 显式拒绝返回 INVALID_VALUE，不再与 n == 0 合并静默假成功；
+    // n == 0 仍为合法 no-op
+    if (n < 0) {
+        OP_LOGE("aclblasCswap", "n must be >= 0, got %d", n);
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    if (n == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
     if (handle == nullptr) {
