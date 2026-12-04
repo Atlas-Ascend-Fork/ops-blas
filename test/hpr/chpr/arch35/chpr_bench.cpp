@@ -144,7 +144,7 @@ public:
     ~Runtime()
     {
         if (stream != nullptr) {
-            aclrtSynchronizeStream(stream);
+            (void)aclrtSynchronizeStream(stream);
         }
         if (handle != nullptr) {
             aclblasDestroy(handle);
