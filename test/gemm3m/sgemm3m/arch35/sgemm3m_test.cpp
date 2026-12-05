@@ -15,6 +15,7 @@
 #include "verify.h"
 #include "blas_test.h"
 #include "csv_loader.h"
+#include "device.h"
 #include "fill.h"
 #include "sgemm3m_param.h"
 #include "sgemm3m_golden.h"
@@ -45,10 +46,11 @@ struct Gemm3mPreparedData {
 // concatAlongRows=true: sub-matrices stacked along rows (transA=T, transB=N)
 //   merged has 3*subRows rows and subCols columns
 inline std::vector<float> PackMergedMatrix(
-    const std::vector<float>& sub0, const std::vector<float>& sub1, const std::vector<float>& sub2,
-    int subRows, int subCols, int ld, bool concatAlongRows)
+    const std::vector<float>& sub0, const std::vector<float>& sub1, const std::vector<float>& sub2, int subRows,
+    int subCols, int ld, bool concatAlongRows)
 {
-    if (subRows <= 0 || subCols <= 0 || ld <= 0) return {};
+    if (subRows <= 0 || subCols <= 0 || ld <= 0)
+        return {};
     // Merged matrix physical dimensions (column-major)
     int mergedRows = concatAlongRows ? 3 * subRows : subRows;
     int mergedCols = concatAlongRows ? subCols : 3 * subCols;
@@ -60,13 +62,14 @@ inline std::vector<float> PackMergedMatrix(
     const std::vector<float>* subs[3] = {&sub0, &sub1, &sub2};
     for (int s = 0; s < 3; s++) {
         const auto& sub = *subs[s];
-        if (sub.empty()) continue;
+        if (sub.empty())
+            continue;
         for (int col = 0; col < subCols; col++) {
             for (int row = 0; row < subRows; row++) {
                 size_t subIdx = static_cast<size_t>(col) * ld + row;
-                size_t mergedIdx = concatAlongRows
-                    ? static_cast<size_t>(col) * ld + s * subRows + row
-                    : static_cast<size_t>(s * subCols + col) * ld + row;
+                size_t colMajorIdx = static_cast<size_t>(col) * ld + s * subRows + row;
+                size_t rowMajorIdx = static_cast<size_t>(s * subCols + col) * ld + row;
+                size_t mergedIdx = concatAlongRows ? colMajorIdx : rowMajorIdx;
                 merged[mergedIdx] = sub[subIdx];
             }
         }
@@ -102,13 +105,13 @@ inline Gemm3mPreparedData Gemm3mPrepareTestData(const Gemm3mParam& p)
     data.bHost = PackMergedMatrix(b1, b2, b3, subRowsB, subColsB, p.ldb, bConcatAlongRows);
 
     data.alphaVal = p.alpha;
-    data.betaVal  = p.beta;
+    data.betaVal = p.beta;
     data.alphaPtr = p.alphaNull ? nullptr : &data.alphaVal;
-    data.betaPtr  = p.betaNull  ? nullptr : &data.betaVal;
+    data.betaPtr = p.betaNull ? nullptr : &data.betaVal;
 
     data.aPtr = (data.aHost.empty() || p.aNull) ? nullptr : data.aHost.data();
     data.bPtr = (data.bHost.empty() || p.bNull) ? nullptr : data.bHost.data();
-    data.cPtr = (data.cHost.empty()  || p.cNull)  ? nullptr : data.cHost.data();
+    data.cPtr = (data.cHost.empty() || p.cNull) ? nullptr : data.cHost.data();
 
     return data;
 }
@@ -125,15 +128,54 @@ TEST_F(Gemm3mArch35Test, NullHandle)
 {
     float alpha = 1.0f, beta = 0.0f;
     aclblasStatus_t ret = aclblasSgemm3m_npu(
-        nullptr, ACLBLAS_OP_N, ACLBLAS_OP_N, 8, 8, 8, &alpha,
-        nullptr, 8, nullptr, 8,
-        &beta, nullptr, 8);
+        nullptr, ACLBLAS_OP_N, ACLBLAS_OP_N, 8, 8, 8, &alpha, nullptr, 8, nullptr, 8, &beta, nullptr, 8);
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_HANDLE_IS_NULLPTR));
 }
 
+// ── TEST_F: device scalar alpha/beta（issue #1790）──
+// alpha/beta 指向 Device 内存时经公共指针位置探测 helper 读取（host 直接解引用，
+// device 经 handle stream 异步 D2H），主机侧不再直接解引用设备地址
+TEST_F(Gemm3mArch35Test, DeviceScalars)
+{
+    constexpr int m = 2;
+    constexpr int n = 2;
+    constexpr int k = 2;
+    constexpr int lda = m;
+    constexpr int ldb = 3 * k;
+    constexpr int ldc = m;
+
+    // transA=N: A 为 M×(3K)（沿 K 列向拼接），Ai = 0.5*I；transB=N: B 为 (3K)×N（行向堆叠），Bi = 2*I
+    // 期望 C = alpha * sum(Ai*Bi) + beta * C_init = 2.0 * 3I + 0.5 * 1
+    std::vector<float> aHost(static_cast<size_t>(lda) * 3 * k, 0.0f);
+    std::vector<float> bHost(static_cast<size_t>(ldb) * n, 0.0f);
+    std::vector<float> cHost(static_cast<size_t>(ldc) * n, 1.0f);
+    for (int s = 0; s < 3; s++) {
+        aHost[static_cast<size_t>(s * k) * lda] = 0.5f;
+        aHost[static_cast<size_t>(s * k + 1) * lda + 1] = 0.5f;
+        bHost[static_cast<size_t>(s * k) * ldb] = 2.0f;
+        bHost[static_cast<size_t>(s * k + 1) * ldb + 1] = 2.0f;
+    }
+
+    const float alphaVal = 2.0f;
+    const float betaVal = 0.5f;
+    DeviceBuffer dAlpha(sizeof(float));
+    DeviceBuffer dBeta(sizeof(float));
+    dAlpha.copyFromHost(&alphaVal, sizeof(alphaVal));
+    dBeta.copyFromHost(&betaVal, sizeof(betaVal));
+
+    aclblasStatus_t ret = aclblasSgemm3m_npu(
+        handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, m, n, k, static_cast<const float*>(dAlpha.ptr()), aHost.data(), lda,
+        bHost.data(), ldb, static_cast<const float*>(dBeta.ptr()), cHost.data(), ldc);
+    ASSERT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_SUCCESS));
+
+    EXPECT_NEAR(cHost[0], 6.5f, 1e-4f);
+    EXPECT_NEAR(cHost[1], 0.5f, 1e-4f);
+    EXPECT_NEAR(cHost[2], 0.5f, 1e-4f);
+    EXPECT_NEAR(cHost[3], 6.5f, 1e-4f);
+}
+
 INSTANTIATE_TEST_SUITE_P(
-    Gemm3m, Gemm3mArch35Test,
-    ::testing::ValuesIn(GetCasesFromCsv<Gemm3mParam>(ReplaceFileExtension2Csv(__FILE__))),
+    Gemm3m, Gemm3mArch35Test, ::testing::ValuesIn(GetCasesFromCsv<Gemm3mParam>(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<Gemm3mParam>);
 
 // ── TEST_P: CSV-driven test (5-step flow) ──
@@ -162,17 +204,17 @@ TEST_P(Gemm3mArch35Test, CsvDriven)
 
     // Step 2: Run NPU
     aclblasStatus_t ret = aclblasSgemm3m_npu(
-        testHandle, p.transA, p.transB, p.m, p.n, p.k, data.alphaPtr,
-        data.aPtr, p.lda,
-        data.bPtr, p.ldb,
-        data.betaPtr, data.cPtr, p.ldc);
+        testHandle, p.transA, p.transB, p.m, p.n, p.k, data.alphaPtr, data.aPtr, p.lda, data.bPtr, p.ldb, data.betaPtr,
+        data.cPtr, p.ldc);
 
     // Step 3: Compare error code
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(p.expectResult));
-    if (p.expectResult != ACLBLAS_STATUS_SUCCESS) return;
+    if (p.expectResult != ACLBLAS_STATUS_SUCCESS)
+        return;
 
     // Skip precision verification for M=0/N=0 (C not accessed) or C=nullptr
-    if (p.m <= 0 || p.n <= 0 || data.cPtr == nullptr) return;
+    if (p.m <= 0 || p.n <= 0 || data.cPtr == nullptr)
+        return;
 
     // Step 3b: Skip precision verification for special-value cases (NaN/Inf/Extreme)
     // Per test design: these cases verify no-crash only, mixed tolerance not enforced.
@@ -180,20 +222,20 @@ TEST_P(Gemm3mArch35Test, CsvDriven)
     // The MixedToleranceStrategy handles NaN==NaN and Inf==Inf via shouldSkip, but
     // single-sided Inf or NaN-vs-finite mismatches would fail mixed tolerance thresholds.
     auto hasSpecialFill = [](const BlasFillMode& f) {
-        if (f.pattern == BlasFillMode::P_EXTREME) return true;
-        if (f.method == BlasFillMode::M_VALUE && (std::isnan(f.val1) || std::isinf(f.val1))) return true;
+        if (f.pattern == BlasFillMode::P_EXTREME)
+            return true;
+        if (f.method == BlasFillMode::M_VALUE && (std::isnan(f.val1) || std::isinf(f.val1)))
+            return true;
         return false;
     };
     if (hasSpecialFill(p.aFill) || hasSpecialFill(p.bFill)) {
-        return;  // No-crash verification passed (expect_result == SUCCESS already checked)
+        return; // No-crash verification passed (expect_result == SUCCESS already checked)
     }
 
     // Step 4: Run CPU golden on the saved C_init copy (golden modifies C in-place)
     aclblasSgemm3m_cpu(
-        testHandle, p.transA, p.transB, p.m, p.n, p.k, data.alphaPtr,
-        data.aPtr, p.lda,
-        data.bPtr, p.ldb,
-        data.betaPtr, cInitPtr, p.ldc);
+        testHandle, p.transA, p.transB, p.m, p.n, p.k, data.alphaPtr, data.aPtr, p.lda, data.bPtr, p.ldb, data.betaPtr,
+        cInitPtr, p.ldc);
 
     // Step 5: Verify precision (Mixed Tolerance, FP32)
     size_t cCount = static_cast<size_t>(p.ldc) * p.n;

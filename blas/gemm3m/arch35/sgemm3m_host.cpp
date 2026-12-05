@@ -92,7 +92,7 @@ static aclblasStatus_t ValidatePointers(
 
 static aclblasStatus_t ValidateGemm3mParams(
     aclblasHandle_t handle, aclblasOperation_t transA, aclblasOperation_t transB, int m, int n, int k, int lda, int ldb,
-    int ldc, const float* alpha, const float* beta, const float* A, const float* B, float* C)
+    int ldc, const float* alpha, const float* beta, const float* A, const float* B, float* C, float& alphaVal)
 {
     auto* h = static_cast<_aclblas_handle*>(handle);
     if (h == nullptr) {
@@ -109,7 +109,16 @@ static aclblasStatus_t ValidateGemm3mParams(
     if (st != ACLBLAS_STATUS_SUCCESS) {
         return st;
     }
-    float alphaVal = (alpha != nullptr) ? *alpha : 0.0f;
+    // issue #1790: alpha 走仓内公共指针位置探测 helper（对齐 ssyr #510/#736 口径），
+    // host 指针直接解引用，device 指针经 handle stream 异步 D2H 读取，不再直接解引用
+    alphaVal = 0.0f;
+    if (alpha != nullptr) {
+        const aclblasStatus_t alphaStatus = ReadScalarFromHostOrDevice(alpha, h->stream, alphaVal);
+        if (alphaStatus != ACLBLAS_STATUS_SUCCESS) {
+            OP_LOGE("aclblasSgemm3m", "resolve alpha failed. STATUS: %d", static_cast<int>(alphaStatus));
+            return alphaStatus;
+        }
+    }
     return ValidatePointers(alpha, beta, A, B, C, m, n, k, alphaVal);
 }
 
@@ -378,10 +387,21 @@ aclblasStatus_t aclblasSgemm3m(
         "aclblasSgemm3m", "entry: transA=%d, transB=%d, m=%d, n=%d, k=%d, lda=%d, ldb=%d, ldc=%d",
         static_cast<int>(transA), static_cast<int>(transB), m, n, k, lda, ldb, ldc);
 
-    aclblasStatus_t st = ValidateGemm3mParams(handle, transA, transB, m, n, k, lda, ldb, ldc, alpha, beta, A, B, C);
+    float alphaVal = 0.0f;
+    aclblasStatus_t st =
+        ValidateGemm3mParams(handle, transA, transB, m, n, k, lda, ldb, ldc, alpha, beta, A, B, C, alphaVal);
     if (st != ACLBLAS_STATUS_SUCCESS) {
         OP_LOGE("aclblasSgemm3m", "parameter validation failed, status=%d", static_cast<int>(st));
         return st;
+    }
+
+    // issue #1790: beta 同走指针位置探测 helper；alpha 已在校验阶段解析复用
+    auto* h = static_cast<_aclblas_handle*>(handle);
+    float betaVal = 0.0f;
+    const aclblasStatus_t betaStatus = ReadScalarFromHostOrDevice(beta, h->stream, betaVal);
+    if (betaStatus != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasSgemm3m", "resolve beta failed. STATUS: %d", static_cast<int>(betaStatus));
+        return betaStatus;
     }
 
     // For real (FP32) dtype, OP_C is equivalent to OP_T (conjugate transpose of real = transpose)
@@ -398,7 +418,7 @@ aclblasStatus_t aclblasSgemm3m(
     }
     if (k == 0) {
         OP_LOGI("aclblasSgemm3m", "k=0, handle C=beta*C");
-        return HandleKZero(C, m, ldc, n, *beta);
+        return HandleKZero(C, m, ldc, n, betaVal);
     }
 
     uint32_t cubeCoreNum = GetAicCoreCount();
@@ -411,9 +431,6 @@ aclblasStatus_t aclblasSgemm3m(
         OP_LOGE("aclblasSgemm3m", "Failed to get aiv core count");
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
-
-    float alphaVal = *alpha;
-    float betaVal = *beta;
 
     if (alphaVal == 0.0f) {
         OP_LOGI("aclblasSgemm3m", "alpha=0, beta=%.4f, skipping matmul", betaVal);
