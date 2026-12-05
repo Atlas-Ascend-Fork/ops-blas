@@ -144,6 +144,9 @@ if(DEFINED TEST_NAMES AND NOT "${TEST_NAMES}" STREQUAL "")
         if("csyrkx" IN_LIST TEST_NAMES AND _src_file MATCHES "/gemm/arch35/cgemm_(kernel|compute_kernel)[.]cpp$")
             set(_keep_src TRUE)
         endif()
+        if("csyrk_ex" IN_LIST TEST_NAMES AND _src_file MATCHES "/syrk/arch35/csyrk_(host|kernel|cube_kernel|direct_kernel)[.]cpp$")
+            set(_keep_src TRUE)
+        endif()
         # arch22 的 cgemm host 通过子句柄把四个实数乘积交给 arch22 aclblasSgemmEx
         # （定义于 blas/gemm_ex/arch22/），单算子构建时须保留该后端源文件。
         if("cgemm" IN_LIST TEST_NAMES AND _src_file MATCHES "/gemm_ex/arch22/")

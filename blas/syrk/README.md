@@ -516,3 +516,12 @@ int main()
     return 0;
 }
 ```
+
+## aclblasCsyrkEx（Atlas 950PR / arch35）
+
+- **功能描述**：列主序单精度复数对称矩阵秩-k 更新扩展接口 `C = alpha * op(A) * op(A)^T + beta * C`（`OP_C` 等价于 `OP_T`，不共轭；对角元素虚部保留不置零；仅读写 `uplo` 指定三角）。
+- **支持的数据类型组合**：
+  - `(Atype=ACL_COMPLEX64, Ctype=ACL_COMPLEX64)`
+  - `(Atype=ACL_INT8, Ctype=ACL_COMPLEX64)`（`A` 为交错 2 字节 complex-int8，对应 `CUDA_C_8I`）
+- **支持产品**：Atlas 950PR（`ascend950` / `arch35`）。
+- **自测入口**：`test/syrk/csyrk_ex/arch35/csyrk_ex_test.cpp`（`bash build.sh --soc=ascend950 --ops=csyrk_ex`）。
