@@ -66,8 +66,6 @@ function(pack _soc_version)
   message(STATUS "CMAKE_SOURCE_DIR = ${CMAKE_SOURCE_DIR}")
   message(STATUS "CMAKE_BINARY_DIR = ${CMAKE_BINARY_DIR}")
   # ============= CPack =============
-  # arc 通过 uname -m 获取
-  execute_process(COMMAND uname -m OUTPUT_VARIABLE PACK_ARCH OUTPUT_STRIP_TRAILING_WHITESPACE)
   # SOC_VERSION -> CPACK_CHIP_SHORT 映射（参考 ops-nn remove_ascend）
   string(TOLOWER "${_soc_version}" _soc_lower)
   if(_soc_lower MATCHES "^ascend910b")
@@ -83,7 +81,26 @@ function(pack _soc_version)
   endif()
   set(CPACK_PACKAGE_NAME "${PROJECT_NAME}")
   set(CPACK_PACKAGE_VERSION "${OPS_BLAS_RUN_VERSION}")
-  set(CPACK_PACKAGE_FILE_NAME "cann-${CPACK_CHIP_SHORT}-ops-blas_${OPS_BLAS_RUN_VERSION}_linux-${PACK_ARCH}")
+  if("${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "")
+    message(FATAL_ERROR "Set CMAKE_SYSTEM_PROCESSOR to the target architecture before packaging.")
+  endif()
+  # A cross compiler can be selected without telling CMake the target system.
+  # Verify the host-side library ABI before using the processor in its package name.
+  if(CMAKE_CXX_COMPILER_LOADED AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|x86_64)$")
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+    unset(OPS_BLAS_PACKAGE_ARCH_MATCHES CACHE)
+    check_cxx_source_compiles("
+      #ifndef __${CMAKE_SYSTEM_PROCESSOR}__
+      #error Unexpected package architecture
+      #endif
+      int main() { return 0; }" OPS_BLAS_PACKAGE_ARCH_MATCHES)
+    if(NOT OPS_BLAS_PACKAGE_ARCH_MATCHES)
+      message(FATAL_ERROR "Cannot verify the C++ compiler target for ${CMAKE_SYSTEM_PROCESSOR}. "
+        "For cross builds, set CMAKE_SYSTEM_PROCESSOR and the matching compiler in a toolchain file.")
+    endif()
+  endif()
+  set(CPACK_PACKAGE_FILE_NAME "cann-${CPACK_CHIP_SHORT}-ops-blas_${OPS_BLAS_RUN_VERSION}_linux-${CMAKE_SYSTEM_PROCESSOR}")
   message(STATUS "CPACK_PACKAGE_FILE_NAME=${CPACK_PACKAGE_FILE_NAME} (SOC=${_soc_version} -> ${CPACK_CHIP_SHORT})")
 
   set(CPACK_INSTALL_PREFIX "/")
