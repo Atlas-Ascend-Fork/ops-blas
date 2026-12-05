@@ -8,13 +8,11 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#ifndef CSWAP_KERNEL_H
-#define CSWAP_KERNEL_H
+#pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 
-void cswap_kernel_do(
+aclError cswap_kernel_do(
     uint8_t* x, uint8_t* y, uint32_t totalN, int32_t incx, int32_t incy, uint32_t threadCount, uint32_t numBlocks,
     void* stream);
-
-#endif // CSWAP_KERNEL_H

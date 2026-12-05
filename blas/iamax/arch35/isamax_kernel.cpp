@@ -24,7 +24,6 @@ constexpr uint32_t ELEMENTS_PER_BLOCK = UB_BYTENUM_PER_BLOCK / BYTENUM_PER_FLOAT
 constexpr uint32_t REDUCE_REPEAT_BYTES = 256;
 constexpr uint32_t ELEMENTS_PER_REPEAT = REDUCE_REPEAT_BYTES / BYTENUM_PER_FLOAT32;
 
-
 class IsamaxAIVBase {
 protected:
     TPipe* pipe_;
@@ -95,8 +94,8 @@ protected:
             uint32_t tileLocalIdx = *reinterpret_cast<uint32_t*>(&idxFloat);
             uint32_t tileGlobalIdx = localStartOffset + i * localMaxDataCount + tileLocalIdx;
 
-
-            if (!(tileMaxVal != tileMaxVal) && (!hasValue || tileMaxVal > bestVal || (tileMaxVal == bestVal && tileGlobalIdx < bestIdx))) {
+            if (!(tileMaxVal != tileMaxVal) &&
+                (!hasValue || tileMaxVal > bestVal || (tileMaxVal == bestVal && tileGlobalIdx < bestIdx))) {
                 bestVal = tileMaxVal;
                 bestIdx = tileGlobalIdx;
                 hasValue = true;
@@ -145,15 +144,14 @@ protected:
         uint32_t tileLocalIdx = *reinterpret_cast<uint32_t*>(&idxFloat);
         uint32_t tileGlobalIdx = startOffset + repeatTimes * maxDataCount + tileLocalIdx;
 
-
-        if (!(tileMaxVal != tileMaxVal) && (!hasValue_ || tileMaxVal > bestVal_ || (tileMaxVal == bestVal_ && tileGlobalIdx < bestIdx_))) {
+        if (!(tileMaxVal != tileMaxVal) &&
+            (!hasValue_ || tileMaxVal > bestVal_ || (tileMaxVal == bestVal_ && tileGlobalIdx < bestIdx_))) {
             bestVal_ = tileMaxVal;
             bestIdx_ = tileGlobalIdx;
             hasValue_ = true;
         }
     }
 };
-
 
 class IsamaxAIV : public IsamaxAIVBase {
 public:
@@ -184,10 +182,8 @@ __aicore__ inline void IsamaxAIV::Process()
 
 __aicore__ inline void IsamaxAIV::WriteWorkspace()
 {
-    WriteIndexReduceWorkspace(
-        outBuf_.Get<float>(), wsGM, static_cast<uint32_t>(blockIdx), bestVal_, bestIdx_);
+    WriteIndexReduceWorkspace(outBuf_.Get<float>(), wsGM, static_cast<uint32_t>(blockIdx), bestVal_, bestIdx_);
 }
-
 
 class IsamaxAIVSmall : public IsamaxAIVBase {
 public:
@@ -230,7 +226,6 @@ __aicore__ inline void IsamaxAIVSmall::WriteResult()
     DataCopyPad(resultGM[0], outLocal, writeParams);
 }
 
-
 __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void IsamaxSimtCompute(
     uint32_t calNum, uint32_t blockStartOffset, uint32_t stride, __gm__ const float* xGm, __gm__ float* wsSlotPtr)
 {
@@ -245,7 +240,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void IsamaxSimtC
         for (uint32_t i = threadIdx.x; i < calNum; i += blockDim.x) {
             float xVal = xGm[(blockStartOffset + i) * stride];
             float absVal = (xVal >= 0.0f) ? xVal : -xVal;
-            if (!(absVal != absVal) && (!hasValue || absVal > bestVal || (absVal == bestVal && (blockStartOffset + i) < bestIdx))) {
+            if (!(absVal != absVal) &&
+                (!hasValue || absVal > bestVal || (absVal == bestVal && (blockStartOffset + i) < bestIdx))) {
                 bestVal = absVal;
                 bestIdx = blockStartOffset + i;
                 hasValue = true;
@@ -265,8 +261,11 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void IsamaxSimtC
         if (threadIdx.x < s && (threadIdx.x + s) < blockDim.x) {
             float otherVal = ubPartialVals[threadIdx.x + s];
             uint32_t otherIdx = ubPartialIdxs[threadIdx.x + s];
-            if (!(otherVal != otherVal) && (otherVal > ubPartialVals[threadIdx.x] ||
-                (otherVal == ubPartialVals[threadIdx.x] && otherIdx < ubPartialIdxs[threadIdx.x]))) {
+            const float myVal = ubPartialVals[threadIdx.x];
+            const uint32_t myIdx = ubPartialIdxs[threadIdx.x];
+            const bool otherValid = otherVal == otherVal;
+            const bool otherBetter = otherVal > myVal || (otherVal == myVal && otherIdx < myIdx);
+            if (otherValid && otherBetter) {
                 ubPartialVals[threadIdx.x] = otherVal;
                 ubPartialIdxs[threadIdx.x] = otherIdx;
             }
@@ -279,7 +278,6 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void IsamaxSimtC
         reinterpret_cast<__gm__ uint32_t*>(wsSlotPtr + 1)[0] = ubPartialIdxs[0];
     }
 }
-
 
 extern "C" __global__ __aicore__ void isamax_aiv_kernel(GM_ADDR x, GM_ADDR workSpace, IsamaxTilingData tdata)
 {
@@ -373,25 +371,33 @@ extern "C" __global__ __aicore__ void isamax_reduce_kernel(GM_ADDR workSpace, GM
     DataCopyPad(outGM, outLocal, writeParams);
 }
 
-
-void isamax_kernel_do(
+aclError isamax_kernel_do(
     GM_ADDR x, GM_ADDR result, GM_ADDR workSpace, const IsamaxTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     auto aclStream = static_cast<aclrtStream>(stream);
+    // issue #1781: 预清线程历史残留错误后发射，返回本次发射状态，host 据此返回
+    // EXECUTION_FAILED；partial 发射失败不再触发 reduce 阶段（对齐 ctbmv #1181 口径）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 
     if (tiling.incx == 1) {
-       
         if (numBlocks == 1 && tiling.lastCoreN <= FP32_MAX_DATA_COUNT) {
-           
             isamax_small_kernel<<<1, nullptr, aclStream>>>(x, result, tiling);
-        } else {
-           
-            isamax_aiv_kernel<<<numBlocks, nullptr, aclStream>>>(x, workSpace, tiling);
-            isamax_reduce_kernel<<<1, nullptr, aclStream>>>(workSpace, result, tiling);
+            return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
         }
-    } else {
-       
-        isamax_simt_kernel<<<numBlocks, nullptr, aclStream>>>(x, workSpace, tiling);
+        isamax_aiv_kernel<<<numBlocks, nullptr, aclStream>>>(x, workSpace, tiling);
+        const aclError partialLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+        if (partialLaunch != ACL_SUCCESS) {
+            return partialLaunch;
+        }
         isamax_reduce_kernel<<<1, nullptr, aclStream>>>(workSpace, result, tiling);
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
+
+    isamax_simt_kernel<<<numBlocks, nullptr, aclStream>>>(x, workSpace, tiling);
+    const aclError simtLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    if (simtLaunch != ACL_SUCCESS) {
+        return simtLaunch;
+    }
+    isamax_reduce_kernel<<<1, nullptr, aclStream>>>(workSpace, result, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

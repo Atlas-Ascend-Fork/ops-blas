@@ -29,29 +29,25 @@
 static constexpr bool STBMV_ENABLE_COLUMN_SIMD_FASTPATH = true;
 
 static aclblasStatus_t ValidateStbmvParams(
-    aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag, int n, int k,
-    const float* a, int lda, const float* x, int incx)
+    aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag, int n, int k, const float* a, int lda,
+    const float* x, int incx)
 {
-    CHECK_RET(
-        uplo == ACLBLAS_UPPER || uplo == ACLBLAS_LOWER,
-        OP_LOGE("aclblasStbmv", "invalid uplo=%d", static_cast<int>(uplo));
-        return ACLBLAS_STATUS_INVALID_ENUM);
-    CHECK_RET(
-        trans == ACLBLAS_OP_N || trans == ACLBLAS_OP_T || trans == ACLBLAS_OP_C,
-        OP_LOGE("aclblasStbmv", "invalid trans=%d", static_cast<int>(trans));
-        return ACLBLAS_STATUS_INVALID_ENUM);
-    CHECK_RET(
-        diag == ACLBLAS_UNIT || diag == ACLBLAS_NON_UNIT,
-        OP_LOGE("aclblasStbmv", "invalid diag=%d", static_cast<int>(diag));
-        return ACLBLAS_STATUS_INVALID_ENUM);
+    CHECK_RET(uplo == ACLBLAS_UPPER || uplo == ACLBLAS_LOWER,
+              OP_LOGE("aclblasStbmv", "invalid uplo=%d", static_cast<int>(uplo));
+              return ACLBLAS_STATUS_INVALID_ENUM);
+    CHECK_RET(trans == ACLBLAS_OP_N || trans == ACLBLAS_OP_T || trans == ACLBLAS_OP_C,
+              OP_LOGE("aclblasStbmv", "invalid trans=%d", static_cast<int>(trans));
+              return ACLBLAS_STATUS_INVALID_ENUM);
+    CHECK_RET(diag == ACLBLAS_UNIT || diag == ACLBLAS_NON_UNIT,
+              OP_LOGE("aclblasStbmv", "invalid diag=%d", static_cast<int>(diag));
+              return ACLBLAS_STATUS_INVALID_ENUM);
     CHECK_RET(n >= 0, OP_LOGE("aclblasStbmv", "invalid n=%d", n); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(k >= 0, OP_LOGE("aclblasStbmv", "invalid k=%d", k); return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        k <= std::numeric_limits<int>::max() - 1,
-        OP_LOGE("aclblasStbmv", "invalid k=%d: k + 1 is not representable", k);
-        return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        lda >= k + 1, OP_LOGE("aclblasStbmv", "invalid lda=%d, k=%d", lda, k); return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(k <= std::numeric_limits<int>::max() - 1,
+              OP_LOGE("aclblasStbmv", "invalid k=%d: k + 1 is not representable", k);
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(lda >= k + 1, OP_LOGE("aclblasStbmv", "invalid lda=%d, k=%d", lda, k);
+              return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(incx != 0, OP_LOGE("aclblasStbmv", "incx must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(a != nullptr, OP_LOGE("aclblasStbmv", "a must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(x != nullptr, OP_LOGE("aclblasStbmv", "x must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
@@ -115,13 +111,17 @@ static aclblasStatus_t LaunchStbmvKernel(
         tilingData.numBlocks, tilingData.numThreads, static_cast<int>(useFastPath));
     OP_LOGI("aclblasStbmv", "launching kernel");
     if (useFastPath) {
-        int kernelRet = stbmv_arch35_simd_fastpath_kernel_do(
+        const aclError kernelRet = stbmv_arch35_simd_fastpath_kernel_do(
             A, x, workspaceDevice, workspaceSize, tilingData, fastTilingData, fastBlocks, h->stream);
-        CHECK_RET(
-            kernelRet == ACL_SUCCESS, OP_LOGE("aclblasStbmv", "fastpath kernel failed, ret=%d", kernelRet);
-            return ACLBLAS_STATUS_INTERNAL_ERROR);
+        CHECK_RET(kernelRet == ACL_SUCCESS,
+                  OP_LOGE("aclblasStbmv", "fastpath kernel failed, ret=%d", static_cast<int>(kernelRet));
+                  return ACLBLAS_STATUS_INTERNAL_ERROR);
     } else {
-        stbmv_arch35_kernel_do(A, x, workspaceDevice, tilingData, useNumBlocks, h->stream);
+        const aclError launchErr = stbmv_arch35_kernel_do(A, x, workspaceDevice, tilingData, useNumBlocks, h->stream);
+        if (launchErr != ACL_SUCCESS) {
+            OP_LOGE("aclblasStbmv", "stbmv_arch35_kernel_do launch failed: %d", static_cast<int>(launchErr));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
     }
     return ACLBLAS_STATUS_SUCCESS;
 }
@@ -142,8 +142,8 @@ aclblasStatus_t aclblasStbmv(
     }
     auto* h = handle;
     uint32_t aivCoreNum = GetAivCoreCount();
-    CHECK_RET(
-        aivCoreNum > 0, OP_LOGE("aclblasStbmv", "GetAivCoreCount failed"); return ACLBLAS_STATUS_EXECUTION_FAILED);
+    CHECK_RET(aivCoreNum > 0, OP_LOGE("aclblasStbmv", "GetAivCoreCount failed");
+              return ACLBLAS_STATUS_EXECUTION_FAILED);
     uint32_t useNumBlocks =
         std::max<uint32_t>(std::min(CeilDiv<uint32_t>(static_cast<uint32_t>(n), SIMT_MIN_THREAD_NUM), aivCoreNum), 1);
 
@@ -158,10 +158,9 @@ aclblasStatus_t aclblasStbmv(
     size_t workspaceSize = (k > 0) ? static_cast<size_t>(n) * sizeof(float) : 0;
     uint8_t* workspaceDevice = nullptr;
     if (k > 0) {
-        CHECK_RET(
-            workspaceSize <= GetEffectiveWorkspaceSize(h),
-            OP_LOGE("aclblasStbmv", "workspace %zu > handle %zu", workspaceSize, GetEffectiveWorkspaceSize(h));
-            return ACLBLAS_STATUS_EXECUTION_FAILED);
+        CHECK_RET(workspaceSize <= GetEffectiveWorkspaceSize(h),
+                  OP_LOGE("aclblasStbmv", "workspace %zu > handle %zu", workspaceSize, GetEffectiveWorkspaceSize(h));
+                  return ACLBLAS_STATUS_EXECUTION_FAILED);
         workspaceDevice = reinterpret_cast<uint8_t*>(GetEffectiveWorkspace(h));
     }
     return LaunchStbmvKernel(

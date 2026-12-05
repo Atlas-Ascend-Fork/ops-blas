@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include "acl/acl.h"
 
 static constexpr uint32_t STBMV_UB_X_FLOATS = 16384; // 64 KiB UB budget for cached x window.
 static constexpr uint32_t STBMV_FAST_TILE_FLOATS = 4096;
@@ -43,9 +44,9 @@ struct StbmvFastTilingData {
     uint32_t useCoreNum;
 };
 
-void stbmv_arch35_kernel_do(
+aclError stbmv_arch35_kernel_do(
     const float* a, float* x, uint8_t* workspace, const StbmvTilingData& tilingData, uint32_t numBlocks, void* stream);
 
-int stbmv_arch35_simd_fastpath_kernel_do(
+aclError stbmv_arch35_simd_fastpath_kernel_do(
     const float* a, float* x, uint8_t* workspace, size_t workspaceSize, const StbmvTilingData& tilingData,
     const StbmvFastTilingData& fastTilingData, uint32_t numBlocks, void* stream);

@@ -127,9 +127,13 @@ static aclblasStatus_t LaunchIsamaxKernel(aclblasHandle_t handle, int n, const f
         "aclblasIsamax", "launching kernel: blocks=%u, useCoreNum=%u, nthreads=%u, incx=%d", numBlocks,
         tiling.useCoreNum, tiling.nthreads, incx);
 
-    isamax_kernel_do(
+    const aclError launchErr = isamax_kernel_do(
         reinterpret_cast<GM_ADDR>(const_cast<float*>(x)), reinterpret_cast<GM_ADDR>(result),
         reinterpret_cast<GM_ADDR>(workSpace), tiling, numBlocks, reinterpret_cast<void*>(h->stream));
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasIsamax", "isamax_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }

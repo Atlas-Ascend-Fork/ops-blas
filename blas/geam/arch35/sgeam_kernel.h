@@ -33,5 +33,5 @@
  * @param numBlocks Block count for the <<<>>> launch
  * @param stream aclrtStream handle
  */
-void sgeam_kernel_do(
+aclError sgeam_kernel_do(
     GM_ADDR A, GM_ADDR B, GM_ADDR C, const SgeamTilingData& tiling, uint32_t numBlocks, aclrtStream stream);

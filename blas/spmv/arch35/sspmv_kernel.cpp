@@ -79,6 +79,9 @@ __global__ __aicore__ void sspmv_kernel(
 aclError sspmv_kernel_do(
     GM_ADDR a, GM_ADDR x, GM_ADDR y, GM_ADDR workSpace, uint32_t numBlocks, const SspmvTilingData& tiling, void* stream)
 {
+    // issue #1783: 预清线程历史残留错误后发射：GetLastError 会取走并清空错误，
+    // 若同线程前序算子遗留未消费错误，本次发射实际成功也会返回假失败
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     sspmv_kernel<<<numBlocks, nullptr, stream>>>(a, x, y, workSpace, tiling);
     // issue #862: 返回发射阶段错误码，host 据此返回 EXECUTION_FAILED（对齐 chpmv 口径）
     return aclrtGetLastError(ACL_RT_THREAD_LEVEL);

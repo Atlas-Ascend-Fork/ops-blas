@@ -14,6 +14,7 @@
  */
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "cann_ops_blas_common.h"
 #include "common/helper/kernel_constant.h"
 #include "kernel_operator.h"
@@ -23,8 +24,7 @@
 __simt_callee__ __aicore__ __inline__ int64_t StbmvVectorIndex(uint32_t idx, uint32_t n, int64_t incx)
 {
     int64_t stride = incx;
-    return (stride > 0) ? static_cast<int64_t>(idx) * stride :
-                          static_cast<int64_t>(n - 1U - idx) * (-stride);
+    return (stride > 0) ? static_cast<int64_t>(idx) * stride : static_cast<int64_t>(n - 1U - idx) * (-stride);
 }
 
 template <bool UPLO_IS_UPPER>
@@ -80,8 +80,9 @@ __simt_callee__ __aicore__ __inline__ float StbmvLoadA(
 }
 
 template <bool UPLO_IS_UPPER, bool TRANS_IS_N, bool DIAG_IS_UNIT>
-__simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void StbmvComputeGm(uint32_t n, uint32_t k,
-    uint32_t lda, int64_t incx, __gm__ const float* aGm, __gm__ const float* xGm, __gm__ float* midOutGm)
+__simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void StbmvComputeGm(
+    uint32_t n, uint32_t k, uint32_t lda, int64_t incx, __gm__ const float* aGm, __gm__ const float* xGm,
+    __gm__ float* midOutGm)
 {
     for (uint32_t row = blockIdx.x * blockDim.x + threadIdx.x; row < n; row += gridDim.x * blockDim.x) {
         uint32_t colStart = 0;
@@ -98,9 +99,9 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void StbmvComput
 }
 
 template <bool UPLO_IS_UPPER, bool TRANS_IS_N, bool DIAG_IS_UNIT>
-__simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void StbmvComputeUb(uint32_t n, uint32_t k,
-    uint32_t lda, __gm__ const float* aGm, __gm__ const float* xGm, __gm__ float* midOutGm, uint32_t rowStart,
-    uint32_t rowEnd, uint32_t xBase, uint32_t xLen)
+__simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void StbmvComputeUb(
+    uint32_t n, uint32_t k, uint32_t lda, __gm__ const float* aGm, __gm__ const float* xGm, __gm__ float* midOutGm,
+    uint32_t rowStart, uint32_t rowEnd, uint32_t xBase, uint32_t xLen)
 {
     __ubuf__ float xUb[STBMV_UB_X_FLOATS];
 
@@ -142,8 +143,9 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void StbmvDiagSc
 }
 
 template <bool UPLO_IS_UPPER, bool TRANS_IS_N>
-__aicore__ __inline__ void DispatchDiagGm(uint32_t diag, const StbmvTilingData& tdata, __gm__ const float* aGm,
-    __gm__ const float* xGm, __gm__ float* midOutGm)
+__aicore__ __inline__ void DispatchDiagGm(
+    uint32_t diag, const StbmvTilingData& tdata, __gm__ const float* aGm, __gm__ const float* xGm,
+    __gm__ float* midOutGm)
 {
     if (diag == ACLBLAS_UNIT) {
         asc_vf_call<StbmvComputeGm<UPLO_IS_UPPER, TRANS_IS_N, true>>(
@@ -155,16 +157,18 @@ __aicore__ __inline__ void DispatchDiagGm(uint32_t diag, const StbmvTilingData& 
 }
 
 template <bool UPLO_IS_UPPER, bool TRANS_IS_N>
-__aicore__ __inline__ void DispatchDiagUb(uint32_t diag, const StbmvTilingData& tdata, __gm__ const float* aGm,
-    __gm__ const float* xGm, __gm__ float* midOutGm, uint32_t rowStart, uint32_t rowEnd, uint32_t xBase,
-    uint32_t xLen)
+__aicore__ __inline__ void DispatchDiagUb(
+    uint32_t diag, const StbmvTilingData& tdata, __gm__ const float* aGm, __gm__ const float* xGm,
+    __gm__ float* midOutGm, uint32_t rowStart, uint32_t rowEnd, uint32_t xBase, uint32_t xLen)
 {
     if (diag == ACLBLAS_UNIT) {
-        asc_vf_call<StbmvComputeUb<UPLO_IS_UPPER, TRANS_IS_N, true>>(dim3{tdata.numThreads, 1, 1}, tdata.n, tdata.k,
-            tdata.lda, aGm, xGm, midOutGm, rowStart, rowEnd, xBase, xLen);
+        asc_vf_call<StbmvComputeUb<UPLO_IS_UPPER, TRANS_IS_N, true>>(
+            dim3{tdata.numThreads, 1, 1}, tdata.n, tdata.k, tdata.lda, aGm, xGm, midOutGm, rowStart, rowEnd, xBase,
+            xLen);
     } else {
-        asc_vf_call<StbmvComputeUb<UPLO_IS_UPPER, TRANS_IS_N, false>>(dim3{tdata.numThreads, 1, 1}, tdata.n, tdata.k,
-            tdata.lda, aGm, xGm, midOutGm, rowStart, rowEnd, xBase, xLen);
+        asc_vf_call<StbmvComputeUb<UPLO_IS_UPPER, TRANS_IS_N, false>>(
+            dim3{tdata.numThreads, 1, 1}, tdata.n, tdata.k, tdata.lda, aGm, xGm, midOutGm, rowStart, rowEnd, xBase,
+            xLen);
     }
 }
 
@@ -255,13 +259,21 @@ __global__ __aicore__ void stbmv_diag_kernel(__gm__ const float* aGm, __gm__ flo
     asc_vf_call<StbmvDiagScale>(dim3{tdata.numThreads, 1, 1}, tdata.n, tdata.lda, tdata.incx, aGm, xGm);
 }
 
-void stbmv_arch35_kernel_do(
+aclError stbmv_arch35_kernel_do(
     const float* a, float* x, uint8_t* workspace, const StbmvTilingData& tilingData, uint32_t numBlocks, void* stream)
 {
+    // issue #1781: 预清线程历史残留错误后发射，返回本次发射状态，host 据此返回
+    // EXECUTION_FAILED；compute 发射失败不再触发 copy 阶段（对齐 ctbmv #1181 口径）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (tilingData.k == 0U) {
         stbmv_diag_kernel<<<numBlocks, nullptr, stream>>>(a, x, tilingData);
-        return;
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
     stbmv_compute_kernel<<<numBlocks, nullptr, stream>>>(a, x, workspace, tilingData);
+    const aclError computeLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    if (computeLaunch != ACL_SUCCESS) {
+        return computeLaunch;
+    }
     stbmv_copy_kernel<<<numBlocks, nullptr, stream>>>(x, workspace, tilingData);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

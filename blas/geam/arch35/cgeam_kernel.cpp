@@ -19,6 +19,7 @@
  *          - SIMT path for arbitrary scalars, leading dimensions, and operations.
  */
 
+#include "acl/acl_rt.h"
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
 #include "cgeam_kernel.h"
@@ -70,9 +71,10 @@ __aicore__ inline bool OneInputBenefitsFromL2Retention(const CgeamTilingData& ti
 __aicore__ inline bool InputsFitButFullWorksetDoesNot(const CgeamTilingData& tiling)
 {
     const uint64_t matrixBytes = LogicalMatrixBytes(tiling);
+    const bool inputsFitInL2 = INPUT_MATRIX_COUNT * matrixBytes < L2_CAPACITY_BYTES;
+    const bool fullWorksetExceedsL2 = WORKSET_MATRIX_COUNT * matrixBytes >= L2_CAPACITY_BYTES;
     // Capacity tier 2: A and B fit together, but adding C exceeds L2.
-    return INPUT_MATRIX_COUNT * matrixBytes < L2_CAPACITY_BYTES &&
-        WORKSET_MATRIX_COUNT * matrixBytes >= L2_CAPACITY_BYTES;
+    return inputsFitInL2 && fullWorksetExceedsL2;
 }
 
 __aicore__ inline bool UseDeepTransposePipeline(const CgeamTilingData& tiling)
@@ -81,8 +83,7 @@ __aicore__ inline bool UseDeepTransposePipeline(const CgeamTilingData& tiling)
 }
 
 __aicore__ inline void ConfigureL2Policy(
-    GlobalTensor<float>& aGm, GlobalTensor<float>& bGm, GlobalTensor<float>& cGm,
-    const CgeamTilingData& tiling)
+    GlobalTensor<float>& aGm, GlobalTensor<float>& bGm, GlobalTensor<float>& cGm, const CgeamTilingData& tiling)
 {
     if (InputsFitButFullWorksetDoesNot(tiling)) {
         cGm.SetL2CacheHint(CacheMode::CACHE_MODE_DISABLE);
@@ -102,15 +103,18 @@ __aicore__ inline void ConfigureL2Policy(
 template <bool MIXED_TRANSPOSE, uint32_t PIPELINE_DEPTH, bool SINGLE_INPUT>
 class CgeamTCBlockAIV {
 public:
-    static_assert(
-        PIPELINE_DEPTH == MERGED_REUSE_PIPELINE_TAG ||
-        PIPELINE_DEPTH == SHALLOW_TRANSPOSE_PIPELINE_DEPTH ||
-        PIPELINE_DEPTH == DEEP_TRANSPOSE_PIPELINE_DEPTH,
-        "unsupported transpose pipeline configuration");
-    static_assert(PIPELINE_DEPTH != MERGED_REUSE_PIPELINE_TAG || (!SINGLE_INPUT && !MIXED_TRANSPOSE),
-        "buffer reuse requires matching dual-input transpose operations");
-    static constexpr uint32_t QUEUE_DEPTH = PIPELINE_DEPTH == MERGED_REUSE_PIPELINE_TAG ?
-        SHALLOW_TRANSPOSE_PIPELINE_DEPTH : PIPELINE_DEPTH;
+    // 跨行 static_assert( 会被静态扫描误计为超大函数，改为 constexpr + 单行断言
+    static constexpr bool kIsMergedReuseDepth = PIPELINE_DEPTH == MERGED_REUSE_PIPELINE_TAG;
+    static constexpr bool kIsShallowTransposeDepth = PIPELINE_DEPTH == SHALLOW_TRANSPOSE_PIPELINE_DEPTH;
+    static constexpr bool kIsDeepTransposeDepth = PIPELINE_DEPTH == DEEP_TRANSPOSE_PIPELINE_DEPTH;
+    static constexpr bool kValidCgeamPipeline =
+        kIsMergedReuseDepth || kIsShallowTransposeDepth || kIsDeepTransposeDepth;
+    static_assert(kValidCgeamPipeline, "unsupported transpose pipeline configuration");
+    static constexpr bool kCgeamReuseNeedsDualInputTranspose =
+        PIPELINE_DEPTH != MERGED_REUSE_PIPELINE_TAG || (!SINGLE_INPUT && !MIXED_TRANSPOSE);
+    static_assert(kCgeamReuseNeedsDualInputTranspose, "buffer reuse requires matching dual-input transpose operations");
+    static constexpr uint32_t QUEUE_DEPTH =
+        PIPELINE_DEPTH == MERGED_REUSE_PIPELINE_TAG ? SHALLOW_TRANSPOSE_PIPELINE_DEPTH : PIPELINE_DEPTH;
     __aicore__ inline CgeamTCBlockAIV() = default;
     __aicore__ inline void Init(GM_ADDR A, GM_ADDR B, GM_ADDR C, const CgeamTilingData& tiling, TPipe* pipe);
     __aicore__ inline void Process();
@@ -123,16 +127,14 @@ private:
     __aicore__ inline void CombineMixedTransposedInputs(
         const LocalTensor<float>& inputA, const LocalTensor<float>& inputB, uint32_t floatCount);
     __aicore__ inline void CopyTransposedAsync(
-        GlobalTensor<float>& gm, const LocalTensor<float>& input, uint32_t ld,
-        uint32_t rowBase, uint32_t colBase, uint32_t validRows, uint32_t validCols);
+        GlobalTensor<float>& gm, const LocalTensor<float>& input, uint32_t ld, uint32_t rowBase, uint32_t colBase,
+        uint32_t validRows, uint32_t validCols);
     __aicore__ inline void CopyNormalAsync(
-        GlobalTensor<float>& gm, const LocalTensor<float>& input, uint32_t ld,
-        uint32_t rowBase, uint32_t colBase, uint32_t validRows, uint32_t validCols);
+        GlobalTensor<float>& gm, const LocalTensor<float>& input, uint32_t ld, uint32_t rowBase, uint32_t colBase,
+        uint32_t validRows, uint32_t validCols);
     __aicore__ inline void DecodeTile(uint32_t tileIdx, uint32_t& rowTile, uint32_t& colTile);
-    __aicore__ inline void IssueQueuedPrefetch(
-        uint32_t tileIdx, uint32_t slot, LocalTensor<float>& inputA);
-    __aicore__ inline void TransformQueuedTile(
-        uint32_t tileIdx, uint32_t slot, LocalTensor<float>& inputA);
+    __aicore__ inline void IssueQueuedPrefetch(uint32_t tileIdx, uint32_t slot, LocalTensor<float>& inputA);
+    __aicore__ inline void TransformQueuedTile(uint32_t tileIdx, uint32_t slot, LocalTensor<float>& inputA);
     __aicore__ inline void ComputeQueuedTile(LocalTensor<float>& output, uint32_t slot);
     __aicore__ inline void StoreQueuedTile(uint32_t tileIdx, LocalTensor<float>& output);
     __aicore__ inline LocalTensor<float> GetInputB(uint32_t slot);
@@ -221,8 +223,8 @@ __aicore__ inline LocalTensor<float> CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_D
 }
 
 template <bool MIXED_TRANSPOSE, uint32_t PIPELINE_DEPTH, bool SINGLE_INPUT>
-__aicore__ inline LocalTensor<float>
-CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_DEPTH, SINGLE_INPUT>::GetTransposeBuffer(uint32_t slot)
+__aicore__ inline LocalTensor<float> CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_DEPTH, SINGLE_INPUT>::GetTransposeBuffer(
+    uint32_t slot)
 {
     if constexpr (PIPELINE_DEPTH == MERGED_REUSE_PIPELINE_TAG) {
         return GetInputB(slot);
@@ -269,10 +271,10 @@ __aicore__ inline void CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_DEPTH, SINGLE_I
     uint32_t processedFloats = 0U;
     while (processedFloats < floatCount) {
         const uint32_t remainingRepeats = (floatCount - processedFloats) / FLOATS_PER_REPEAT;
-        const uint8_t repeats = static_cast<uint8_t>(
-            remainingRepeats > MAX_REPEATS ? MAX_REPEATS : remainingRepeats);
-        Muls<float, true>(conjugatedInput[processedFloats], conjugatedInput[processedFloats],
-            -1.0f, imaginaryMask, repeats, UnaryRepeatParams{1U, 1U, REPEAT_STRIDE_BLOCKS, REPEAT_STRIDE_BLOCKS});
+        const uint8_t repeats = static_cast<uint8_t>(remainingRepeats > MAX_REPEATS ? MAX_REPEATS : remainingRepeats);
+        Muls<float, true>(
+            conjugatedInput[processedFloats], conjugatedInput[processedFloats], -1.0f, imaginaryMask, repeats,
+            UnaryRepeatParams{1U, 1U, REPEAT_STRIDE_BLOCKS, REPEAT_STRIDE_BLOCKS});
         processedFloats += static_cast<uint32_t>(repeats) * FLOATS_PER_REPEAT;
     }
     PipeBarrier<PIPE_V>();
@@ -282,38 +284,32 @@ __aicore__ inline void CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_DEPTH, SINGLE_I
 
 template <bool MIXED_TRANSPOSE, uint32_t PIPELINE_DEPTH, bool SINGLE_INPUT>
 __aicore__ inline void CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_DEPTH, SINGLE_INPUT>::CopyTransposedAsync(
-    GlobalTensor<float>& gm, const LocalTensor<float>& input, uint32_t ld,
-    uint32_t rowBase, uint32_t colBase, uint32_t validRows, uint32_t validCols)
+    GlobalTensor<float>& gm, const LocalTensor<float>& input, uint32_t ld, uint32_t rowBase, uint32_t colBase,
+    uint32_t validRows, uint32_t validCols)
 {
     const uint32_t rowBytes = validCols * COMPLEX_FLOAT_COUNT * sizeof(float);
-    const uint64_t offset =
-        COMPLEX_FLOAT_COUNT * (static_cast<uint64_t>(rowBase) * ld + colBase);
+    const uint64_t offset = COMPLEX_FLOAT_COUNT * (static_cast<uint64_t>(rowBase) * ld + colBase);
     const int64_t srcStride = static_cast<int64_t>(ld - validCols) * sizeof(PackedComplex);
-    const uint32_t fullRowBlocks =
-        tileCols_ * COMPLEX_FLOAT_COUNT * sizeof(float) / BLOCK_BYTES;
+    const uint32_t fullRowBlocks = tileCols_ * COMPLEX_FLOAT_COUNT * sizeof(float) / BLOCK_BYTES;
     const uint32_t usedRowBlocks = (rowBytes + BLOCK_BYTES - 1U) / BLOCK_BYTES;
     const int64_t dstStride = static_cast<int64_t>(fullRowBlocks - usedRowBlocks);
-    DataCopyExtParams params{
-        static_cast<uint16_t>(validRows), rowBytes, srcStride, dstStride, 0};
+    DataCopyExtParams params{static_cast<uint16_t>(validRows), rowBytes, srcStride, dstStride, 0};
     DataCopyPadExtParams<float> noPad{false, 0, 0, 0.0f};
     DataCopyPad(input, gm[offset], params, noPad);
 }
 
 template <bool MIXED_TRANSPOSE, uint32_t PIPELINE_DEPTH, bool SINGLE_INPUT>
 __aicore__ inline void CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_DEPTH, SINGLE_INPUT>::CopyNormalAsync(
-    GlobalTensor<float>& gm, const LocalTensor<float>& input, uint32_t ld,
-    uint32_t rowBase, uint32_t colBase, uint32_t validRows, uint32_t validCols)
+    GlobalTensor<float>& gm, const LocalTensor<float>& input, uint32_t ld, uint32_t rowBase, uint32_t colBase,
+    uint32_t validRows, uint32_t validCols)
 {
     const uint32_t rowBytes = validRows * COMPLEX_FLOAT_COUNT * sizeof(float);
-    const uint64_t offset =
-        COMPLEX_FLOAT_COUNT * (static_cast<uint64_t>(colBase) * ld + rowBase);
+    const uint64_t offset = COMPLEX_FLOAT_COUNT * (static_cast<uint64_t>(colBase) * ld + rowBase);
     const int64_t srcStride = static_cast<int64_t>(ld - validRows) * sizeof(PackedComplex);
-    const uint32_t fullRowBlocks =
-        tileRows_ * COMPLEX_FLOAT_COUNT * sizeof(float) / BLOCK_BYTES;
+    const uint32_t fullRowBlocks = tileRows_ * COMPLEX_FLOAT_COUNT * sizeof(float) / BLOCK_BYTES;
     const uint32_t usedRowBlocks = (rowBytes + BLOCK_BYTES - 1U) / BLOCK_BYTES;
     const int64_t dstStride = static_cast<int64_t>(fullRowBlocks - usedRowBlocks);
-    DataCopyExtParams params{
-        static_cast<uint16_t>(validCols), rowBytes, srcStride, dstStride, 0};
+    DataCopyExtParams params{static_cast<uint16_t>(validCols), rowBytes, srcStride, dstStride, 0};
     DataCopyPadExtParams<float> noPad{false, 0, 0, 0.0f};
     DataCopyPad(input, gm[offset], params, noPad);
 }
@@ -408,8 +404,7 @@ __aicore__ inline void CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_DEPTH, SINGLE_I
             Muls(trans[planeElements], trans[planeElements], -1.0f, planeElements);
             PipeBarrier<PIPE_V>();
         }
-        Interleave(output, output[planeElements], trans, trans[planeElements],
-            static_cast<int32_t>(planeElements));
+        Interleave(output, output[planeElements], trans, trans[planeElements], static_cast<int32_t>(planeElements));
         inputOutputQueue_.template EnQue<QuePosition::VECCALC, QuePosition::VECOUT>(output);
         output = inputOutputQueue_.template DeQue<QuePosition::VECCALC, QuePosition::VECOUT, float>();
         return;
@@ -423,8 +418,8 @@ __aicore__ inline void CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_DEPTH, SINGLE_I
                 Muls(transA[planeElements], transA[planeElements], -1.0f, planeElements);
                 PipeBarrier<PIPE_V>();
             }
-            Interleave(inputB, inputB[planeElements], transA, transA[planeElements],
-                static_cast<int32_t>(planeElements));
+            Interleave(
+                inputB, inputB[planeElements], transA, transA[planeElements], static_cast<int32_t>(planeElements));
             PipeBarrier<PIPE_V>();
             Add(output, output, inputB, planeElements * COMPLEX_FLOAT_COUNT);
         } else {
@@ -432,14 +427,13 @@ __aicore__ inline void CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_DEPTH, SINGLE_I
                 Muls(transA[planeElements], transA[planeElements], -1.0f, planeElements);
                 PipeBarrier<PIPE_V>();
             }
-            Interleave(output, output[planeElements], transA, transA[planeElements],
-                static_cast<int32_t>(planeElements));
+            Interleave(
+                output, output[planeElements], transA, transA[planeElements], static_cast<int32_t>(planeElements));
             PipeBarrier<PIPE_V>();
             Add(output, output, inputB, planeElements * COMPLEX_FLOAT_COUNT);
         }
     } else if constexpr (MIXED_TRANSPOSE) {
-        Interleave(output, output[planeElements], transA, transA[planeElements],
-            static_cast<int32_t>(planeElements));
+        Interleave(output, output[planeElements], transA, transA[planeElements], static_cast<int32_t>(planeElements));
     } else {
         // The launcher routes mixed T/C pairs to MIXED_TRANSPOSE. With no N
         // operand here, the remaining dual-input operations are matching TT/CC.
@@ -447,8 +441,7 @@ __aicore__ inline void CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_DEPTH, SINGLE_I
             Muls(transA[planeElements], transA[planeElements], -1.0f, planeElements);
             PipeBarrier<PIPE_V>();
         }
-        Interleave(output, output[planeElements], transA, transA[planeElements],
-            static_cast<int32_t>(planeElements));
+        Interleave(output, output[planeElements], transA, transA[planeElements], static_cast<int32_t>(planeElements));
     }
     inputOutputQueue_.template EnQue<QuePosition::VECCALC, QuePosition::VECOUT>(output);
     output = inputOutputQueue_.template DeQue<QuePosition::VECCALC, QuePosition::VECOUT, float>();
@@ -467,24 +460,18 @@ __aicore__ inline void CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_DEPTH, SINGLE_I
     const uint32_t validCols = (n_ - colBase < tileCols_) ? (n_ - colBase) : tileCols_;
     if (validRows == tileRows_ && validCols == tileCols_) {
         const uint32_t fullRowBytes = tileRows_ * COMPLEX_FLOAT_COUNT * sizeof(float);
-        const int64_t fullDstStride =
-            static_cast<int64_t>(ldc_ - tileRows_) * sizeof(PackedComplex);
-        const uint64_t fullOutputOffset =
-            COMPLEX_FLOAT_COUNT * (static_cast<uint64_t>(colBase) * ldc_ + rowBase);
-        DataCopyExtParams fullParams{
-            static_cast<uint16_t>(tileCols_), fullRowBytes, 0, fullDstStride, 0};
+        const int64_t fullDstStride = static_cast<int64_t>(ldc_ - tileRows_) * sizeof(PackedComplex);
+        const uint64_t fullOutputOffset = COMPLEX_FLOAT_COUNT * (static_cast<uint64_t>(colBase) * ldc_ + rowBase);
+        DataCopyExtParams fullParams{static_cast<uint16_t>(tileCols_), fullRowBytes, 0, fullDstStride, 0};
         DataCopyPad(cGm_[fullOutputOffset], output, fullParams);
     } else {
         const uint32_t rowBytes = validRows * COMPLEX_FLOAT_COUNT * sizeof(float);
-        const uint32_t fullUbRowBlocks =
-            tileRows_ * COMPLEX_FLOAT_COUNT * sizeof(float) / BLOCK_BYTES;
+        const uint32_t fullUbRowBlocks = tileRows_ * COMPLEX_FLOAT_COUNT * sizeof(float) / BLOCK_BYTES;
         const uint32_t usedUbRowBlocks = (rowBytes + BLOCK_BYTES - 1U) / BLOCK_BYTES;
         const int64_t srcStride = static_cast<int64_t>(fullUbRowBlocks - usedUbRowBlocks);
         const int64_t dstStride = static_cast<int64_t>(ldc_ - validRows) * sizeof(PackedComplex);
-        const uint64_t outputOffset =
-            COMPLEX_FLOAT_COUNT * (static_cast<uint64_t>(colBase) * ldc_ + rowBase);
-        DataCopyExtParams params{
-            static_cast<uint16_t>(validCols), rowBytes, srcStride, dstStride, 0};
+        const uint64_t outputOffset = COMPLEX_FLOAT_COUNT * (static_cast<uint64_t>(colBase) * ldc_ + rowBase);
+        DataCopyExtParams params{static_cast<uint16_t>(validCols), rowBytes, srcStride, dstStride, 0};
         DataCopyPad(cGm_[outputOffset], output, params);
     }
     inputOutputQueue_.FreeTensor(output);
@@ -570,8 +557,7 @@ __aicore__ inline void CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_DEPTH, SINGLE_I
     const uint32_t blockNum = GetBlockNum();
     const uint32_t tilesPerBlock = totalTiles_ / blockNum;
     const uint32_t extraBlocks = totalTiles_ % blockNum;
-    const uint32_t tileStart =
-        blockIdx * tilesPerBlock + (blockIdx < extraBlocks ? blockIdx : extraBlocks);
+    const uint32_t tileStart = blockIdx * tilesPerBlock + (blockIdx < extraBlocks ? blockIdx : extraBlocks);
     const uint32_t tileCount = tilesPerBlock + (blockIdx < extraBlocks ? 1U : 0U);
     if (tileCount == 0U) {
         return;
@@ -584,11 +570,10 @@ __aicore__ inline void CgeamTCBlockAIV<MIXED_TRANSPOSE, PIPELINE_DEPTH, SINGLE_I
 }
 
 __simt_callee__ __aicore__ inline void LoadCgeamElement(
-    __gm__ const uint64_t* input, uint32_t op, uint32_t row, uint32_t col, uint32_t ld,
-    float& real, float& imag)
+    __gm__ const uint64_t* input, uint32_t op, uint32_t row, uint32_t col, uint32_t ld, float& real, float& imag)
 {
-    const uint64_t index = op == ACLBLAS_OP_N ?
-        static_cast<uint64_t>(col) * ld + row : static_cast<uint64_t>(row) * ld + col;
+    const uint64_t index =
+        op == ACLBLAS_OP_N ? static_cast<uint64_t>(col) * ld + row : static_cast<uint64_t>(row) * ld + col;
     PackedComplex value{};
     value.packed = input[index];
     real = value.components[0];
@@ -596,9 +581,8 @@ __simt_callee__ __aicore__ inline void LoadCgeamElement(
 }
 
 __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_LAUNCH_BOUND_THREADS) inline void CgeamElementwiseSimt(
-    uint64_t totalComplex, uint32_t m, uint32_t lda, uint32_t ldb, uint32_t ldc,
-    uint32_t opA, uint32_t opB, uint32_t alphaIsZero, uint32_t betaIsZero,
-    float alphaR, float alphaI, float betaR, float betaI,
+    uint64_t totalComplex, uint32_t m, uint32_t lda, uint32_t ldb, uint32_t ldc, uint32_t opA, uint32_t opB,
+    uint32_t alphaIsZero, uint32_t betaIsZero, float alphaR, float alphaI, float betaR, float betaI,
     __gm__ const uint64_t* a, __gm__ const uint64_t* b, __gm__ uint64_t* c)
 {
     const uint64_t thread = static_cast<uint64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
@@ -643,20 +627,16 @@ template <bool SINGLE_INPUT>
 class CgeamNNFastAIV {
 public:
     __aicore__ inline CgeamNNFastAIV() = default;
-    __aicore__ inline void Init(
-        GM_ADDR A, GM_ADDR B, GM_ADDR C, const CgeamTilingData& tiling, TPipe* pipe);
+    __aicore__ inline void Init(GM_ADDR A, GM_ADDR B, GM_ADDR C, const CgeamTilingData& tiling, TPipe* pipe);
     __aicore__ inline void Process();
 
 private:
     __aicore__ inline void EnqueueInputs(LocalTensor<float>& aLocal, LocalTensor<float>& bLocal);
-    __aicore__ inline void CopyAIn(
-        uint64_t complexOffset, uint32_t complexCount, LocalTensor<float>& aLocal);
-    __aicore__ inline void CopyBIn(
-        uint64_t complexOffset, uint32_t complexCount, LocalTensor<float>& bLocal);
+    __aicore__ inline void CopyAIn(uint64_t complexOffset, uint32_t complexCount, LocalTensor<float>& aLocal);
+    __aicore__ inline void CopyBIn(uint64_t complexOffset, uint32_t complexCount, LocalTensor<float>& bLocal);
     __aicore__ inline void ComputeInPlace(
         LocalTensor<float>& aLocal, LocalTensor<float>& bLocal, uint32_t complexCount);
-    __aicore__ inline void CopyOut(
-        uint64_t complexOffset, uint32_t complexCount, LocalTensor<float>& output);
+    __aicore__ inline void CopyOut(uint64_t complexOffset, uint32_t complexCount, LocalTensor<float>& output);
 
     GlobalTensor<float> aGm_;
     GlobalTensor<float> bGm_;
@@ -688,10 +668,9 @@ __aicore__ inline void CgeamNNFastAIV<SINGLE_INPUT>::Init(
     if (blockIdx == blockNum - 1U) {
         complexCount_ += tiling.fastTailComplex;
     }
-    const uint32_t priorExtra = blockIdx < tiling.fastExtraBlockCores ?
-        blockIdx : tiling.fastExtraBlockCores;
-    startComplex_ = static_cast<uint64_t>(blockIdx) * tiling.fastPerCoreComplex +
-        static_cast<uint64_t>(priorExtra) * COMPLEX_PER_BLOCK;
+    const uint32_t priorExtra = blockIdx < tiling.fastExtraBlockCores ? blockIdx : tiling.fastExtraBlockCores;
+    const uint64_t blockStartComplex = static_cast<uint64_t>(blockIdx) * tiling.fastPerCoreComplex;
+    startComplex_ = blockStartComplex + static_cast<uint64_t>(priorExtra) * COMPLEX_PER_BLOCK;
     tileComplex_ = tiling.fastTileComplex;
 
     const uint32_t tileBytes = tileComplex_ * COMPLEX_FLOAT_COUNT * sizeof(float);
@@ -702,8 +681,7 @@ __aicore__ inline void CgeamNNFastAIV<SINGLE_INPUT>::Init(
 }
 
 __aicore__ inline void CopyContiguousInput(
-    GlobalTensor<float>& input, const LocalTensor<float>& local,
-    uint64_t complexOffset, uint32_t complexCount)
+    GlobalTensor<float>& input, const LocalTensor<float>& local, uint64_t complexOffset, uint32_t complexCount)
 {
     const uint64_t floatOffset = complexOffset * COMPLEX_FLOAT_COUNT;
     const uint32_t floatCount = complexCount * COMPLEX_FLOAT_COUNT;
@@ -799,8 +777,7 @@ __aicore__ inline void CgeamNNFastAIV<SINGLE_INPUT>::Process()
         if constexpr (!SINGLE_INPUT) {
             currentB = inQueueB_.DeQue<float>();
         }
-        const uint32_t nextCount = remaining > tileComplex_ ?
-            tileComplex_ : static_cast<uint32_t>(remaining);
+        const uint32_t nextCount = remaining > tileComplex_ ? tileComplex_ : static_cast<uint32_t>(remaining);
         const bool hasNext = remaining > 0;
         const uint64_t nextOffset = currentOffset + currentCount;
         LocalTensor<float> nextA;
@@ -856,10 +833,9 @@ extern "C" __global__ __aicore__ void cgeam_kernel(GM_ADDR A, GM_ADDR B, GM_ADDR
     const uint64_t totalComplex = static_cast<uint64_t>(tiling.m) * tiling.n;
     asc_vf_call<CgeamElementwiseSimt>(
         dim3{tiling.simtThreads, 1, 1}, totalComplex, tiling.m, tiling.lda, tiling.ldb, tiling.ldc,
-        static_cast<uint32_t>(tiling.opA), static_cast<uint32_t>(tiling.opB), tiling.alphaIsZero,
-        tiling.betaIsZero, tiling.alphaR, tiling.alphaI, tiling.betaR, tiling.betaI,
-        reinterpret_cast<__gm__ const uint64_t*>(A), reinterpret_cast<__gm__ const uint64_t*>(B),
-        reinterpret_cast<__gm__ uint64_t*>(C));
+        static_cast<uint32_t>(tiling.opA), static_cast<uint32_t>(tiling.opB), tiling.alphaIsZero, tiling.betaIsZero,
+        tiling.alphaR, tiling.alphaI, tiling.betaR, tiling.betaI, reinterpret_cast<__gm__ const uint64_t*>(A),
+        reinterpret_cast<__gm__ const uint64_t*>(B), reinterpret_cast<__gm__ uint64_t*>(C));
 }
 
 extern "C" __global__ __aicore__ void cgeam_mixed_transpose_kernel(
@@ -879,8 +855,7 @@ extern "C" __global__ __aicore__ void cgeam_mixed_transpose_kernel(
     }
 }
 
-extern "C" __global__ __aicore__ void cgeam_nn_fast_kernel(
-    GM_ADDR A, GM_ADDR B, GM_ADDR C, CgeamTilingData tiling)
+extern "C" __global__ __aicore__ void cgeam_nn_fast_kernel(GM_ADDR A, GM_ADDR B, GM_ADDR C, CgeamTilingData tiling)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     TPipe pipe;
@@ -889,8 +864,7 @@ extern "C" __global__ __aicore__ void cgeam_nn_fast_kernel(
     op.Process();
 }
 
-extern "C" __global__ __aicore__ void cgeam_copy_nn_kernel(
-    GM_ADDR A, GM_ADDR B, GM_ADDR C, CgeamTilingData tiling)
+extern "C" __global__ __aicore__ void cgeam_copy_nn_kernel(GM_ADDR A, GM_ADDR B, GM_ADDR C, CgeamTilingData tiling)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     TPipe pipe;
@@ -919,9 +893,12 @@ extern "C" __global__ __aicore__ void cgeam_merged_transpose_kernel(
     op.Process();
 }
 
-void cgeam_kernel_do(
+aclError cgeam_kernel_do(
     GM_ADDR A, GM_ADDR B, GM_ADDR C, const CgeamTilingData& tiling, uint32_t numBlocks, aclrtStream stream)
 {
+    // issue #1783: 预清线程历史残留错误后发射并返回本次发射状态，host 据此判定，
+    // 替代 PeekAtLastError 的不消费检查（对齐 sdot kernel_do 口径）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (tiling.betaIsZero != 0U && tiling.fastPath != 0U) {
         cgeam_copy_nn_kernel<<<numBlocks, nullptr, stream>>>(A, B, C, tiling);
     } else if (tiling.betaIsZero != 0U && tiling.transposeTilePath != CgeamTransposePath::NONE) {
@@ -930,10 +907,12 @@ void cgeam_kernel_do(
         cgeam_merged_transpose_kernel<<<numBlocks, nullptr, stream>>>(A, B, C, tiling);
     } else if (tiling.fastPath != 0U) {
         cgeam_nn_fast_kernel<<<numBlocks, nullptr, stream>>>(A, B, C, tiling);
-    } else if (tiling.transposeTilePath != CgeamTransposePath::NONE && tiling.opA != tiling.opB &&
+    } else if (
+        tiling.transposeTilePath != CgeamTransposePath::NONE && tiling.opA != tiling.opB &&
         tiling.opA != ACLBLAS_OP_N && tiling.opB != ACLBLAS_OP_N) {
         cgeam_mixed_transpose_kernel<<<numBlocks, nullptr, stream>>>(A, B, C, tiling);
     } else {
         cgeam_kernel<<<numBlocks, nullptr, stream>>>(A, B, C, tiling);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

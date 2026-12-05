@@ -23,7 +23,7 @@
 #include "common/helper/host_utils.h"
 #include "srotm_tiling_data.h"
 
-void srotm_kernel_do_arch35(
+aclError srotm_kernel_do_arch35(
     uint8_t* x, uint8_t* y, const SrotmTilingData& tilingData, uint32_t numBlocks, void* stream);
 
 static void BuildTilingData(
@@ -134,8 +134,12 @@ aclblasStatus_t aclblasSrotm(aclblasHandle_t handle, int n, float* x, int incx, 
     SrotmTilingData tilingData{};
     BuildTilingData(n, incx, incy, paramHost, numBlocks, tilingData);
 
-    srotm_kernel_do_arch35(
+    const aclError launchErr = srotm_kernel_do_arch35(
         reinterpret_cast<uint8_t*>(x), reinterpret_cast<uint8_t*>(y), tilingData, numBlocks, h->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasSrotm", "srotm_kernel_do_arch35 launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }

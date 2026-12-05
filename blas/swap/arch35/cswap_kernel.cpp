@@ -9,6 +9,7 @@
  */
 
 #include "cswap_kernel.h"
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
 #include "common/helper/kernel_constant.h"
@@ -69,13 +70,17 @@ extern "C" __global__ __aicore__ void cswap_strided_kernel(
         reinterpret_cast<__gm__ uint64_t*>(y), incy);
 }
 
-void cswap_kernel_do(
+aclError cswap_kernel_do(
     uint8_t* x, uint8_t* y, uint32_t totalN, int32_t incx, int32_t incy, uint32_t threadCount, uint32_t numBlocks,
     void* stream)
 {
+    // issue #1781: 预清线程历史残留错误后发射，返回本次发射状态，host 据此返回
+    // EXECUTION_FAILED（对齐同目录 sswap kernel_do 口径）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (incx == 1 && incy == 1) {
         cswap_contiguous_kernel<<<numBlocks, nullptr, stream>>>(x, y, totalN, threadCount);
-        return;
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
     cswap_strided_kernel<<<numBlocks, nullptr, stream>>>(x, y, totalN, incx, incy, threadCount);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

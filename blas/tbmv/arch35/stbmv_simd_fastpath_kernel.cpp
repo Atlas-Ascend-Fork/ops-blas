@@ -153,8 +153,7 @@ private:
 __simt_callee__ __aicore__ __inline__ int64_t StbmvFastVectorIndex(uint32_t idx, uint32_t n, int64_t incx)
 {
     int64_t stride = incx;
-    return (stride > 0) ? static_cast<int64_t>(idx) * stride :
-                          static_cast<int64_t>(n - 1U - idx) * (-stride);
+    return (stride > 0) ? static_cast<int64_t>(idx) * stride : static_cast<int64_t>(n - 1U - idx) * (-stride);
 }
 
 __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void StbmvFastCopyBack(
@@ -185,15 +184,22 @@ __global__ __aicore__ void stbmv_simd_fast_copy_kernel(
     asc_vf_call<StbmvFastCopyBack>(dim3{tdata.numThreads, 1, 1}, tdata.n, tdata.incx, midOutGm, xGm);
 }
 
-int stbmv_arch35_simd_fastpath_kernel_do(
+aclError stbmv_arch35_simd_fastpath_kernel_do(
     const float* a, float* x, uint8_t* workspace, size_t workspaceSize, const StbmvTilingData& tilingData,
     const StbmvFastTilingData& fastTilingData, uint32_t numBlocks, void* stream)
 {
     aclError aclRet = aclrtMemsetAsync(workspace, workspaceSize, 0, workspaceSize, static_cast<aclrtStream>(stream));
     if (aclRet != ACL_SUCCESS) {
-        return static_cast<int>(aclRet);
+        return aclRet;
     }
+    // issue #1781: 预清线程历史残留错误后发射，fast 发射失败不再触发 copy 阶段
+    // （对齐 ctbmv #1181 口径），host 侧既有 kernelRet 校验据此真实生效
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     stbmv_column_simd_fast_kernel<<<numBlocks, nullptr, stream>>>(a, x, workspace, fastTilingData);
+    const aclError fastLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    if (fastLaunch != ACL_SUCCESS) {
+        return fastLaunch;
+    }
     stbmv_simd_fast_copy_kernel<<<numBlocks, nullptr, stream>>>(x, workspace, tilingData);
-    return ACL_SUCCESS;
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

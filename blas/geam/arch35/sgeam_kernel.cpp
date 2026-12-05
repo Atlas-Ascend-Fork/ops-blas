@@ -28,6 +28,7 @@
  *        Multi-core decomposition: 2D grid (colBlocks x mBlocks)
  */
 
+#include "acl/acl_rt.h"
 #include "kernel_operator.h"
 #include "sgeam_kernel.h"
 #include "sgeam_tiling_data.h"
@@ -439,8 +440,12 @@ extern "C" __global__ __aicore__ void sgeam_kernel(GM_ADDR A, GM_ADDR B, GM_ADDR
     op.Process();
 }
 
-void sgeam_kernel_do(
+aclError sgeam_kernel_do(
     GM_ADDR A, GM_ADDR B, GM_ADDR C, const SgeamTilingData& tiling, uint32_t numBlocks, aclrtStream stream)
 {
+    // issue #1783: 预清线程历史残留错误后发射并返回本次发射状态，host 据此判定，
+    // 替代 PeekAtLastError 的不消费检查（对齐 sdot kernel_do 口径）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     sgeam_kernel<<<numBlocks, nullptr, stream>>>(A, B, C, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

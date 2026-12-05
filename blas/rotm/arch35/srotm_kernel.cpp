@@ -8,13 +8,13 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-
 /* !
  * \file srotm_kernel.cpp
  * \brief Modified Givens rotation host implementation
  */
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
 #include "common/helper/kernel_constant.h"
@@ -28,12 +28,10 @@ constexpr uint32_t ALIGN_BYTES = 32;
 // SIMT VF path — grid-stride for non-unit / mixed-sign strides
 // ==========================================================================
 __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void SrotmSimt(
-    uint32_t n, int32_t incx, int32_t incy, int64_t kx, int64_t ky,
-    float alpha1, float beta1, float alpha2, float beta2,
-    __gm__ float* xGm, __gm__ float* yGm)
+    uint32_t n, int32_t incx, int32_t incy, int64_t kx, int64_t ky, float alpha1, float beta1, float alpha2,
+    float beta2, __gm__ float* xGm, __gm__ float* yGm)
 {
-    for (uint32_t idx = blockIdx.x * blockDim.x + threadIdx.x;
-         idx < n; idx += gridDim.x * blockDim.x) {
+    for (uint32_t idx = blockIdx.x * blockDim.x + threadIdx.x; idx < n; idx += gridDim.x * blockDim.x) {
         int64_t xi = kx + static_cast<int64_t>(idx) * incx;
         int64_t yi = ky + static_cast<int64_t>(idx) * incy;
         float xVal = xGm[xi];
@@ -80,11 +78,14 @@ __aicore__ inline void SrotmKernel<T>::Init(TPipe* pipe, GM_ADDR x, GM_ADDR y, c
 {
     pipe_ = pipe;
     int32_t elementCount = t.elementCount;
-    alpha1 = t.alpha1; beta1 = t.beta1;
-    alpha2 = t.alpha2; beta2 = t.beta2;
+    alpha1 = t.alpha1;
+    beta1 = t.beta1;
+    alpha2 = t.alpha2;
+    beta2 = t.beta2;
 
     uint32_t blockNum = GetBlockNum();
-    if (blockNum == 0) blockNum = 1;
+    if (blockNum == 0)
+        blockNum = 1;
     uint32_t blockIdx = GetBlockIdx();
 
     int32_t perCore = elementCount / static_cast<int32_t>(blockNum);
@@ -97,7 +98,8 @@ __aicore__ inline void SrotmKernel<T>::Init(TPipe* pipe, GM_ADDR x, GM_ADDR y, c
         startOffset += static_cast<uint32_t>(remain);
     }
     calCount = (perCore > 0) ? static_cast<uint32_t>(perCore) : 0;
-    if (calCount == 0) return;
+    if (calCount == 0)
+        return;
 
     xGM.SetGlobalBuffer(reinterpret_cast<__gm__ T*>(x));
     yGM.SetGlobalBuffer(reinterpret_cast<__gm__ T*>(y));
@@ -167,7 +169,8 @@ __aicore__ inline void SrotmKernel<T>::CopyOut(uint32_t offset, uint32_t count)
 template <typename T>
 __aicore__ inline void SrotmKernel<T>::Process()
 {
-    if (calCount == 0) return;
+    if (calCount == 0)
+        return;
 
     for (uint32_t i = 0; i < tileNum; i++) {
         uint32_t offset = i * tileSize;
@@ -193,16 +196,19 @@ __global__ __aicore__ void srotm_kernel(GM_ADDR x, GM_ADDR y, SrotmTilingData t)
         op.Init(&pipe, x, y, t);
         op.Process();
     } else {
+        const dim3 simtGrid{t.numThreads, 1, 1};
         asc_vf_call<SrotmSimt>(
-            dim3{t.numThreads, 1, 1},
-            static_cast<uint32_t>(t.elementCount), t.incx, t.incy, t.kx, t.ky,
-            t.alpha1, t.beta1, t.alpha2, t.beta2,
-            reinterpret_cast<__gm__ float*>(x), reinterpret_cast<__gm__ float*>(y));
+            simtGrid, static_cast<uint32_t>(t.elementCount), t.incx, t.incy, t.kx, t.ky, t.alpha1, t.beta1, t.alpha2,
+            t.beta2, reinterpret_cast<__gm__ float*>(x), reinterpret_cast<__gm__ float*>(y));
     }
 }
 
-void srotm_kernel_do_arch35(GM_ADDR x, GM_ADDR y, const SrotmTilingData& tilingData,
-                     uint32_t numBlocks, void *stream)
+aclError srotm_kernel_do_arch35(
+    GM_ADDR x, GM_ADDR y, const SrotmTilingData& tilingData, uint32_t numBlocks, void* stream)
 {
+    // issue #1781: 预清线程历史残留错误后发射，返回本次发射状态，host 据此返回
+    // EXECUTION_FAILED（对齐 sswap/sdot kernel_do 口径）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     srotm_kernel<<<numBlocks, nullptr, stream>>>(x, y, tilingData);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

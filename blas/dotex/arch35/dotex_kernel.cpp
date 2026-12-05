@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <type_traits>
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
 #include "common/helper/kernel_constant.h"
@@ -484,7 +485,7 @@ extern "C" __global__ __aicore__ void dotex_kernel(
     }
 }
 
-void dotex_kernel_do(
+aclError dotex_kernel_do(
     uint8_t* x, uint8_t* y, uint8_t* result, const DotexTilingData& tilingData, uint8_t* workSpace, uint32_t numBlocks,
     void* stream)
 {
@@ -493,7 +494,14 @@ void dotex_kernel_do(
     //   2) final kernel  ：单核读 workspace 归约写 result
     // 单 kernel 内 SyncAll + block0 归约的旧方案在 MTE3 异步写 / VF GM store
     // 场景下与 SyncAll 后的读取存在竞争，产生 0 / 部分和 / stale 值，已废弃。
+    // issue #1781: 预清线程历史残留错误后发射；partial 发射失败不再触发 final
+    // 归约（对齐 ctbmv #1181 口径），发射状态透传给 host。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     dotex_kernel<<<numBlocks, nullptr, stream>>>(x, y, result, tilingData, workSpace);
+    const aclError partialLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    if (partialLaunch != ACL_SUCCESS) {
+        return partialLaunch;
+    }
 
     // SIMD / SIMT 两路的 per-core 部分和布局一致（workspace[0..useCoreNum)），
     // final 归约统一走 dotex_final_reduce_kernel（VF 标量读求和）。
@@ -504,4 +512,5 @@ void dotex_kernel_do(
     } else {
         dotex_final_reduce_kernel<half><<<1, nullptr, stream>>>(x, y, result, tilingData, workSpace);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

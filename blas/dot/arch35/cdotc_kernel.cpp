@@ -337,8 +337,7 @@ __simd_vf__ inline void CdotcKahanVectorVf(
                 xAddr + 2 * offset, yAddr + 2 * offset, realAcc, imagAcc, realComp, imagComp, zero, maskAll, tail);
         }
     }
-    CdotcFinalizeKahanStateVf(
-        partialAddr, realAcc, imagAcc, realComp, imagComp, previousReal, previousImag, maskAll);
+    CdotcFinalizeKahanStateVf(partialAddr, realAcc, imagAcc, realComp, imagComp, previousReal, previousImag, maskAll);
 }
 
 __simd_vf__ inline void CdotcPackPartialVf(__ubuf__ float* partialAddr)
@@ -997,16 +996,58 @@ __global__ __aicore__ void CdotcExtremeStrideKernelEntry(GM_ADDR x, GM_ADDR y, G
         reinterpret_cast<__gm__ const float*>(y), reinterpret_cast<__gm__ float*>(result));
 }
 
-void CdotcKernelDo(
+namespace {
+// issue #1781: partial 发射失败不再触发消费其结果的归约/重放阶段（对齐 ctbmv #1181 口径）
+aclError LaunchCdotcPackedReduce(
+    GM_ADDR x, GM_ADDR y, GM_ADDR result, GM_ADDR workSpace, uint32_t launchBlocks, const CdotcTilingData& launchTiling,
+    aclrtStream aclStream)
+{
+    CdotcPartialKernel<<<launchBlocks, nullptr, aclStream>>>(x, y, result, workSpace, launchTiling);
+    const aclError partialLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    if (partialLaunch != ACL_SUCCESS) {
+        return partialLaunch;
+    }
+    CdotcPackedReduceKernelEntry<<<1, nullptr, aclStream>>>(workSpace, result, launchTiling.useCoreNum);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+}
+
+aclError LaunchCdotcOrderedChain(
+    GM_ADDR x, GM_ADDR y, GM_ADDR result, GM_ADDR workSpace, uint32_t launchBlocks, const CdotcTilingData& launchTiling,
+    aclrtStream aclStream)
+{
+    CdotcPartialKernel<<<launchBlocks, nullptr, aclStream>>>(x, y, result, workSpace, launchTiling);
+    const aclError partialLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    if (partialLaunch != ACL_SUCCESS) {
+        return partialLaunch;
+    }
+    CdotcBuildPrefixKernelEntry<<<1, nullptr, aclStream>>>(workSpace, result, launchTiling.useCoreNum);
+    const aclError prefixLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    if (prefixLaunch != ACL_SUCCESS) {
+        return prefixLaunch;
+    }
+    CdotcReplayKernel<<<launchBlocks, nullptr, aclStream>>>(x, y, result, workSpace, launchTiling);
+    const aclError replayLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    if (replayLaunch != ACL_SUCCESS) {
+        return replayLaunch;
+    }
+    CdotcFinishResidualKernelEntry<<<1, nullptr, aclStream>>>(workSpace, result, launchTiling.useCoreNum);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+}
+} // namespace
+
+aclError CdotcKernelDo(
     GM_ADDR x, GM_ADDR y, GM_ADDR result, GM_ADDR workSpace, uint32_t numBlocks, const CdotcTilingData& tiling,
     void* stream)
 {
+    // issue #1781: 预清线程历史残留错误后发射，各返回点透传本次发射状态，host 据此
+    // 返回 EXECUTION_FAILED（对齐 sdot kernel_do 口径）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     auto aclStream = static_cast<aclrtStream>(stream);
     const int64_t incxAbs = tiling.incx >= 0 ? tiling.incx : -tiling.incx;
     const int64_t incyAbs = tiling.incy >= 0 ? tiling.incy : -tiling.incy;
     if (incxAbs > CBLAS_COMPAT_MAX_DMA_ABS_STRIDE || incyAbs > CBLAS_COMPAT_MAX_DMA_ABS_STRIDE) {
         CdotcExtremeStrideKernelEntry<<<1, nullptr, aclStream>>>(x, y, result, tiling);
-        return;
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
     const bool positiveUnitStride = tiling.incx == 1 && tiling.incy == 1;
     const bool useSequentialPath = !positiveUnitStride;
@@ -1016,7 +1057,7 @@ void CdotcKernelDo(
         } else {
             CdotcCblasCompatStridedKernelEntry<<<1, nullptr, aclStream>>>(x, y, result, tiling);
         }
-        return;
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
     const uint64_t elementCount = static_cast<uint64_t>(tiling.n);
     const bool isPowerOfTwo = elementCount != 0 && (elementCount & (elementCount - 1)) == 0;
@@ -1024,12 +1065,7 @@ void CdotcKernelDo(
     const uint32_t launchBlocks = numBlocks < CDOTC_MAX_PARALLEL_CORE_NUM ? numBlocks : CDOTC_MAX_PARALLEL_CORE_NUM;
     launchTiling.useCoreNum = launchBlocks;
     if (tiling.n >= PARALLEL_MIN_ELEMENT_COUNT || !isPowerOfTwo) {
-        CdotcPartialKernel<<<launchBlocks, nullptr, aclStream>>>(x, y, result, workSpace, launchTiling);
-        CdotcPackedReduceKernelEntry<<<1, nullptr, aclStream>>>(workSpace, result, launchTiling.useCoreNum);
-        return;
+        return LaunchCdotcPackedReduce(x, y, result, workSpace, launchBlocks, launchTiling, aclStream);
     }
-    CdotcPartialKernel<<<launchBlocks, nullptr, aclStream>>>(x, y, result, workSpace, launchTiling);
-    CdotcBuildPrefixKernelEntry<<<1, nullptr, aclStream>>>(workSpace, result, launchTiling.useCoreNum);
-    CdotcReplayKernel<<<launchBlocks, nullptr, aclStream>>>(x, y, result, workSpace, launchTiling);
-    CdotcFinishResidualKernelEntry<<<1, nullptr, aclStream>>>(workSpace, result, launchTiling.useCoreNum);
+    return LaunchCdotcOrderedChain(x, y, result, workSpace, launchBlocks, launchTiling, aclStream);
 }

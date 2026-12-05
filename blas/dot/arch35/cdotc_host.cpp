@@ -80,10 +80,14 @@ static aclblasStatus_t LaunchCdotcKernel(
               return ACLBLAS_STATUS_EXECUTION_FAILED);
 
     OP_LOGD("aclblasCdotc", "launching packed RegBase kernels, cores=%u", tiling.useCoreNum);
-    CdotcKernelDo(
+    const aclError launchErr = CdotcKernelDo(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(y)), reinterpret_cast<uint8_t*>(result), workspaceDevice,
         tiling.useCoreNum, tiling, h->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCdotc", "CdotcKernelDo launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 

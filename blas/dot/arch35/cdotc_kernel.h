@@ -12,11 +12,12 @@
 
 #include <cstdint>
 
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "cdotc_tiling_data.h"
 
 constexpr uint32_t CDOTC_MAX_PARALLEL_CORE_NUM = 48;
 
-void CdotcKernelDo(
+aclError CdotcKernelDo(
     GM_ADDR x, GM_ADDR y, GM_ADDR result, GM_ADDR workSpace, uint32_t numBlocks, const CdotcTilingData& tiling,
     void* stream);

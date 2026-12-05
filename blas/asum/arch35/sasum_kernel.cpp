@@ -114,7 +114,6 @@ __aicore__ inline void SasumAIV::Init(TPipe* pipe, GM_ADDR inDevice, GM_ADDR out
     pipe_->InitBuffer(inQueue, BUFFER_NUM, maxDataCount * sizeof(float));
     // outQueue: ReduceSum produces a scalar, but MTE requires at least 32B for transfer.
     pipe_->InitBuffer(outQueue, BUFFER_NUM, UB_BYTENUM_PER_BLOCK);
-
 }
 
 __aicore__ inline void SasumAIV::Process()
@@ -367,6 +366,9 @@ aclblasStatus_t sasum_kernel_do(
     GM_ADDR inGM, GM_ADDR outGM, GM_ADDR workSpace, const SasumTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     auto aclStream = static_cast<aclrtStream>(stream);
+    // issue #1781: 预清线程历史残留错误后发射，发射失败不再静默成功（对齐 sdot/sswap
+    // kernel_do 口径）；partial 发射失败不再触发 reduce 阶段（对齐 ctbmv #1181 口径）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 
     if (tiling.incx == 1) {
         // 结果清零必须在 kernel 下发前于 host 侧完成：AIV 多 block 各自对同一 outGM
@@ -377,6 +379,9 @@ aclblasStatus_t sasum_kernel_do(
             return ACLBLAS_STATUS_INTERNAL_ERROR;
         }
         sasum_aiv_kernel<<<numBlocks, nullptr, aclStream>>>(inGM, outGM, tiling);
+        if (aclrtGetLastError(ACL_RT_THREAD_LEVEL) != ACL_SUCCESS) {
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
         return ACLBLAS_STATUS_SUCCESS;
     }
     size_t workspaceBytes = static_cast<size_t>(tiling.useCoreNum) * sizeof(float);
@@ -385,6 +390,12 @@ aclblasStatus_t sasum_kernel_do(
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
     sasum_simt_kernel<<<numBlocks, nullptr, aclStream>>>(inGM, workSpace, tiling);
+    if (aclrtGetLastError(ACL_RT_THREAD_LEVEL) != ACL_SUCCESS) {
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     sasum_reduce_kernel<<<1, nullptr, aclStream>>>(workSpace, outGM, tiling.useCoreNum);
+    if (aclrtGetLastError(ACL_RT_THREAD_LEVEL) != ACL_SUCCESS) {
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }

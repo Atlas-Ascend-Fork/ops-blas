@@ -110,8 +110,8 @@ aclblasStatus_t LaunchSgeamKernel(
 
     // Calculate tiling
     SgeamTilingData tiling = CalSgeamTilingData(
-        transa, transb, static_cast<uint32_t>(m), static_cast<uint32_t>(n), alphaVal, betaVal, static_cast<uint32_t>(lda),
-        static_cast<uint32_t>(ldb), static_cast<uint32_t>(ldc), aivCoreNum);
+        transa, transb, static_cast<uint32_t>(m), static_cast<uint32_t>(n), alphaVal, betaVal,
+        static_cast<uint32_t>(lda), static_cast<uint32_t>(ldb), static_cast<uint32_t>(ldc), aivCoreNum);
 
     // Calculate total blocks
     uint32_t numBlocks = tiling.colBlocks * tiling.mBlocks;
@@ -131,9 +131,11 @@ aclblasStatus_t LaunchSgeamKernel(
     GM_ADDR gmB = (B != nullptr) ? reinterpret_cast<GM_ADDR>(const_cast<float*>(B)) : gmC;
 
     // Launch kernel
-    sgeam_kernel_do(gmA, gmB, gmC, tiling, numBlocks, handle->stream);
-    if (aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL) != ACL_SUCCESS) {
-        OP_LOGE("aclblasSgeam", "kernel launch failed");
+    // issue #1783: kernel_do 内部已预清线程残留错误并返回本次发射状态，
+    // host 直接判发射状态，不再用 PeekAtLastError（不消费、会读到历史残留）
+    const aclError launchErr = sgeam_kernel_do(gmA, gmB, gmC, tiling, numBlocks, handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasSgeam", "kernel launch failed, ACL error %d.", static_cast<int>(launchErr));
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
 

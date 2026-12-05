@@ -27,7 +27,7 @@
 #include "common/helper/host_utils.h"
 #include "common/helper/kernel_constant.h"
 
-void dotex_kernel_do(
+aclError dotex_kernel_do(
     uint8_t* x, uint8_t* y, uint8_t* result, const DotexTilingData& tilingData, uint8_t* workSpace, uint32_t numBlocks,
     void* stream);
 
@@ -150,9 +150,13 @@ static aclblasStatus_t LaunchDotexKernel(
     }
     uint8_t* workspaceDevice = reinterpret_cast<uint8_t*>(GetEffectiveWorkspace(h));
 
-    dotex_kernel_do(
+    const aclError launchErr = dotex_kernel_do(
         const_cast<uint8_t*>(static_cast<const uint8_t*>(x)), const_cast<uint8_t*>(static_cast<const uint8_t*>(y)),
         static_cast<uint8_t*>(result), tilingData, workspaceDevice, tilingData.useCoreNum, h->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasDotEx", "dotex_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }

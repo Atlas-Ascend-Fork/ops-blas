@@ -11,9 +11,10 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "isamax_tiling_data.h"
 
 #define GM_ADDR uint8_t*
 
-void isamax_kernel_do(
+aclError isamax_kernel_do(
     GM_ADDR x, GM_ADDR result, GM_ADDR workSpace, const IsamaxTilingData& tiling, uint32_t numBlocks, void* stream);
