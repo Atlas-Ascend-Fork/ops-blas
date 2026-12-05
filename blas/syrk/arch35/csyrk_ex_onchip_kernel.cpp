@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 #include "common/helper/devkit_version_compat.h"
+#include "acl/acl.h"
 #if ASC_DEVKIT_GE_9_1
 #include "gemm/arch35/cgemm_kernel_common.h"
 
@@ -86,8 +87,7 @@ __aicore__ inline void CopyNdToL1(
 
 template <bool TransLeft>
 __aicore__ inline void LoadSyrkL1Panel(
-    GM_ADDR packed, uint32_t planeBytes, uint32_t ld, const SyrkTile& s, uint32_t kStart, uint32_t kLen,
-    uint32_t stage)
+    GM_ADDR packed, uint32_t planeBytes, uint32_t ld, const SyrkTile& s, uint32_t kStart, uint32_t kLen, uint32_t stage)
 {
     constexpr uint32_t ELEMS = TILE * PANEL_K;
     constexpr uint32_t PBYTES = ELEMS * sizeof(float);
@@ -435,9 +435,12 @@ extern "C" __global__ __aicore__ void csyrk_ex_onchip_kernel(
 
 } // namespace csyrk_ex_onchip
 
-void CsyrkExOnchip(
+// issue #1788: 发射前预清线程残留错误并返回本次发射状态，host 据此判别
+aclError CsyrkExOnchip(
     uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR c, GM_ADDR packed, const CgemmOnchipTilingData& t, bool upper)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_onchip::csyrk_ex_onchip_kernel<<<blocks, nullptr, stream>>>(a, c, packed, t, upper);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 #endif

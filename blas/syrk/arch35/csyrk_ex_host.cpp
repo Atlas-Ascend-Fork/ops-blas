@@ -38,7 +38,7 @@
 #include "common/helper/kernel_constant.h"
 #include "ssyrk_tiling_data.h"
 
-void CsyrkExOnchip(uint32_t, void*, uint8_t*, uint8_t*, uint8_t*, const CgemmOnchipTilingData&, bool);
+aclError CsyrkExOnchip(uint32_t, void*, uint8_t*, uint8_t*, uint8_t*, const CgemmOnchipTilingData&, bool);
 
 namespace {
 
@@ -74,14 +74,12 @@ aclblasStatus_t ValidateCsyrkExParams(
     }
     CHECK_RET(n >= 0, OP_LOGE(OP_TAG, "n must be >= 0, got %d", n); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(k >= 0, OP_LOGE(OP_TAG, "k must be >= 0, got %d", k); return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        uplo == ACLBLAS_UPPER || uplo == ACLBLAS_LOWER,
-        OP_LOGE(OP_TAG, "uplo must be UPPER or LOWER, got %d", static_cast<int>(uplo));
-        return ACLBLAS_STATUS_INVALID_ENUM);
-    CHECK_RET(
-        trans == ACLBLAS_OP_N || trans == ACLBLAS_OP_T || trans == ACLBLAS_OP_C,
-        OP_LOGE(OP_TAG, "trans must be OP_N/OP_T/OP_C, got %d", static_cast<int>(trans));
-        return ACLBLAS_STATUS_INVALID_ENUM);
+    CHECK_RET(uplo == ACLBLAS_UPPER || uplo == ACLBLAS_LOWER,
+              OP_LOGE(OP_TAG, "uplo must be UPPER or LOWER, got %d", static_cast<int>(uplo));
+              return ACLBLAS_STATUS_INVALID_ENUM);
+    CHECK_RET(trans == ACLBLAS_OP_N || trans == ACLBLAS_OP_T || trans == ACLBLAS_OP_C,
+              OP_LOGE(OP_TAG, "trans must be OP_N/OP_T/OP_C, got %d", static_cast<int>(trans));
+              return ACLBLAS_STATUS_INVALID_ENUM);
     const int minLda = std::max(1, (trans == ACLBLAS_OP_N) ? n : k);
     CHECK_RET(lda >= minLda, OP_LOGE(OP_TAG, "lda=%d < minLda=%d", lda, minLda); return ACLBLAS_STATUS_INVALID_VALUE);
     const int minLdc = std::max(1, n);
@@ -197,7 +195,12 @@ aclblasStatus_t LaunchCsyrkExBetaOnly(
     betaTiling.isBetaZero = (hBeta.real == 0.0f && hBeta.imag == 0.0f) ? 1U : 0U;
     betaTiling.betaReal = hBeta.real;
     betaTiling.betaImag = hBeta.imag;
-    csyrk_ex_beta_scale_kernel_do(reinterpret_cast<GM_ADDR>(C), betaTiling, blocks, h->stream);
+    const aclError launchErr =
+        csyrk_ex_beta_scale_kernel_do(reinterpret_cast<GM_ADDR>(C), betaTiling, blocks, h->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "csyrk_ex_beta_scale_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -206,8 +209,8 @@ aclblasStatus_t LaunchCsyrkExOnchip(
     aclblasComplex* C, uint32_t aivCoreNum, uint32_t aicCoreNum)
 {
     const uint32_t side = CeilDiv<uint32_t>(n, CGEMM_FUSED_TILE);
-    CgemmOnchipTilingData data{
-        n, n, k, lda, lda, ldc, static_cast<uint8_t>(!isTransN), static_cast<uint8_t>(isTransN), 0U, 0U};
+    CgemmOnchipTilingData data{n,  n, k, lda, lda, ldc, static_cast<uint8_t>(!isTransN), static_cast<uint8_t>(isTransN),
+                               0U, 0U};
     const size_t inPlane = (static_cast<size_t>(n) * k + 127U) / 128U * 128U;
     aclblasStatus_t st = EnsureDefaultWorkspace(h, 3U * inPlane * sizeof(float) + 511U);
     if (st != ACLBLAS_STATUS_SUCCESS) {
@@ -219,13 +222,22 @@ aclblasStatus_t LaunchCsyrkExOnchip(
         const uint32_t totalElems = n * k;
         const uint32_t packBlocks =
             std::max<uint32_t>(std::min<uint32_t>(CeilDiv<uint32_t>(totalElems, 256U), aivCoreNum), 1U);
-        csyrk_ex_pack_onchip_kernel_do(
+        const aclError packErr = csyrk_ex_pack_onchip_kernel_do(
             reinterpret_cast<GM_ADDR>(const_cast<void*>(A)), packed, totalElems, static_cast<uint32_t>(inPlane),
             packBlocks, h->stream);
+        if (packErr != ACL_SUCCESS) {
+            OP_LOGE(OP_TAG, "csyrk_ex_pack_onchip_kernel_do launch failed: %d", static_cast<int>(packErr));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
     }
-    CsyrkExOnchip(
+    // issue #1788: onchip MIX 发射失败不返回假成功
+    const aclError onchipErr = CsyrkExOnchip(
         std::min<uint32_t>(aicCoreNum, side * (side + 1U) / 2U), h->stream,
         reinterpret_cast<uint8_t*>(const_cast<void*>(A)), reinterpret_cast<uint8_t*>(C), packed, data, isUpper);
+    if (onchipErr != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "CsyrkExOnchip launch failed: %d", static_cast<int>(onchipErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -236,8 +248,7 @@ aclblasStatus_t LaunchCsyrkExDirect(
     const uint32_t rowLanes = (isTransN && n >= 32U) ? 4U : 1U;
     const uint32_t G = CeilDiv<uint32_t>(n, rowLanes);
     const uint32_t totalWarps = (G * (G + 1U) / 2U) * rowLanes;
-    const uint32_t blocks =
-        std::max<uint32_t>(std::min<uint32_t>(CeilDiv<uint32_t>(totalWarps, 16U), aivCoreNum), 1U);
+    const uint32_t blocks = std::max<uint32_t>(std::min<uint32_t>(CeilDiv<uint32_t>(totalWarps, 16U), aivCoreNum), 1U);
     CsyrkExDirectTilingData directTiling{};
     directTiling.n = n;
     directTiling.k = k;
@@ -250,12 +261,19 @@ aclblasStatus_t LaunchCsyrkExDirect(
     directTiling.alphaImag = hAlpha.imag;
     directTiling.betaReal = hBeta.real;
     directTiling.betaImag = hBeta.imag;
-    csyrk_ex_direct_kernel_do(
+    const aclError launchErr = csyrk_ex_direct_kernel_do(
         reinterpret_cast<GM_ADDR>(const_cast<void*>(A)), reinterpret_cast<GM_ADDR>(C), directTiling, blocks, h->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "csyrk_ex_direct_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
-void LaunchCsyrkExDeinterleave(
+// issue #1788: 返回发射状态；int8/hf32/fp32 分支为 csyrk_ex 自有 kernel_do（内含预清），
+// csyrk_deinterleave_kernel_do 与 csyrk 算子共享（签名归 #1789 分批整改），此处调用点
+// 做同型预清+判别；发射失败由上游 CubePipeline 中断后续阶段
+aclblasStatus_t LaunchCsyrkExDeinterleave(
     const void* A, uint8_t* dAr, uint8_t* dAi, uint8_t* dArLow, uint8_t* dAiLow, uint32_t arRows, uint32_t arCols,
     uint32_t lda, uint32_t arLdc, bool isInt8, bool useHf32Compensated, uint32_t aivCoreNum, aclrtStream stream)
 {
@@ -268,33 +286,43 @@ void LaunchCsyrkExDeinterleave(
     deintTiling.colsPerCore = CeilDiv<uint32_t>(arCols, deintBlocks);
     auto* src = reinterpret_cast<GM_ADDR>(const_cast<void*>(A));
     if (isInt8) {
-        csyrk_ex_deinterleave_int8_kernel_do(src, dAr, dAi, deintTiling, deintBlocks, stream);
+        const aclError launchErr =
+            csyrk_ex_deinterleave_int8_kernel_do(src, dAr, dAi, deintTiling, deintBlocks, stream);
+        if (launchErr != ACL_SUCCESS) {
+            OP_LOGE(OP_TAG, "csyrk_ex_deinterleave_int8_kernel_do launch failed: %d", static_cast<int>(launchErr));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
     } else if (useHf32Compensated) {
-        csyrk_ex_deinterleave_hf32_kernel_do(src, dAr, dAi, dArLow, dAiLow, deintTiling, deintBlocks, stream);
+        const aclError launchErr =
+            csyrk_ex_deinterleave_hf32_kernel_do(src, dAr, dAi, dArLow, dAiLow, deintTiling, deintBlocks, stream);
+        if (launchErr != ACL_SUCCESS) {
+            OP_LOGE(OP_TAG, "csyrk_ex_deinterleave_hf32_kernel_do launch failed: %d", static_cast<int>(launchErr));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
     } else if (arRows < 256U) {
+        (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
         csyrk_deinterleave_kernel_do(src, dAr, dAi, deintTiling, deintBlocks, stream);
+        const aclError launchErr = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+        if (launchErr != ACL_SUCCESS) {
+            OP_LOGE(OP_TAG, "csyrk_deinterleave_kernel_do launch failed: %d", static_cast<int>(launchErr));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
     } else {
-        csyrk_ex_deinterleave_fp32_kernel_do(src, dAr, dAi, deintTiling, deintBlocks, stream);
+        const aclError launchErr =
+            csyrk_ex_deinterleave_fp32_kernel_do(src, dAr, dAi, deintTiling, deintBlocks, stream);
+        if (launchErr != ACL_SUCCESS) {
+            OP_LOGE(OP_TAG, "csyrk_ex_deinterleave_fp32_kernel_do launch failed: %d", static_cast<int>(launchErr));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
     }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
-void LaunchCsyrkExCombine(
-    uint8_t* dAr, uint8_t* dAi, uint8_t* dTemp, aclblasComplex* C, aclblasFillMode_t uplo, uint32_t n, uint32_t k,
-    uint32_t arLdc, uint32_t ldc, bool isTransN, const aclblasComplex& hAlpha, const aclblasComplex& hBeta,
-    uint32_t aivCoreNum, aclrtStream stream)
+// issue #1788: combine 通用路径 tiling 构造（从 LaunchCsyrkExCombine 拆出，控制单函数规模）
+CsyrkCombineTilingData BuildCsyrkExCombineTiling(
+    uint32_t n, uint32_t k, uint32_t arLdc, uint32_t ldc, bool isTransN, aclblasFillMode_t uplo, uint32_t usedAiv,
+    bool isFast, bool useDirectDiag, const aclblasComplex& hAlpha, const aclblasComplex& hBeta)
 {
-    const bool isUpper = (uplo == ACLBLAS_UPPER);
-    const bool isFast = (hAlpha.real == 1.0f && hAlpha.imag == 0.0f && hBeta.real == 0.0f && hBeta.imag == 0.0f);
-    const bool useDirectDiag = (k > 2048U);
-    if (isFast && !useDirectDiag && n >= 128U) {
-        const uint32_t simdBlocks = std::max<uint32_t>(std::min<uint32_t>(n, aivCoreNum), 1U);
-        csyrk_ex_combine_simd_kernel_do(
-            dTemp, reinterpret_cast<GM_ADDR>(C), n, ldc, isUpper ? 1U : 0U, simdBlocks, stream);
-        return;
-    }
-    uint32_t usedAiv = std::max<uint32_t>(
-        (n <= 640U) ? std::min<uint32_t>(CeilDiv<uint32_t>(n, 16U), aivCoreNum) : std::min<uint32_t>(n, aivCoreNum),
-        1U);
     CsyrkCombineTilingData combineTiling{};
     combineTiling.n = n;
     combineTiling.ldc = ldc;
@@ -311,16 +339,59 @@ void LaunchCsyrkExCombine(
     combineTiling.isBetaZero = (hBeta.real == 0.0f && hBeta.imag == 0.0f) ? 1U : 0U;
     combineTiling.isFastCfg = isFast ? 1U : 0U;
     combineTiling.useDirectDiag = useDirectDiag ? 1U : 0U;
-    if (isFast && n <= 256U && !useDirectDiag) {
-        combineTiling.useSimt = 1U;
-        usedAiv = std::max<uint32_t>(std::min<uint32_t>(CeilDiv<uint32_t>(n, 4U), aivCoreNum), 1U);
-        combineTiling.rowsPerCore = CeilDiv<uint32_t>(n, usedAiv);
-        uint32_t workPerCore = CeilDiv<uint32_t>(n, usedAiv) * n;
-        combineTiling.simtThreads = CeilAlign<uint32_t>(std::min<uint32_t>(workPerCore, SIMT_MAX_THREAD_NUM), 128U);
-        csyrk_combine_simt_kernel_do(dAr, dAi, dTemp, reinterpret_cast<GM_ADDR>(C), combineTiling, usedAiv, stream);
-        return;
+    return combineTiling;
+}
+
+// issue #1788: 返回发射状态；simd 分支为 csyrk_ex 自有 kernel_do（内含预清），
+// csyrk_combine_simt_kernel_do / csyrk_combine_kernel_do 与 csyrk 算子共享（签名归
+// #1789 分批整改），此处调用点做同型预清+判别
+aclblasStatus_t LaunchCsyrkExCombine(
+    uint8_t* dAr, uint8_t* dAi, uint8_t* dTemp, aclblasComplex* C, aclblasFillMode_t uplo, uint32_t n, uint32_t k,
+    uint32_t arLdc, uint32_t ldc, bool isTransN, const aclblasComplex& hAlpha, const aclblasComplex& hBeta,
+    uint32_t aivCoreNum, aclrtStream stream)
+{
+    const bool isUpper = (uplo == ACLBLAS_UPPER);
+    const bool isFast = (hAlpha.real == 1.0f && hAlpha.imag == 0.0f && hBeta.real == 0.0f && hBeta.imag == 0.0f);
+    const bool useDirectDiag = (k > 2048U);
+    if (isFast && !useDirectDiag && n >= 128U) {
+        const uint32_t simdBlocks = std::max<uint32_t>(std::min<uint32_t>(n, aivCoreNum), 1U);
+        const aclError launchErr = csyrk_ex_combine_simd_kernel_do(
+            dTemp, reinterpret_cast<GM_ADDR>(C), n, ldc, isUpper ? 1U : 0U, simdBlocks, stream);
+        if (launchErr != ACL_SUCCESS) {
+            OP_LOGE(OP_TAG, "csyrk_ex_combine_simd_kernel_do launch failed: %d", static_cast<int>(launchErr));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
+        return ACLBLAS_STATUS_SUCCESS;
     }
+    uint32_t usedAiv = std::max<uint32_t>(
+        (n <= 640U) ? std::min<uint32_t>(CeilDiv<uint32_t>(n, 16U), aivCoreNum) : std::min<uint32_t>(n, aivCoreNum),
+        1U);
+    const CsyrkCombineTilingData combineTiling =
+        BuildCsyrkExCombineTiling(n, k, arLdc, ldc, isTransN, uplo, usedAiv, isFast, useDirectDiag, hAlpha, hBeta);
+    if (isFast && n <= 256U && !useDirectDiag) {
+        usedAiv = std::max<uint32_t>(std::min<uint32_t>(CeilDiv<uint32_t>(n, 4U), aivCoreNum), 1U);
+        CsyrkCombineTilingData simtTiling = combineTiling;
+        simtTiling.useSimt = 1U;
+        simtTiling.rowsPerCore = CeilDiv<uint32_t>(n, usedAiv);
+        uint32_t workPerCore = CeilDiv<uint32_t>(n, usedAiv) * n;
+        simtTiling.simtThreads = CeilAlign<uint32_t>(std::min<uint32_t>(workPerCore, SIMT_MAX_THREAD_NUM), 128U);
+        (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+        csyrk_combine_simt_kernel_do(dAr, dAi, dTemp, reinterpret_cast<GM_ADDR>(C), simtTiling, usedAiv, stream);
+        const aclError launchErr = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+        if (launchErr != ACL_SUCCESS) {
+            OP_LOGE(OP_TAG, "csyrk_combine_simt_kernel_do launch failed: %d", static_cast<int>(launchErr));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
+        return ACLBLAS_STATUS_SUCCESS;
+    }
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_combine_kernel_do(dAr, dAi, dTemp, reinterpret_cast<GM_ADDR>(C), combineTiling, usedAiv, stream);
+    const aclError launchErr = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "csyrk_combine_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 bool IsFastAlphaBeta(const aclblasComplex& hAlpha, const aclblasComplex& hBeta)
@@ -339,10 +410,7 @@ bool CanUseCsyrkExOnchip(
     return n >= 128U && n <= 256U && k <= 128U && lda == arRows && ldc <= 16384U;
 }
 
-bool CanUseCsyrkExDirect(uint32_t n, uint32_t k)
-{
-    return (n <= 64U && k <= 128U) || (n <= 32U && k <= 256U);
-}
+bool CanUseCsyrkExDirect(uint32_t n, uint32_t k) { return (n <= 64U && k <= 128U) || (n <= 32U && k <= 256U); }
 
 aclblasStatus_t AllocateCsyrkExCubeWorkspace(
     _aclblas_handle* h, uint32_t arLdc, uint32_t arCols, uint32_t n, uint32_t tempLdc, bool useHf32Compensated,
@@ -394,13 +462,27 @@ aclblasStatus_t LaunchCsyrkExCubePipeline(
     uint8_t* dAiLow = useHf32Compensated ? (dArLow + arBytes) : nullptr;
     uint8_t* dTemp = useHf32Compensated ? (dAiLow + arBytes) : (dAi + arBytes);
 
-    LaunchCsyrkExDeinterleave(
+    // issue #1788: 逐段判别发射状态，partial 失败不触发消费其结果的后续阶段
+    const aclblasStatus_t deintStatus = LaunchCsyrkExDeinterleave(
         A, dAr, dAi, dArLow, dAiLow, arRows, arCols, lda, arLdc, isInt8, useHf32Compensated, aivCoreNum, h->stream);
+    if (deintStatus != ACLBLAS_STATUS_SUCCESS) {
+        return deintStatus;
+    }
     const uint8_t triMode = (uplo == ACLBLAS_UPPER) ? 1U : 2U;
     CsyrkCubeTilingData cubeTiling =
         BuildCubeTiling(usedAic, n, k, arLdc, static_cast<uint8_t>(isTransN ? 1U : 0U), triMode, hf32Flag);
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_cube_kernel_do(dAr, dAi, dTemp, cubeTiling, usedAic, h->stream, dArLow, dAiLow);
-    LaunchCsyrkExCombine(dAr, dAi, dTemp, C, uplo, n, k, arLdc, ldc, isTransN, hAlpha, hBeta, aivCoreNum, h->stream);
+    const aclError cubeErr = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    if (cubeErr != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "csyrk_cube_kernel_do launch failed: %d", static_cast<int>(cubeErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    const aclblasStatus_t combineStatus = LaunchCsyrkExCombine(
+        dAr, dAi, dTemp, C, uplo, n, k, arLdc, ldc, isTransN, hAlpha, hBeta, aivCoreNum, h->stream);
+    if (combineStatus != ACLBLAS_STATUS_SUCCESS) {
+        return combineStatus;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 

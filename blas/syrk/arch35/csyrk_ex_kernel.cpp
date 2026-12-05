@@ -17,6 +17,7 @@
  */
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
 #define KERNEL_UTILS_LITE
@@ -125,8 +126,8 @@ __simt_callee__ __aicore__ __attribute__((always_inline)) void CsyrkExTriBlockRo
 
 template <bool IsInt8>
 __simt_callee__ __aicore__ __attribute__((always_inline)) void CsyrkExDirectDot(
-    __gm__ const uint8_t* aRaw, uint32_t row, uint32_t col, uint32_t k, uint32_t lda, uint32_t isTransN,
-    uint32_t lane, uint32_t rowLanes, uint32_t kLanes, float& sumR, float& sumI)
+    __gm__ const uint8_t* aRaw, uint32_t row, uint32_t col, uint32_t k, uint32_t lda, uint32_t isTransN, uint32_t lane,
+    uint32_t rowLanes, uint32_t kLanes, float& sumR, float& sumI)
 {
     __gm__ const ShortComplex* aVec = reinterpret_cast<__gm__ const ShortComplex*>(aRaw);
     __gm__ const int8_t* aI8 = reinterpret_cast<__gm__ const int8_t*>(aRaw);
@@ -304,35 +305,46 @@ extern "C" __global__ __aicore__ void csyrk_ex_beta_scale_kernel(GM_ADDR c, cons
         tiling.isBetaZero, tiling.betaReal, tiling.betaImag, GetBlockIdx(), blockNum);
 }
 
-void csyrk_ex_deinterleave_int8_kernel_do(
+// issue #1788: kernel_do 发射前预清线程历史残留错误并返回本次发射状态，host 据此判别
+aclError csyrk_ex_deinterleave_int8_kernel_do(
     GM_ADDR a, GM_ADDR ar, GM_ADDR ai, const CsyrkDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_deinterleave_int8_kernel<<<numBlocks, nullptr, stream>>>(a, ar, ai, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void csyrk_ex_deinterleave_fp32_kernel_do(
+aclError csyrk_ex_deinterleave_fp32_kernel_do(
     GM_ADDR a, GM_ADDR ar, GM_ADDR ai, const CsyrkDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_deinterleave_fp32_kernel<<<numBlocks, nullptr, stream>>>(a, ar, ai, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void csyrk_ex_deinterleave_hf32_kernel_do(
+aclError csyrk_ex_deinterleave_hf32_kernel_do(
     GM_ADDR a, GM_ADDR ar, GM_ADDR ai, GM_ADDR arLow, GM_ADDR aiLow, const CsyrkDeinterleaveTilingData& tiling,
     uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_deinterleave_hf32_kernel<<<numBlocks, nullptr, stream>>>(a, ar, ai, arLow, aiLow, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void csyrk_ex_direct_kernel_do(
+aclError csyrk_ex_direct_kernel_do(
     GM_ADDR a, GM_ADDR c, const CsyrkExDirectTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_direct_kernel<<<numBlocks, nullptr, stream>>>(a, c, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void csyrk_ex_beta_scale_kernel_do(
+aclError csyrk_ex_beta_scale_kernel_do(
     GM_ADDR c, const CsyrkExBetaScaleTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_beta_scale_kernel<<<numBlocks, nullptr, stream>>>(c, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
 namespace csyrk_ex_simd {
@@ -396,10 +408,12 @@ extern "C" __global__ __aicore__ void csyrk_ex_combine_simd_kernel(
     }
 }
 
-void csyrk_ex_combine_simd_kernel_do(
+aclError csyrk_ex_combine_simd_kernel_do(
     GM_ADDR temp, GM_ADDR c, uint32_t n, uint32_t ldc, uint32_t isUpper, uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_combine_simd_kernel<<<numBlocks, nullptr, stream>>>(temp, c, n, ldc, isUpper);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
 __simt_vf__ __aicore__ LAUNCH_BOUND(256) inline void csyrk_ex_pack_onchip_vf(
@@ -427,8 +441,10 @@ extern "C" __global__ __aicore__ void csyrk_ex_pack_onchip_kernel(
         total, plane, GetBlockIdx(), blockNum);
 }
 
-void csyrk_ex_pack_onchip_kernel_do(
+aclError csyrk_ex_pack_onchip_kernel_do(
     GM_ADDR a, GM_ADDR packed, uint32_t total, uint32_t plane, uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_pack_onchip_kernel<<<numBlocks, nullptr, stream>>>(a, packed, total, plane);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
