@@ -152,6 +152,13 @@ if(DEFINED TEST_NAMES AND NOT "${TEST_NAMES}" STREQUAL "")
         if("cgemm" IN_LIST TEST_NAMES AND _src_file MATCHES "/gemm_ex/arch22/")
             set(_keep_src TRUE)
         endif()
+        # A2/A3 Cgemm3m uses the existing SgemmEx, strided-batched GEMM and accumulation kernels.
+        if("cgemm3m" IN_LIST TEST_NAMES AND
+           (_src_file MATCHES "/(gemm_ex|scal)/arch22/" OR
+            _src_file MATCHES "/gemm_strided_batched/arch22/gemm_strided_batched_(host|kernel)[.]cpp$" OR
+            _src_file MATCHES "/gemm/arch22/cgemm_kernel[.]cpp$"))
+            set(_keep_src TRUE)
+        endif()
         get_filename_component(_src_name "${_src_file}" NAME)
         foreach(_test_name ${TEST_NAMES})
             if(_src_file MATCHES "/${_test_name}/")

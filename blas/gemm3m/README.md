@@ -2,7 +2,7 @@
 
 ## 算子概述
 
-3M 方法矩阵乘法算子（gemm3m）在一次 Kernel 调用内，将合并输入中的三组 FP32 实数矩阵乘积累加到单个 FP32 矩阵 C，并叠加 beta*C。它直接实现下方给出的三组实数 GEMM 公式；本接口不接收复数矩阵，也不返回复数矩阵的实部和虚部。若将它用于复数 3M 流程，调用方需负责构造各实数输入并重组所需输出。所有矩阵均为 FP32（float）、列主序。
+`aclblasSgemm3m` 在一次 Kernel 调用内，将合并输入中的三组 FP32 实数矩阵乘积累加到单个 FP32 矩阵 C，并叠加 beta*C。它直接实现下方给出的三组实数 GEMM 公式；本接口不接收复数矩阵，也不返回复数矩阵的实部和虚部。若将它用于复数 3M 流程，调用方需负责构造各实数输入并重组所需输出。所有矩阵均为 FP32（float）、列主序。
 
 数学表达式：
 
@@ -17,8 +17,18 @@ C = alpha * (op(A1)*op(B1) + op(A2)*op(B2) + op(A3)*op(B3)) + beta * C
 | 接口名 | 功能简述 |
 |--------|---------|
 | aclblasSgemm3m | 单精度（FP32）3M 方法矩阵乘法，计算三组实数 GEMM 的加权和 |
+| aclblasCgemm3m | 单精度复数（COMPLEX64）通用矩阵乘法，采用三次实数矩阵乘法 |
 
 ## 算子执行接口
+
+### aclblasCgemm3m（Atlas A2/A3）
+
+Atlas A2/A3（arch22）支持 `aclblasCgemm3m`。矩阵 A、B、C 为列主序 COMPLEX64，计算
+`C = alpha * op(A) * op(B) + beta * C`，支持 N/T/C 的九种组合。非法转置枚举返回
+`ACLBLAS_STATUS_INVALID_ENUM`。
+
+函数原型见 [aclblasCgemm3m 接口说明](../gemm/README.md#aclblascgemm3m)，精度与性能自验口径见
+[Atlas A2/A3 自验说明](../../test/gemm3m/cgemm3m/arch22/README.md)。
 
 ### aclblasSgemm3m
 
