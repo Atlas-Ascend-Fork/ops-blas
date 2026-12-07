@@ -417,7 +417,8 @@ CMAKE_OPTIONS=(
 if [ -z "${ASC_DIR}" ]; then
     for p in "${ASCEND_HOME}/lib64/cmake" "${ASCEND_HOME}/compiler/latest/lib64/cmake" \
              "${ASCEND_HOME}/ascendc/lib64/cmake"; do
-        if [ -f "${p}/ASC/ASCConfig.cmake" ] || [ -f "${p}/ASC/asc-config.cmake" ]; then
+        if [ -f "${p}/ASC/ASCConfig.cmake" ] || [ -f "${p}/ASC/asc-config.cmake" ] ||
+           [ -f "${p}/ASCConfig.cmake" ] || [ -f "${p}/asc-config.cmake" ]; then
             CMAKE_OPTIONS+=("-DCMAKE_PREFIX_PATH=${p}")
             break
         fi
