@@ -19,8 +19,8 @@ n × 步长组合的测试性等价重复（同一 (n,incx,incy) 不同随机填
      保留每组首行。同参数对 copy 类算子的执行路径唯一，跨组完全重复
      （如 TC_PF 大 n 与 TC_SQ 平方数组重叠）同样删除，(n,incx,incy) 组合
      覆盖数不变（验证：1200 行 887 组合 → 927 行 887 组合）；
-  2. TC_EX 内部对同一 (n,incx,incy) 仅保留 1 种 x_fill（RANDOM_NORM_5_5
-     与 VALUE_* 对纯 copy 的执行路径等价，保留首见）；
+  2. TC_EX 内部对同一 (n,incx,incy,x_align_offset,y_align_offset) 仅保留 1 种 x_fill
+     （RANDOM_NORM_5_5 与 VALUE_* 对纯 copy 且地址偏移相同时执行路径等价，保留首见）；
   3. 负例（expect_result 非 SUCCESS / TC_ED 组）永不删除，且不参与
      正例去重集合；
      边界小 n（<=4）的删除仅限与其他行参数完全一致时（规则 1）。
@@ -80,10 +80,18 @@ def main():
         m = {header[i]: row[i] for i in range(min(len(header), len(row)))}
         name = m["case_name"]
         n = int(m["n"]) if m.get("n", "").lstrip("-").isdigit() else -1
-        combo = (m["n"], m["incx"], m["incy"])
-        exact = combo + (m.get("x_fill", ""), m.get("y_fill", ""),
-                         m.get("x_align_offset", ""), m.get("y_align_offset", ""),
-                         m.get("expect_result", ""))
+        combo = (
+            m["n"],
+            m["incx"],
+            m["incy"],
+            m.get("x_align_offset", ""),
+            m.get("y_align_offset", ""),
+        )
+        exact = combo + (
+            m.get("x_fill", ""),
+            m.get("y_fill", ""),
+            m.get("expect_result", ""),
+        )
 
         neg = (er is not None and is_negative(m)) or name.startswith(NEG_PREFIX)
         edge = 0 <= n <= EDGE_KEEP_N

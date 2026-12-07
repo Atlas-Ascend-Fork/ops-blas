@@ -32,8 +32,8 @@ HEADER = [
 ]
 
 
-def row(name, *, n=32, expect="SUCCESS", fill="RANDOM_NORM_5_5", seed=1):
-    return [name, str(n), "1", "1", fill, "ZERO", "0", "0", expect, str(seed)]
+def row(name, *, n=32, expect="SUCCESS", fill="RANDOM_NORM_5_5", seed=1, x_align=0, y_align=0):
+    return [name, str(n), "1", "1", fill, "ZERO", str(x_align), str(y_align), expect, str(seed)]
 
 
 def negative_fixtures():
@@ -98,6 +98,24 @@ def positive_fixtures():
             [0, 1],
         ),
         ("other-group-exact", [row("TC_PF_001"), row("TC_PF_002", seed=2)], [0]),
+        (
+            "positive-different-x-align",
+            [row("TC_EX_001"), row("TC_EX_002", fill="VALUE_5", x_align=3)],
+            [0, 1],
+        ),
+        (
+            "positive-different-y-align",
+            [row("TC_EX_001"), row("TC_EX_002", fill="VALUE_5", y_align=1)],
+            [0, 1],
+        ),
+        (
+            "positive-same-align-equiv",
+            [
+                row("TC_EX_001", x_align=3, y_align=1),
+                row("TC_EX_002", fill="VALUE_5", x_align=3, y_align=1),
+            ],
+            [0],
+        ),
     ]
 
 
