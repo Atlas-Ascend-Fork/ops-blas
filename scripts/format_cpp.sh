@@ -63,7 +63,10 @@ if ! find "$FORMAT_DIR" "${FIND_EXPR[@]}" \
     echo "Error: file traversal failed; refusing to format a partial tree." >&2
     exit 1
 fi
-mapfile -d '' FILES < "$FILE_LIST_FILE"
+FILES=()
+while IFS= read -r -d '' file_path; do
+    FILES+=("$file_path")
+done < "$FILE_LIST_FILE"
 
 TOTAL="${#FILES[@]}"
 echo "Found $TOTAL files to format."
