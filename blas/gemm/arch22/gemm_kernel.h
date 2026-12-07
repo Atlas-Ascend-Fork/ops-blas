@@ -15,17 +15,20 @@
 struct GemmArch22Tiling {
     int32_t m, n, k;
     int32_t computeK;
+    int32_t gridRows, gridCols;
+    int32_t splitDepth, parts;
+    uint64_t partialStride;
     int32_t pm, pn, pk;
     int32_t mBase, nBase, kBase;
     int32_t firstK;
-    int32_t rawPack;
     int32_t lda, ldb, ldc;
     int32_t transA, transB;
     float alpha, beta;
     uint32_t cubeBlocks;
     uint64_t packAOffset, packBOffset, productOffset, accumOffset;
 };
-void sgemm_arch22_pack_do(uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR workspace, const GemmArch22Tiling& tiling);
+void sgemm_arch22_pack_do(
+    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR workspace, const GemmArch22Tiling& tiling);
 void sgemm_arch22_matmul_rows_do(void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR output, const GemmArch22Tiling& tiling);
 void sgemm_arch22_matmul_rows_right_trans_do(
     void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR output, const GemmArch22Tiling& tiling);
@@ -34,13 +37,17 @@ void sgemm_arch22_matmul_rows_left_trans_do(
 void sgemm_arch22_matmul_rows_both_trans_do(
     void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR output, const GemmArch22Tiling& tiling);
 void sgemm_arch22_accumulate_do(uint32_t blocks, void* stream, GM_ADDR workspace, const GemmArch22Tiling& tiling);
-void sgemm_arch22_epilogue_do(uint32_t blocks, void* stream, GM_ADDR workspace, GM_ADDR c, const GemmArch22Tiling& tiling);
-void sgemm_arch22_zero_do(uint32_t blocks, void* stream, GM_ADDR c, const GemmArch22Tiling& tiling);
+void sgemm_arch22_epilogue_do(
+    uint32_t blocks, void* stream, GM_ADDR workspace, GM_ADDR c, const GemmArch22Tiling& tiling);
+void sgemm_arch22_small_do(
+    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, const GemmArch22Tiling& tiling);
+void sgemm_arch22_scale_do(uint32_t blocks, void* stream, GM_ADDR c, const GemmArch22Tiling& tiling);
 void sgemm_arch22_matmul_tiles_do(void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR output, const GemmArch22Tiling& tiling);
-void sgemm_arch22_scatter_tiles_do(uint32_t blocks, void* stream, GM_ADDR workspace, GM_ADDR c, const GemmArch22Tiling& tiling);
-void sgemm_arch22_wholegrid_nosplit_do(uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b,
-                                       GM_ADDR c, const GemmArch22Tiling& tiling);
-void sgemm_arch22_wholegrid_pack_do(uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b,
-                                    GM_ADDR workspace, const GemmArch22Tiling& tiling);
-void sgemm_arch22_wholegrid_epilogue_do(uint32_t blocks, void* stream, GM_ADDR workspace,
-                                        GM_ADDR c, const GemmArch22Tiling& tiling);
+void sgemm_arch22_scatter_tiles_do(
+    uint32_t blocks, void* stream, GM_ADDR workspace, GM_ADDR c, const GemmArch22Tiling& tiling);
+void sgemm_arch22_wholegrid_nosplit_do(
+    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, const GemmArch22Tiling& tiling);
+void sgemm_arch22_wholegrid_pack_do(
+    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR workspace, const GemmArch22Tiling& tiling);
+void sgemm_arch22_wholegrid_epilogue_do(
+    uint32_t blocks, void* stream, GM_ADDR workspace, GM_ADDR c, const GemmArch22Tiling& tiling);

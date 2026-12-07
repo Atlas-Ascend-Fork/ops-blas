@@ -8,35 +8,6 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-/*!
- * \file cgemm_host.cpp
- * \brief arch22 (Atlas A2/A3) host implementation of aclblasCgemm.
- *
- *        C = alpha * op(A) * op(B) + beta * C   (column-major complex64)
- *
- *        Three-stage pipeline (see cgemm_tiling_data.h for the layout contract):
- *          Phase 0 (AIV) split   : A -> (Ar, Ai), B -> (Br, Bi), each a packed
- *                                  real column-major plane
- *          Phase 1 (AIC) gemm    : four real GEMMs issued through the arch22 real
- *                                  aclblasSgemm entry on a sub-handle whose
- *                                  workspace is a scratch slice
- *          Phase 2 (AIV) combine : C = alpha * (re + i*im) + beta * C_old
- *
- *        With A = Ar + i*Ai, B = Br + i*Bi and op(X) = conj(X) for trans = 'C',
- *        writing s_a / s_b = -1 for the conjugated operand and +1 otherwise:
- *          Re(op(A)*op(B)) = Ar*Br - (s_a*s_b)*Ai*Bi
- *          Im(op(A)*op(B)) = s_b*Ar*Bi + s_a*Ai*Br
- *        so the conjugation is carried entirely by the two scalar signs of the
- *          Phase 1 launches, and Phase 0 never has to negate the imaginary plane.
- *          Doing it this way rather than folding the sign into the split keeps one
- *          sign pattern for all four trans combinations.
- *
- *        Reusing aclblasSgemm instead of adding a second Cube kernel is what keeps
- *        this file small: the real GEMM already carries the arch22 tiling, K
- *        splitting and dispatch, and the sub-handle trick below confines it to a
- *        scratch slice so it cannot reclaim the packed planes.
- */
-
 #include <algorithm>
 #include <cstdint>
 #include <limits>
@@ -54,20 +25,6 @@ constexpr const char* OP_TAG = "aclblasCgemm";
 
 // Packed planes are row-aligned to 64B so every row start is a whole burst.
 constexpr uint32_t CGEMM_PLANE_ALIGN = 16U;
-// Extra headroom handed to the real GEMM on top of the modelled requirement, in
-// floats. aclblasSgemm picks its own tiling at runtime, so the exact figure is
-// not knowable here; the margin keeps a slightly larger internal choice from
-// turning into a spurious ALLOC_FAILED.
-constexpr uint64_t CGEMM_SCRATCH_MARGIN = 4ULL * 1024ULL * 1024ULL;
-// Upper bound on the reduction length handed to one delegated real GEMM. The
-// arch22 real entry mis-computes K > 1024 when M and N are both below the
-// whole-grid threshold (ops-blas#1077, measured on 910B3: 512x512x1536 returns
-// 262123/262144 wrong elements, maxAbsErr 273). Chunking the reduction keeps every
-// delegated call inside the verified-correct interval; the partial products are
-// accumulated into the same real/imaginary plane, which is exact fp32 addition and
-// so no less accurate than a single long reduction. Remove this once #1077 lands.
-constexpr uint32_t CGEMM_K_CHUNK = 1024U;
-
 inline uint64_t AlignPlane(uint64_t elements)
 {
     return (elements + CGEMM_PLANE_ALIGN - 1U) / CGEMM_PLANE_ALIGN * CGEMM_PLANE_ALIGN;
@@ -76,6 +33,12 @@ inline uint64_t AlignPlane(uint64_t elements)
 inline bool IsComplexZero(const aclblasComplex& v) { return v.real == 0.0F && v.imag == 0.0F; }
 
 inline bool IsComplexOne(const aclblasComplex& v) { return v.real == 1.0F && v.imag == 0.0F; }
+
+inline aclblasStatus_t LaunchStatus()
+{
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL) == ACL_SUCCESS ? ACLBLAS_STATUS_SUCCESS :
+                                                                   ACLBLAS_STATUS_EXECUTION_FAILED;
+}
 
 // Physical (stored) shape of an operand plus the row stride of its packed plane.
 // op(X) is logicalRows x logicalCols; a transposed flag stores it as the
@@ -97,27 +60,6 @@ inline CgemmPlaneShape ResolvePlane(bool transposed, uint32_t logicalRows, uint3
 
 inline uint64_t PlaneFloats(const CgemmPlaneShape& p) { return static_cast<uint64_t>(p.packedLd) * p.cols; }
 
-// The conjugation signs of the four real products. With s_a / s_b = -1 for a
-// conjugated operand and +1 otherwise,
-//   Re(op(A)*op(B)) = Ar*Br - (s_a*s_b)*Ai*Bi
-//   Im(op(A)*op(B)) = s_b*Ar*Bi + s_a*Ai*Br
-// so the caller hands these three scalars straight to the launch table.
-struct CgemmSigns {
-    float aiBi; // multiplies Ai*Bi inside the real product
-    float arBi; // multiplies Ar*Bi inside the imaginary product
-    float aiBr; // multiplies Ai*Br inside the imaginary product
-};
-
-CgemmSigns ResolveCgemmSigns(aclblasOperation_t transa, aclblasOperation_t transb)
-{
-    const float signA = (transa == ACLBLAS_OP_C) ? -1.0F : 1.0F;
-    const float signB = (transb == ACLBLAS_OP_C) ? -1.0F : 1.0F;
-    return CgemmSigns{-signA * signB, signB, signA};
-}
-
-// ============================================================================
-//  Parameter validation (same checks and order as the arch35 implementation)
-// ============================================================================
 // Trans-dependent leading dimensions. op(A) is m x k and op(B) is k x n, so the
 // stored row count of each operand follows its own transpose flag.
 static aclblasStatus_t ValidateCgemmLeadingDims(
@@ -175,361 +117,268 @@ static aclblasStatus_t ValidateCgemmParams(
     return ACLBLAS_STATUS_SUCCESS;
 }
 
-static aclblasStatus_t ValidateCgemmPointers(
-    int k, const aclblasComplex* A, const aclblasComplex* B, const aclblasComplex* C)
-{
-    if (C == nullptr) {
-        OP_LOGE(OP_TAG, "C must not be nullptr for a non-empty output");
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
-    if (k > 0 && (A == nullptr || B == nullptr)) {
-        OP_LOGE(OP_TAG, "A and B must not be nullptr when k > 0");
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
-    return ACLBLAS_STATUS_SUCCESS;
-}
-
-// ============================================================================
-//  Workspace planning
-// ============================================================================
-// Layout, all in floats: Ar, Ai, Br, Bi, re, im, then the scratch slice handed to
-// the real GEMM. Every size is accumulated through the checked helpers so an
-// extreme dimension is reported as an unsatisfiable allocation instead of
-// wrapping to a small request.
+// Each packed input consists of two aligned real planes. All four product
+// planes share a padded leading dimension independent of the public ldc.
 struct CgemmWorkspace {
-    uint8_t* ar = nullptr;
-    uint8_t* ai = nullptr;
-    uint8_t* br = nullptr;
-    uint8_t* bi = nullptr;
-    uint8_t* re = nullptr;
-    uint8_t* im = nullptr;
-    uint8_t* prodRe = nullptr;
-    uint8_t* prodIm = nullptr;
-    uint8_t* scratch = nullptr;
-    uint64_t planeRFloats = 0U;
-    uint64_t scratchFloats = 0U;
-    uint32_t ldAr = 0U;
-    uint32_t ldBr = 0U;
-    uint32_t ldRe = 0U;
+    uint8_t* a;
+    uint8_t* b;
+    uint8_t* products;
 };
 
-// Byte requirement of the whole layout, in floats, with every step checked.
-// `scratch` receives the slice handed to the real GEMM. Returns 0 on overflow so
-// the caller can report an unsatisfiable allocation instead of a request that
-// wrapped to something small.
-uint64_t CgemmTotalFloats(uint64_t planeA, uint64_t planeB, uint64_t planeR, uint64_t& scratch)
+aclblasStatus_t AllocateWorkspace(_aclblas_handle* h, const CgemmProductTiling& t, CgemmWorkspace& ws)
 {
-    uint64_t twoA = 0U;
-    uint64_t twoB = 0U;
-    uint64_t fourR = 0U;
-    uint64_t persistent = 0U;
-    if (!CBlas3TryMulU64(planeA, 2U, &twoA) || !CBlas3TryMulU64(planeB, 2U, &twoB) ||
-        !CBlas3TryMulU64(planeR, 4U, &fourR) || !CBlas3TryAddU64(twoA, twoB, &persistent) ||
-        !CBlas3TryAddU64(persistent, fourR, &persistent)) {
-        return 0U;
-    }
-    uint64_t inner = 0U;
-    uint64_t total = 0U;
-    scratch = 0U;
-    if (!CBlas3TryAddU64(planeA, planeB, &inner) || !CBlas3TryAddU64(inner, fourR, &inner) ||
-        !CBlas3TryMulU64(inner, 2U, &scratch) || !CBlas3TryAddU64(scratch, CGEMM_SCRATCH_MARGIN, &scratch) ||
-        !CBlas3TryAddU64(persistent, scratch, &total)) {
-        return 0U;
-    }
-    return total;
-}
-
-aclblasStatus_t PlanCgemmWorkspace(
-    _aclblas_handle* h, const CgemmPlaneShape& pa, const CgemmPlaneShape& pb, uint32_t m, uint32_t n,
-    CgemmWorkspace& ws)
-{
-    ws.ldAr = pa.packedLd;
-    ws.ldBr = pb.packedLd;
-    ws.ldRe = static_cast<uint32_t>(AlignPlane(m));
-
-    const uint64_t planeA = PlaneFloats(pa);
-    const uint64_t planeB = PlaneFloats(pb);
-    const uint64_t planeR = static_cast<uint64_t>(ws.ldRe) * n;
-    uint64_t scratchFloats = 0U;
-    const uint64_t totalFloats = CgemmTotalFloats(planeA, planeB, planeR, scratchFloats);
-    if (totalFloats == 0U || totalFloats > std::numeric_limits<uint64_t>::max() / sizeof(float)) {
-        OP_LOGE(OP_TAG, "workspace size overflows 64 bits: m=%u n=%u", m, n);
+    uint64_t inputs = 0;
+    uint64_t outputs = 0;
+    uint64_t floats = 0;
+    if (!CBlas3TryAddU64(t.planeA, t.planeB, &inputs) || !CBlas3TryMulU64(inputs, 2, &inputs) ||
+        !CBlas3TryMulU64(t.planeC, CGEMM_PRODUCTS * t.parts, &outputs) || !CBlas3TryAddU64(inputs, outputs, &floats) ||
+        floats > std::numeric_limits<size_t>::max() / sizeof(float)) {
         return ACLBLAS_STATUS_ALLOC_FAILED;
     }
-
-    const aclblasStatus_t ret = EnsureDefaultWorkspace(h, static_cast<size_t>(totalFloats) * sizeof(float));
-    if (ret != ACLBLAS_STATUS_SUCCESS) {
-        OP_LOGE(OP_TAG, "workspace ensure failed, required=%llu floats", static_cast<unsigned long long>(totalFloats));
-        return ret;
+    const auto status = EnsureDefaultWorkspace(h, static_cast<size_t>(floats) * sizeof(float));
+    if (status != ACLBLAS_STATUS_SUCCESS) {
+        return status;
     }
-
-    uint8_t* base = static_cast<uint8_t*>(GetEffectiveWorkspace(h));
-    if (base == nullptr) {
-        OP_LOGE(OP_TAG, "GetEffectiveWorkspace returned nullptr");
-        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    ws.a = static_cast<uint8_t*>(GetEffectiveWorkspace(h));
+    if (ws.a == nullptr) {
+        return ACLBLAS_STATUS_ALLOC_FAILED;
     }
-    auto advance = [&base](uint64_t floats) {
-        uint8_t* cur = base;
-        base += floats * sizeof(float);
-        return cur;
-    };
-    ws.ar = advance(planeA);
-    ws.ai = advance(planeA);
-    ws.br = advance(planeB);
-    ws.bi = advance(planeB);
-    ws.re = advance(planeR);
-    ws.im = advance(planeR);
-    ws.prodRe = advance(planeR);
-    ws.prodIm = advance(planeR);
-    ws.planeRFloats = planeR;
-    ws.scratch = base;
-    ws.scratchFloats = scratchFloats;
+    ws.b = ws.a + 2 * t.planeA * sizeof(float);
+    ws.products = ws.b + 2 * t.planeB * sizeof(float);
     return ACLBLAS_STATUS_SUCCESS;
 }
 
-// ============================================================================
-//  Phase 0: complex -> packed real planes
-// ============================================================================
-static void RunCgemmSplits(
-    void* stream, const CgemmPlaneShape& pa, const CgemmPlaneShape& pb, uint32_t lda, uint32_t ldb,
-    const aclblasComplex* A, const aclblasComplex* B, const CgemmWorkspace& ws, uint32_t aivCoreNum)
+CBlas3SplitTilingData SplitLayout(uint32_t ld, bool conjugate, const CgemmPlaneShape& shape)
 {
-    CBlas3SplitTilingData split{};
-    split.rows = pa.rows;
-    split.cols = pa.cols;
-    split.lda = lda;
-    split.packedLd = pa.packedLd;
-    const uint32_t blocks = std::min(aivCoreNum, std::max(1U, pa.cols));
-    cgemm_split_kernel_do(
-        blocks, stream, reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)), ws.ar, ws.ai, split);
-
-    split.rows = pb.rows;
-    split.cols = pb.cols;
-    split.lda = ldb;
-    split.packedLd = pb.packedLd;
-    const uint32_t blocksB = std::min(aivCoreNum, std::max(1U, pb.cols));
-    cgemm_split_kernel_do(
-        blocksB, stream, reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(B)), ws.br, ws.bi, split);
+    CBlas3SplitTilingData t{};
+    t.rows = shape.rows;
+    t.cols = shape.cols;
+    t.lda = ld;
+    t.packedLd = shape.packedLd;
+    t.negateImag = conjugate;
+    return t;
 }
-
-// ============================================================================
-//  Phase 1: four real GEMMs
-// ============================================================================
-// The real GEMM is driven through a sub-handle whose workspace is the scratch
-// slice: aclblasSgemm plans and grows its own workspace through
-// EnsureDefaultWorkspace, and confining it to a user-owned slice stops it from
-// reclaiming the packed planes that are still live.
-static void AccumulateRealPlane(
-    void* stream, uint8_t* dst, uint8_t* src, uint64_t totalFloats, float scale, bool overwrite, uint32_t aivCoreNum)
-{
-    constexpr uint64_t CGEMM_ACCUM_CHUNK = 1024ULL;
-    const uint64_t chunks = (totalFloats + CGEMM_ACCUM_CHUNK - 1ULL) / CGEMM_ACCUM_CHUNK;
-    const uint32_t blocks = static_cast<uint32_t>(std::min<uint64_t>(aivCoreNum, std::max<uint64_t>(1ULL, chunks)));
-    CgemmAccumTilingData tiling{totalFloats, scale, overwrite ? 1U : 0U};
-    cgemm_accum_kernel_do(blocks, stream, dst, src, tiling);
-}
-
-struct CgemmRealProduct {
-    float alpha;
-    const uint8_t* a;
-    const uint8_t* b;
-    bool firstWriter;
+struct CgemmOperands {
+    aclblasHandle_t handle;
+    uint8_t* a;
+    uint8_t* b;
     uint8_t* c;
-    uint8_t* prod;
+    uint32_t aiv;
 };
 
-static aclblasStatus_t RunOneCgemmProduct(
-    _aclblas_handle* sub, aclblasOperation_t ta, aclblasOperation_t tb, uint32_t m, uint32_t n, uint32_t kBase,
-    uint32_t kCount, uint64_t aOffset, uint64_t bOffset, const CgemmWorkspace& ws, const CgemmRealProduct& product,
-    uint32_t aivCoreNum)
+aclblasStatus_t ReadCgemmScalars(
+    aclrtStream stream, const aclblasComplex* alpha, const aclblasComplex* beta, aclblasComplex& alphaValue,
+    aclblasComplex& betaValue)
 {
-    const float one = 1.0F;
-    const float zero = 0.0F;
-    const bool overwrite = (kBase == 0U && product.firstWriter);
-    const bool direct = overwrite && (product.alpha == 1.0F);
-    uint8_t* gemmOut = direct ? product.c : product.prod;
-    const float* a = reinterpret_cast<const float*>(product.a) + aOffset;
-    const float* b = reinterpret_cast<const float*>(product.b) + bOffset;
-    const aclblasStatus_t ret = aclblasSgemmEx(
-        reinterpret_cast<aclblasHandle_t>(sub), ta, tb, static_cast<int>(m), static_cast<int>(n),
-        static_cast<int>(kCount), &one, a, ACL_FLOAT, static_cast<int>(ws.ldAr), b, ACL_FLOAT,
-        static_cast<int>(ws.ldBr), &zero, reinterpret_cast<float*>(gemmOut), ACL_FLOAT,
-        static_cast<int>(ws.ldRe));
-    if (ret != ACLBLAS_STATUS_SUCCESS) {
-        OP_LOGE(OP_TAG, "real GEMM product failed at k=%u, ret=%d", kBase, static_cast<int>(ret));
-        return ret;
+    const auto status = ReadScalarFromHostOrDevice(alpha, stream, alphaValue);
+    if (status != ACLBLAS_STATUS_SUCCESS) {
+        return status;
     }
-    if (!direct) {
-        AccumulateRealPlane(
-            sub->stream, product.c, product.prod, ws.planeRFloats, product.alpha, overwrite, aivCoreNum);
-    }
-    return ACLBLAS_STATUS_SUCCESS;
+    return ReadScalarFromHostOrDevice(beta, stream, betaValue);
 }
 
-aclblasStatus_t RunCgemmRealProducts(
-    _aclblas_handle* h, aclblasOperation_t transa, aclblasOperation_t transb, uint32_t m, uint32_t n, uint32_t k,
-    const CgemmWorkspace& ws, const CgemmSigns& signs, uint32_t aivCoreNum)
+bool UseDirect(const CgemmDirectTiling& t)
 {
-    _aclblas_handle sub{};
-    sub.stream = h->stream;
-    sub.workspace = ws.scratch;
-    sub.workspace_size = static_cast<size_t>(ws.scratchFloats) * sizeof(float);
-    sub.workspace_owner = AclblasWorkspaceOwner::User;
-
-    const aclblasOperation_t ta = (transa == ACLBLAS_OP_C) ? ACLBLAS_OP_T : transa;
-    const aclblasOperation_t tb = (transb == ACLBLAS_OP_C) ? ACLBLAS_OP_T : transb;
-    const CgemmRealProduct products[4] = {
-        {1.0F, ws.ar, ws.br, true, ws.re, ws.prodRe},        // re = Ar*Br
-        {signs.aiBi, ws.ai, ws.bi, false, ws.re, ws.prodRe}, // re += -(s_a*s_b) * Ai*Bi
-        {signs.arBi, ws.ar, ws.bi, true, ws.im, ws.prodIm},  // im = s_b * Ar*Bi
-        {signs.aiBr, ws.ai, ws.br, false, ws.im, ws.prodIm}, // im += s_a * Ai*Br
-    };
-
-    // SplitBody writes each packed plane column-major (col * packedLd + row).
-    // For A: ta==N stores (m x k) so K advances along columns (stride ldAr);
-    // ta==T stores (k x m) so K advances along rows (stride 1).
-    // For B: tb==N stores (k x n) so K advances along rows (stride 1);
-    // tb==T stores (n x k) so K advances along columns (stride ldBr).
-    const uint64_t aKStride = (ta == ACLBLAS_OP_N) ? static_cast<uint64_t>(ws.ldAr) : 1ULL;
-    const uint64_t bKStride = (tb == ACLBLAS_OP_N) ? 1ULL : static_cast<uint64_t>(ws.ldBr);
-    // Avoid aclblasSgemm's RowsLeftTransMatmul path (m%16==0 && n%16==0 && k%8==0 && transB==T),
-    // where BindRowsTransposedLeft passes unaligned (bGm + rowBase) offsets across AIC cores.
-    const bool avoidLeftTransDirect = (tb != ACLBLAS_OP_N) && (m % 16U == 0U) && (n % 16U == 0U);
-
-    for (uint32_t kBase = 0U; kBase < k;) {
-        uint32_t kCount = std::min(CGEMM_K_CHUNK, k - kBase);
-        if (avoidLeftTransDirect && (kCount % 8U == 0U)) {
-            kCount = (kCount > 4U) ? (kCount - 4U) : 1U;
-        }
-        const uint64_t aOffset = static_cast<uint64_t>(kBase) * aKStride;
-        const uint64_t bOffset = static_cast<uint64_t>(kBase) * bKStride;
-        for (const CgemmRealProduct& product : products) {
-            const aclblasStatus_t ret =
-                RunOneCgemmProduct(&sub, ta, tb, m, n, kBase, kCount, aOffset, bOffset, ws, product, aivCoreNum);
-            if (ret != ACLBLAS_STATUS_SUCCESS) {
-                return ret;
-            }
-        }
-        kBase += kCount;
-    }
-    return ACLBLAS_STATUS_SUCCESS;
+    // Strong scaling can amplify cancellation. Tiny matrices also fit one vector launch.
+    const bool strongScale = std::max({t.ar, -t.ar, t.ai, -t.ai}) > 32.0F;
+    return strongScale || (t.k != 0 && static_cast<uint64_t>(t.m) * t.n <= 4096U / t.k);
 }
 
-// ============================================================================
-//  Phase 2: complex epilogue
-// ============================================================================
-static void RunCgemmCombine(
-    void* stream, uint32_t m, uint32_t n, uint32_t ldc, aclblasComplex* C, const CgemmWorkspace& ws, bool hasTemp,
-    const aclblasComplex& alphaVal, const aclblasComplex& betaVal, uint32_t aivCoreNum)
+bool IsInterleavedAligned(const CgemmDirectTiling& t)
 {
-    CgemmCombineTilingData combine{};
-    combine.m = m;
-    combine.n = n;
-    combine.ldc = ldc;
-    combine.ldRe = hasTemp ? ws.ldRe : ldc;
-    combine.ldIm = hasTemp ? ws.ldRe : ldc;
-    combine.hasTemp = hasTemp ? 1U : 0U;
-    combine.alphaRe = alphaVal.real;
-    combine.alphaIm = alphaVal.imag;
-    combine.betaRe = betaVal.real;
-    combine.betaIm = betaVal.imag;
-    const uint32_t blocks = std::min(aivCoreNum, std::max(1U, n));
-    OP_LOGI(OP_TAG, "phase2 combine: m=%u n=%u aivBlocks=%u hasTemp=%d", m, n, blocks, static_cast<int>(hasTemp));
-    uint8_t* const reGm = hasTemp ? ws.re : reinterpret_cast<uint8_t*>(C);
-    uint8_t* const imGm = hasTemp ? ws.im : reinterpret_cast<uint8_t*>(C);
-    cgemm_combine_kernel_do(blocks, stream, reGm, imGm, reinterpret_cast<uint8_t*>(C), combine);
+    return t.m % 4 == 0 && t.k % 4 == 0 && t.ldb % 4 == 0 && t.ldc % 4 == 0;
 }
 
-// Phase 0 + Phase 1: de-interleave both operands, then issue the four real
-// products through aclblasSgemm on a scratch sub-handle.
-static aclblasStatus_t RunCgemmProducts(
-    _aclblas_handle* h, aclblasOperation_t transa, aclblasOperation_t transb, uint32_t m, uint32_t n, uint32_t k,
-    uint32_t lda, uint32_t ldb, const aclblasComplex* A, const aclblasComplex* B, const CgemmWorkspace& ws,
-    uint32_t aivCoreNum)
+bool CanPackInterleaved(const CgemmDirectTiling& t)
 {
-    const CgemmPlaneShape pa = ResolvePlane(transa != ACLBLAS_OP_N, m, k);
-    const CgemmPlaneShape pb = ResolvePlane(transb != ACLBLAS_OP_N, k, n);
-    RunCgemmSplits(h->stream, pa, pb, lda, ldb, A, B, ws, aivCoreNum);
-    return RunCgemmRealProducts(h, transa, transb, m, n, k, ws, ResolveCgemmSigns(transa, transb), aivCoreNum);
+    const bool overwrite = !t.transA && t.br == 0 && t.bi == 0;
+    const bool stridesFit = t.ldb <= 0x1fffffff && t.ldc <= 0x1fffffff;
+    return overwrite && stridesFit && t.k <= 128 && std::max(t.m, t.n) >= 512;
 }
 
-static aclblasStatus_t LaunchCgemmKernel(
-    _aclblas_handle* h, aclblasOperation_t transa, aclblasOperation_t transb, int m, int n, int k,
-    const aclblasComplex* alpha, const aclblasComplex* A, int lda, const aclblasComplex* B, int ldb,
-    const aclblasComplex* beta, aclblasComplex* C, int ldc)
+bool UseInterleaved(const CgemmDirectTiling& t, bool packed)
 {
-    void* stream = h->stream;
-    aclblasComplex alphaVal{0.0F, 0.0F};
-    aclblasComplex betaVal{0.0F, 0.0F};
-    const aclblasStatus_t readRet = CBlas3ReadScalarsFromDevice(alpha, beta, alphaVal, betaVal, stream, OP_TAG);
-    if (readRet != ACLBLAS_STATUS_SUCCESS) {
-        return readRet;
-    }
-    OP_LOGD(
-        OP_TAG, "alpha=(%f,%f) beta=(%f,%f)", static_cast<double>(alphaVal.real), static_cast<double>(alphaVal.imag),
-        static_cast<double>(betaVal.real), static_cast<double>(betaVal.imag));
+    const bool unitScalars = t.ar == 1 && t.ai == 0 && t.bi == 0 && (t.br == 0 || t.br == 1);
+    const bool stridesFit = t.lda <= 0x1fffffff && t.ldb <= 0x3fffffff && t.ldc <= 0x3fffffff;
+    const bool cubeFits = t.k <= CGEMM_MAX_CUBE_K / 2 && t.m <= 8192 && t.n <= 8192;
+    const bool shortAxis = t.m <= 512 || t.n <= 512 || t.k <= 128;
+    const bool enoughColumns = packed || t.n >= 128 || (t.m <= 4 * t.n && t.k <= 4 * t.n);
+    return !t.transB && unitScalars && stridesFit && cubeFits && shortAxis && enoughColumns;
+}
 
-    const bool hasTemp = !IsComplexZero(alphaVal) && (k != 0);
-    // Nothing contributes from A and B and C keeps its value: no kernel at all.
-    if (!hasTemp && IsComplexOne(betaVal)) {
-        return ACLBLAS_STATUS_SUCCESS;
-    }
-
-    const uint32_t mU = static_cast<uint32_t>(m);
-    const uint32_t nU = static_cast<uint32_t>(n);
-    const uint32_t aivCoreNum = GetAivCoreCount();
-    if (aivCoreNum == 0U) {
-        OP_LOGE(OP_TAG, "GetAivCoreCount returned 0");
+aclblasStatus_t RunInterleaved(const CgemmOperands& op, const CgemmDirectTiling& t, bool pack)
+{
+    const uint32_t rowStride = (t.m + 3) / 4 * 4;
+    const uint32_t depthStride = (t.k + 3) / 4 * 4;
+    const uint64_t additional = pack ? 2ULL * t.n * (rowStride + depthStride) : 0;
+    const uint64_t bytes = (4ULL * rowStride * t.k + additional) * sizeof(float);
+    const uint32_t aic = GetAicCoreCount();
+    if (!aic) {
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
-
-    CgemmWorkspace ws{};
-    if (hasTemp) {
-        const CgemmPlaneShape pa = ResolvePlane(transa != ACLBLAS_OP_N, mU, static_cast<uint32_t>(k));
-        const CgemmPlaneShape pb = ResolvePlane(transb != ACLBLAS_OP_N, static_cast<uint32_t>(k), nU);
-        const aclblasStatus_t wsRet = PlanCgemmWorkspace(h, pa, pb, mU, nU, ws);
-        if (wsRet != ACLBLAS_STATUS_SUCCESS) {
-            return wsRet;
-        }
-
-        const aclblasStatus_t gemmRet = RunCgemmProducts(
-            h, transa, transb, mU, nU, static_cast<uint32_t>(k), static_cast<uint32_t>(lda), static_cast<uint32_t>(ldb),
-            A, B, ws, aivCoreNum);
-        if (gemmRet != ACLBLAS_STATUS_SUCCESS) {
-            return gemmRet;
-        }
+    auto status = EnsureDefaultWorkspace(op.handle, bytes);
+    if (status != ACLBLAS_STATUS_SUCCESS) {
+        return status;
     }
+    auto* packed = static_cast<uint8_t*>(GetEffectiveWorkspace(op.handle));
+    auto* packedB = pack ? packed + 4ULL * rowStride * t.k * sizeof(float) : nullptr;
+    auto* packedC = pack ? packedB + 2ULL * depthStride * t.n * sizeof(float) : op.c;
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    cgemm_expand_do(op.aiv, op.handle->stream, op.a, packed, op.b, packedB, t);
+    status = LaunchStatus();
+    if (status != ACLBLAS_STATUS_SUCCESS) {
+        return status;
+    }
+    auto cube = t;
+    if (pack) {
+        cube.m = rowStride;
+        cube.ldb = depthStride;
+        cube.ldc = rowStride;
+    }
+    cgemm_interleaved_do(aic, op.handle->stream, packed, pack ? packedB : op.b, packedC, cube);
+    status = LaunchStatus();
+    if (status != ACLBLAS_STATUS_SUCCESS || !pack) {
+        return status;
+    }
+    cgemm_unpack_do(op.aiv, op.handle->stream, packedC, op.c, t);
+    return LaunchStatus();
+}
 
-    RunCgemmCombine(stream, mU, nU, static_cast<uint32_t>(ldc), C, ws, hasTemp, alphaVal, betaVal, aivCoreNum);
-    const aclError err = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
-    if (err != ACL_SUCCESS) {
-        OP_LOGE(OP_TAG, "kernel launch failed, err=%d", static_cast<int>(err));
-        return ACLBLAS_STATUS_EXECUTION_FAILED;
+CgemmProductTiling ProductLayout(
+    const CgemmDirectTiling& d, const CgemmPlaneShape& pa, const CgemmPlaneShape& pb, uint32_t aic)
+{
+    CgemmProductTiling t{};
+    const bool nn = !d.transA && !d.transB;
+    // Padding spatial dimensions gives the Cube complete ND tiles.
+    const bool padSpatial = nn && std::min(d.m, d.n) <= 128;
+    t.m = padSpatial ? static_cast<uint32_t>(AlignPlane(d.m)) : d.m;
+    t.n = padSpatial ? static_cast<uint32_t>(AlignPlane(d.n)) : d.n;
+    t.ldA = pa.packedLd;
+    t.ldB = pb.packedLd;
+    t.ldC = static_cast<uint32_t>(AlignPlane(d.m));
+    t.planeA = PlaneFloats(pa);
+    t.planeB = PlaneFloats(pb) + static_cast<uint64_t>(pb.packedLd) * (t.n - d.n);
+    t.planeC = static_cast<uint64_t>(t.ldC) * t.n;
+    // Spread a long reduction across Cubes for narrow outputs.
+    const bool narrow = d.m <= 64 && d.n <= 64;
+    const bool splitDepth = nn && narrow && d.k >= 1024 && d.k <= CGEMM_MAX_CUBE_K;
+    t.parts = splitDepth ? std::min(8U, std::max(1U, aic / CGEMM_PRODUCTS)) : 1;
+    t.spatialTile = d.k >= 512 && static_cast<uint64_t>(d.m) * d.n <= 16384 ? 32 : CBLAS3_TILE_M;
+    if (t.parts > 1) {
+        t.spatialTile = 64;
+    }
+    return t;
+}
+
+aclblasStatus_t RunProducts(
+    const CgemmOperands& op, const CgemmDirectTiling& d, CgemmProductTiling& t, CgemmWorkspace& ws)
+{
+    const auto aic = GetAicCoreCount();
+    if (!aic) {
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+    const auto pa = ResolvePlane(d.transA, d.m, d.k);
+    const auto pb = ResolvePlane(d.transB, d.k, d.n);
+    t = ProductLayout(d, pa, pb, aic);
+    auto status = AllocateWorkspace(op.handle, t, ws);
+    if (status != ACLBLAS_STATUS_SUCCESS) {
+        return status;
+    }
+    CgemmSplitPair split{SplitLayout(d.lda, d.conjA, pa), SplitLayout(d.ldb, d.conjB, pb), t.n - d.n};
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    cgemm_split_kernel_do(op.aiv, op.handle->stream, op.a, op.b, ws.a, ws.b, split);
+    status = LaunchStatus();
+    if (status != ACLBLAS_STATUS_SUCCESS) {
+        return status;
+    }
+    const uint64_t tilesM = (t.m + t.spatialTile - 1) / t.spatialTile;
+    const uint64_t tilesN = (t.n + t.spatialTile - 1) / t.spatialTile;
+    const auto blocks = static_cast<uint32_t>(std::min<uint64_t>(aic, CGEMM_PRODUCTS * t.parts * tilesM * tilesN));
+    while (t.kBase < d.k) {
+        t.kCount = std::min(CGEMM_MAX_CUBE_K, d.k - t.kBase);
+        cgemm_products_do(blocks, op.handle->stream, ws.a, ws.b, ws.products, d.transA, d.transB, t);
+        status = LaunchStatus();
+        if (status != ACLBLAS_STATUS_SUCCESS) {
+            return status;
+        }
+        t.kBase += t.kCount;
     }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
+aclblasStatus_t RunCgemm(const CgemmOperands& op, const CgemmDirectTiling& t, bool multiply)
+{
+    if (multiply && UseDirect(t)) {
+        (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+        const uint32_t groups = std::min((t.m + 3U) / 4U, std::max(1U, op.aiv / t.n));
+        cgemm_direct_do(std::min(op.aiv, groups * t.n), op.handle->stream, op.a, op.b, op.c, t);
+        return LaunchStatus();
+    }
+    CgemmWorkspace ws{};
+    CgemmProductTiling product{};
+    if (multiply) {
+        const bool aligned = IsInterleavedAligned(t);
+        const bool pack = !aligned && CanPackInterleaved(t);
+        if ((aligned || pack) && UseInterleaved(t, pack)) {
+            return RunInterleaved(op, t, pack);
+        }
+        const auto status = RunProducts(op, t, product, ws);
+        if (status != ACLBLAS_STATUS_SUCCESS) {
+            return status;
+        }
+    }
+    const CgemmCombineTilingData out{
+        t.m,  t.n,  t.ldc, product.ldC, product.n, product.parts, static_cast<uint32_t>(multiply),
+        t.ar, t.ai, t.br,  t.bi};
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    cgemm_combine_kernel_do(op.aiv, op.handle->stream, multiply ? ws.products : op.c, op.c, out);
+    return LaunchStatus();
+}
 } // namespace
 
-// ============================================================================
-//  Public API entry
-// ============================================================================
 extern "C" aclblasStatus_t aclblasCgemm(
     aclblasHandle_t handle, aclblasOperation_t transa, aclblasOperation_t transb, int m, int n, int k,
     const aclblasComplex* alpha, const aclblasComplex* A, int lda, const aclblasComplex* B, int ldb,
     const aclblasComplex* beta, aclblasComplex* C, int ldc)
 {
-    aclblasStatus_t st = ValidateCgemmParams(handle, transa, transb, m, n, k, alpha, lda, ldb, beta, ldc);
-    if (st != ACLBLAS_STATUS_SUCCESS) {
-        return st;
+    auto status = ValidateCgemmParams(handle, transa, transb, m, n, k, alpha, lda, ldb, beta, ldc);
+    if (status != ACLBLAS_STATUS_SUCCESS || m == 0 || n == 0) {
+        return status;
     }
-    if (m == 0 || n == 0) {
+    aclblasComplex alphaValue{};
+    aclblasComplex betaValue{};
+    status = ReadCgemmScalars(handle->stream, alpha, beta, alphaValue, betaValue);
+    if (status != ACLBLAS_STATUS_SUCCESS) {
+        return status;
+    }
+    const bool multiply = k != 0 && !IsComplexZero(alphaValue);
+    if (C == nullptr || (multiply && (A == nullptr || B == nullptr))) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    if (!multiply && IsComplexOne(betaValue)) {
         return ACLBLAS_STATUS_SUCCESS;
     }
-    st = ValidateCgemmPointers(k, A, B, C);
-    if (st != ACLBLAS_STATUS_SUCCESS) {
-        return st;
+    const uint32_t aiv = GetAivCoreCount();
+    if (!aiv) {
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
-    return LaunchCgemmKernel(
-        static_cast<_aclblas_handle*>(handle), transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+    const CgemmDirectTiling layout{
+        static_cast<uint32_t>(m),
+        static_cast<uint32_t>(n),
+        static_cast<uint32_t>(k),
+        static_cast<uint32_t>(lda),
+        static_cast<uint32_t>(ldb),
+        static_cast<uint32_t>(ldc),
+        transa != ACLBLAS_OP_N,
+        transb != ACLBLAS_OP_N,
+        transa == ACLBLAS_OP_C,
+        transb == ACLBLAS_OP_C,
+        alphaValue.real,
+        alphaValue.imag,
+        betaValue.real,
+        betaValue.imag};
+    const CgemmOperands operands{
+        handle, reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(B)), reinterpret_cast<uint8_t*>(C), aiv};
+    return RunCgemm(operands, layout, multiply);
 }

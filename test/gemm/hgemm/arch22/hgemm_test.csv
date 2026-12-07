@@ -1,0 +1,7 @@
+case_name,func,transA,transB,m,n,k,alpha_real,alpha_imag,beta_real,beta_imag,lda,ldb,ldc,a_fill,b_fill,c_fill,expect_result,random_seed
+PaddedNT,hgemm,N,T,9,5,11,1.25,0,-0.5,0,11,8,11,RANDOM_1,RANDOM_1,RANDOM_1,ACLBLAS_STATUS_SUCCESS,13
+ConjugateBoth,hgemm,C,C,13,7,6,-1,0,0.5,0,8,10,15,RANDOM_1,RANDOM_1,RANDOM_1,ACLBLAS_STATUS_SUCCESS,13
+ScaleZeroProduct,hgemm,N,N,3,4,0,1,0,-2,0,5,4,5,RANDOM_1,RANDOM_1,RANDOM_1,ACLBLAS_STATUS_SUCCESS,13
+EmptyRows,hgemm,N,N,0,3,2,1,0,0,0,3,5,3,RANDOM_1,RANDOM_1,RANDOM_1,ACLBLAS_STATUS_SUCCESS,13
+NullHostAlpha,hgemm,T,N,4,5,3,null,0,0,0,5,6,6,RANDOM_1,RANDOM_1,RANDOM_1,ACLBLAS_STATUS_INVALID_VALUE,13
+BadStride,hgemm,N,N,4,6,2,1,0,0,0,3,5,6,RANDOM_1,RANDOM_1,RANDOM_1,ACLBLAS_STATUS_INVALID_VALUE,13

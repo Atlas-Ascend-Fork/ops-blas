@@ -54,7 +54,7 @@ uint32_t GetRowsMatmulBlocks(int32_t pn, uint32_t coreBlocks)
         return 0;
     const uint32_t waves = (minBlocks + coreBlocks - 1) / coreBlocks;
     const uint32_t blocks = waves * coreBlocks;
-    const uint32_t rowsPerBlock = (static_cast<uint32_t>(pn) + blocks - 1) / blocks;
+    const uint32_t rowsPerBlock = (static_cast<uint32_t>(pn) + 16 * blocks - 1) / (16 * blocks) * 16;
     return (static_cast<uint32_t>(pn) + rowsPerBlock - 1) / rowsPerBlock;
 }
 
@@ -63,7 +63,8 @@ uint32_t GetRowsMatmulBlocks(int32_t pn, uint32_t coreBlocks)
 __aicore__ __inline__ bool GetRowsWindow(int32_t pn, int32_t& rowBase, int32_t& rows)
 {
     const int32_t blockNum = static_cast<int32_t>(GetBlockNum());
-    const int32_t rowsPerBlock = (pn + blockNum - 1) / blockNum;
+    // A transposed left operand starts at B + base, so each base must be Cube aligned.
+    const int32_t rowsPerBlock = (pn + 16 * blockNum - 1) / (16 * blockNum) * 16;
     const int32_t base = static_cast<int32_t>(GetBlockIdx()) * rowsPerBlock;
     if (base >= pn) {
         return false;
@@ -394,252 +395,112 @@ constexpr uint32_t kEpilogueTileElements = 1024;
 constexpr uint32_t kFp32PerDataBlock = 8;
 } // namespace
 
-// Keep transposed public operands in their raw physical orientations. Each
-// physical row is copied with one DMA and an aligned UB tail is zero-filled.
-__aicore__ __inline__ void PackRawOperandA(
-    const GemmArch22Tiling* t, const GlobalTensor<float>& a, const GlobalTensor<float>& packA)
+// Copy contiguous spans of the physical column-major layout. Each block writes
+// complete packed 32-byte blocks. DataCopyPad reads only logical source bytes.
+struct PackPlane {
+    uint64_t offset;
+    uint32_t ld, width, height, packedWidth, packedHeight;
+};
+
+__aicore__ inline void PackPlaneRows(
+    const GlobalTensor<float>& src, const GlobalTensor<float>& dst, const PackPlane& shape,
+    const LocalTensor<float>& zeros, TQueBind<QuePosition::VECIN, QuePosition::VECOUT, 1>& queue)
 {
-    TPipe pipe;
-    TQueBind<QuePosition::VECIN, QuePosition::VECOUT, 2> rawQueue;
-    pipe.InitBuffer(rawQueue, 2, kPackTileElements * sizeof(float));
-    const uint32_t block = GetBlockIdx();
-    const uint32_t stride = GetBlockNum();
-    const uint32_t aRows = t->transA != 0 ? static_cast<uint32_t>(t->m) : static_cast<uint32_t>(t->k);
-    const uint32_t aWidth = t->transA != 0 ? static_cast<uint32_t>(t->pk) : static_cast<uint32_t>(t->pm);
-    if (block < aRows) {
-        uint32_t i = block;
-        uint32_t nextAOut = block;
-        LocalTensor<float> first = rawQueue.AllocTensor<float>();
-        uint64_t sourceOffset = t->transA != 0 ?
-                                    static_cast<uint64_t>(t->kBase) + (static_cast<uint64_t>(t->mBase) + i) * t->lda :
-                                    static_cast<uint64_t>(t->mBase) + (static_cast<uint64_t>(t->kBase) + i) * t->lda;
-        DataCopyPad(
-            first, a[sourceOffset], {1, static_cast<uint32_t>((t->transA != 0 ? t->k : t->m) * sizeof(float)), 0, 0, 0},
-            DataCopyPadExtParams<float>{
-                true, 0, static_cast<uint8_t>(aWidth - static_cast<uint32_t>(t->transA != 0 ? t->k : t->m)), 0.0f});
-        rawQueue.EnQue(first);
-        i += stride;
-        for (; i < aRows; i += stride) {
-            LocalTensor<float> next = rawQueue.AllocTensor<float>();
-            sourceOffset = t->transA != 0 ?
-                               static_cast<uint64_t>(t->kBase) + (static_cast<uint64_t>(t->mBase) + i) * t->lda :
-                               static_cast<uint64_t>(t->mBase) + (static_cast<uint64_t>(t->kBase) + i) * t->lda;
+    // The hardware pads each GM->UB row to a DMA block. For the common
+    // single-block tail a whole column batch can be packed with one 2D DMA.
+    constexpr uint32_t kBulk = 8192;
+    const uint32_t aligned = (shape.width + 7) / 8 * 8;
+    if (shape.packedWidth == aligned && aligned <= kBulk) {
+        const uint32_t batch =
+            min(32U, min(kBulk / aligned, (shape.height + static_cast<uint32_t>(GetBlockNum()) - 1) /
+                                              static_cast<uint32_t>(GetBlockNum())));
+        for (uint32_t col = GetBlockIdx() * batch; col < shape.height; col += GetBlockNum() * batch) {
+            uint32_t count = min(batch, shape.height - col);
+            const DataCopyExtParams copy{
+                static_cast<uint16_t>(count), shape.width * 4U, (shape.ld - shape.width) * 4U, 0, 0};
+            auto local = queue.AllocTensor<float>();
             DataCopyPad(
-                next, a[sourceOffset],
-                {1, static_cast<uint32_t>((t->transA != 0 ? t->k : t->m) * sizeof(float)), 0, 0, 0},
-                DataCopyPadExtParams<float>{
-                    true, 0, static_cast<uint8_t>(aWidth - static_cast<uint32_t>(t->transA != 0 ? t->k : t->m)), 0.0f});
-            LocalTensor<float> previous = rawQueue.DeQue<float>();
-            DataCopy(packA[uint64_t(nextAOut) * aWidth], previous, aWidth);
-            rawQueue.FreeTensor(previous);
-            rawQueue.EnQue(next);
-            nextAOut += stride;
+                local, src[shape.offset + uint64_t(col) * shape.ld], copy,
+                DataCopyPadExtParams<float>{true, 0, static_cast<uint8_t>(aligned - shape.width), 0.0f});
+            queue.EnQue(local);
+            local = queue.DeQue<float>();
+            DataCopy(dst[uint64_t(col) * aligned], local, count * aligned);
+            queue.FreeTensor(local);
         }
-        LocalTensor<float> last = rawQueue.DeQue<float>();
-        DataCopy(packA[uint64_t(nextAOut) * aWidth], last, aWidth);
-        rawQueue.FreeTensor(last);
+        const uint64_t tail = static_cast<uint64_t>(shape.packedHeight - shape.height) * aligned;
+        const uint64_t first = uint64_t(shape.height) * aligned;
+        for (uint64_t off = GetBlockIdx() * kPackTileElements; off < tail; off += GetBlockNum() * kPackTileElements)
+            DataCopy(dst[first + off], zeros, min(uint64_t(kPackTileElements), tail - off));
+        return;
+    }
+    const uint32_t chunks = (shape.packedWidth + kPackTileElements - 1) / kPackTileElements;
+    for (uint64_t task = GetBlockIdx(); task < static_cast<uint64_t>(shape.packedHeight) * chunks;
+         task += GetBlockNum()) {
+        const uint32_t col = static_cast<uint32_t>(task / chunks);
+        const uint32_t row = static_cast<uint32_t>(task % chunks) * kPackTileElements;
+        const uint32_t span = min(kPackTileElements, shape.packedWidth - row);
+        const uint32_t valid = col < shape.height && row < shape.width ? min(span, shape.width - row) : 0;
+        const uint64_t dest = static_cast<uint64_t>(col) * shape.packedWidth + row;
+        const uint32_t aligned = (valid + kFp32PerDataBlock - 1) / kFp32PerDataBlock * kFp32PerDataBlock;
+        if (valid > 0) {
+            LocalTensor<float> local = queue.AllocTensor<float>();
+            const DataCopyExtParams copy{1, static_cast<uint32_t>(valid * sizeof(float)), 0, 0, 0};
+            const DataCopyPadExtParams<float> pad{true, 0, static_cast<uint8_t>(aligned - valid), 0.0f};
+            DataCopyPad(local, src[shape.offset + static_cast<uint64_t>(col) * shape.ld + row], copy, pad);
+            queue.EnQue(local);
+            local = queue.DeQue<float>();
+            DataCopy(dst[dest], local, aligned);
+            queue.FreeTensor(local);
+        }
+        if (aligned < span)
+            DataCopy(dst[dest + aligned], zeros, span - aligned);
     }
 }
 
-__aicore__ __inline__ void PackRawOperandB(
-    const GemmArch22Tiling* t, const GlobalTensor<float>& b, const GlobalTensor<float>& packB)
+__aicore__ inline void PackOperands(GM_ADDR aGm, GM_ADDR bGm, GM_ADDR workspaceGm, const GemmArch22Tiling& t)
 {
+    GlobalTensor<float> a;
+    GlobalTensor<float> b;
+    GlobalTensor<float> packA;
+    GlobalTensor<float> packB;
+    a.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(aGm));
+    b.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(bGm));
+    auto* w = reinterpret_cast<__gm__ float*>(workspaceGm);
+    packA.SetGlobalBuffer(w + t.packAOffset);
+    packB.SetGlobalBuffer(w + t.packBOffset);
+    const uint32_t m = t.m;
+    const uint32_t n = t.n;
+    const uint32_t k = t.k;
+    const uint32_t pm = t.pm;
+    const uint32_t pn = t.pn;
+    const uint32_t pk = t.pk;
+    const uint32_t lda = t.lda;
+    const uint32_t ldb = t.ldb;
+    const uint64_t mBase = t.mBase;
+    const uint64_t nBase = t.nBase;
+    const uint64_t kBase = t.kBase;
+    const PackPlane aShape = t.transA ? PackPlane{kBase + mBase * lda, lda, k, m, pk, pm} :
+                                        PackPlane{mBase + kBase * lda, lda, m, k, pm, pk};
+    const PackPlane bShape = t.transB ? PackPlane{nBase + kBase * ldb, ldb, n, k, pn, pk} :
+                                        PackPlane{kBase + nBase * ldb, ldb, k, n, pk, pn};
     TPipe pipe;
-    TQueBind<QuePosition::VECIN, QuePosition::VECOUT, 2> rawQueue;
-    pipe.InitBuffer(rawQueue, 2, kPackTileElements * sizeof(float));
-    const uint32_t block = GetBlockIdx();
-    const uint32_t stride = GetBlockNum();
-    const uint32_t bRows = t->transB != 0 ? static_cast<uint32_t>(t->k) : static_cast<uint32_t>(t->n);
-    const uint32_t bWidth = t->transB != 0 ? static_cast<uint32_t>(t->pn) : static_cast<uint32_t>(t->pk);
-    if (block < bRows) {
-        uint32_t p = block;
-        uint32_t nextBOut = block;
-        LocalTensor<float> first = rawQueue.AllocTensor<float>();
-        uint64_t sourceOffset = t->transB != 0 ?
-                                    static_cast<uint64_t>(t->nBase) + (static_cast<uint64_t>(t->kBase) + p) * t->ldb :
-                                    static_cast<uint64_t>(t->kBase) + (static_cast<uint64_t>(t->nBase) + p) * t->ldb;
-        DataCopyPad(
-            first, b[sourceOffset], {1, static_cast<uint32_t>((t->transB != 0 ? t->n : t->k) * sizeof(float)), 0, 0, 0},
-            DataCopyPadExtParams<float>{
-                true, 0, static_cast<uint8_t>(bWidth - static_cast<uint32_t>(t->transB != 0 ? t->n : t->k)), 0.0f});
-        rawQueue.EnQue(first);
-        p += stride;
-        for (; p < bRows; p += stride) {
-            LocalTensor<float> next = rawQueue.AllocTensor<float>();
-            sourceOffset = t->transB != 0 ?
-                               static_cast<uint64_t>(t->nBase) + (static_cast<uint64_t>(t->kBase) + p) * t->ldb :
-                               static_cast<uint64_t>(t->kBase) + (static_cast<uint64_t>(t->nBase) + p) * t->ldb;
-            DataCopyPad(
-                next, b[sourceOffset],
-                {1, static_cast<uint32_t>((t->transB != 0 ? t->n : t->k) * sizeof(float)), 0, 0, 0},
-                DataCopyPadExtParams<float>{
-                    true, 0, static_cast<uint8_t>(bWidth - static_cast<uint32_t>(t->transB != 0 ? t->n : t->k)), 0.0f});
-            LocalTensor<float> previous = rawQueue.DeQue<float>();
-            DataCopy(packB[uint64_t(nextBOut) * bWidth], previous, bWidth);
-            rawQueue.FreeTensor(previous);
-            rawQueue.EnQue(next);
-            nextBOut += stride;
-        }
-        LocalTensor<float> last = rawQueue.DeQue<float>();
-        DataCopy(packB[uint64_t(nextBOut) * bWidth], last, bWidth);
-        rawQueue.FreeTensor(last);
-    }
-}
-
-__aicore__ __inline__ void PackRawOperands(
-    const GemmArch22Tiling* t, const GlobalTensor<float>& a, const GlobalTensor<float>& b,
-    const GlobalTensor<float>& packA, const GlobalTensor<float>& packB)
-{
-    PackRawOperandA(t, a, packA);
-    PackRawOperandB(t, b, packB);
-}
-
-// NN-only safe DMA path. Complete 32-B transfers use DMA; short tails are
-// filled element-wise because some 910B runtime combinations reject
-// non-block-aligned GM->UB DataCopyPad lengths.
-__aicore__ __inline__ void PackNnOperandA(
-    const GemmArch22Tiling* t, const GlobalTensor<float>& a, const GlobalTensor<float>& packA)
-{
-    // MTE2 transfer before the tensor is enqueued for MTE3.
-    TPipe pipe;
-    TQue<QuePosition::VECIN, 2> packQueue;
-    pipe.InitBuffer(packQueue, 2, kPackTileElements * sizeof(float));
-    const uint32_t aPrefix = static_cast<uint32_t>(t->m) / 8 * 8;
-    uint32_t pending = 0;
-    uint32_t nextAOut = GetBlockIdx();
-    for (uint32_t p = GetBlockIdx(); p < static_cast<uint32_t>(t->pk); p += GetBlockNum()) {
-        LocalTensor<float> current = packQueue.AllocTensor<float>();
-        const bool valid = p < static_cast<uint32_t>(t->k);
-        const uint64_t sourceOffset = static_cast<uint64_t>(t->mBase) + (static_cast<uint64_t>(t->kBase) + p) * t->lda;
-        if (pending != 0) {
-            LocalTensor<float> previous = packQueue.DeQue<float>();
-            DataCopy(packA[uint64_t(nextAOut) * t->pm], previous, static_cast<uint32_t>(t->pm));
-            packQueue.FreeTensor(previous);
-            nextAOut += GetBlockNum();
-            --pending;
-        }
-        PipeBarrier<PIPE_ALL>();
-        if (valid && aPrefix != 0)
-            DataCopy(current, a[sourceOffset], aPrefix);
-        for (uint32_t i = valid ? aPrefix : 0; i < static_cast<uint32_t>(t->pm); ++i)
-            current.SetValue(i, 0.0f);
-        if (valid)
-            for (uint32_t i = aPrefix; i < static_cast<uint32_t>(t->m); ++i)
-                current.SetValue(i, a.GetValue(sourceOffset + i));
-        packQueue.EnQue(current);
-        ++pending;
-    }
-    if (pending != 0) {
-        LocalTensor<float> previous = packQueue.DeQue<float>();
-        DataCopy(packA[uint64_t(nextAOut) * t->pm], previous, static_cast<uint32_t>(t->pm));
-        packQueue.FreeTensor(previous);
-        PipeBarrier<PIPE_ALL>();
-    }
-}
-
-__aicore__ __inline__ void PackNnOperandB(
-    const GemmArch22Tiling* t, const GlobalTensor<float>& b, const GlobalTensor<float>& packB)
-{
-    TPipe pipe;
-    TQue<QuePosition::VECIN, 2> packQueue;
-    pipe.InitBuffer(packQueue, 2, kPackTileElements * sizeof(float));
-    const uint32_t bPrefix = static_cast<uint32_t>(t->k) / 8 * 8;
-    uint32_t pending = 0;
-    uint32_t nextBOut = GetBlockIdx();
-    for (uint32_t j = GetBlockIdx(); j < static_cast<uint32_t>(t->pn); j += GetBlockNum()) {
-        LocalTensor<float> current = packQueue.AllocTensor<float>();
-        const bool valid = j < static_cast<uint32_t>(t->n);
-        const uint64_t sourceOffset = static_cast<uint64_t>(t->kBase) + (static_cast<uint64_t>(t->nBase) + j) * t->ldb;
-        if (pending != 0) {
-            LocalTensor<float> previous = packQueue.DeQue<float>();
-            DataCopy(packB[uint64_t(nextBOut) * t->pk], previous, static_cast<uint32_t>(t->pk));
-            packQueue.FreeTensor(previous);
-            nextBOut += GetBlockNum();
-            --pending;
-        }
-        PipeBarrier<PIPE_ALL>();
-        if (valid && bPrefix != 0)
-            DataCopy(current, b[sourceOffset], bPrefix);
-        for (uint32_t p = valid ? bPrefix : 0; p < static_cast<uint32_t>(t->pk); ++p)
-            current.SetValue(p, 0.0f);
-        if (valid)
-            for (uint32_t p = bPrefix; p < static_cast<uint32_t>(t->k); ++p)
-                current.SetValue(p, b.GetValue(sourceOffset + p));
-        packQueue.EnQue(current);
-        ++pending;
-    }
-    if (pending != 0) {
-        LocalTensor<float> previous = packQueue.DeQue<float>();
-        DataCopy(packB[uint64_t(nextBOut) * t->pk], previous, static_cast<uint32_t>(t->pk));
-        packQueue.FreeTensor(previous);
-        PipeBarrier<PIPE_ALL>();
-    }
-}
-
-__aicore__ __inline__ void PackNnOperands(
-    const GemmArch22Tiling* t, const GlobalTensor<float>& a, const GlobalTensor<float>& b,
-    const GlobalTensor<float>& packA, const GlobalTensor<float>& packB)
-{
-    PackNnOperandA(t, a, packA);
-    PackNnOperandB(t, b, packB);
-}
-
-// Generic strided path for transpose/layout combinations that cannot use the
-// contiguous NN DMA contract.
-__aicore__ __inline__ void PackGenericOperands(
-    const GemmArch22Tiling* t, const GlobalTensor<float>& a, const GlobalTensor<float>& b,
-    const GlobalTensor<float>& packA, const GlobalTensor<float>& packB)
-{
-    TPipe pipe;
-    TBuf<QuePosition::VECCALC> rowBuf;
-    pipe.InitBuffer(rowBuf, kPackTileElements * sizeof(float));
-    LocalTensor<float> row = rowBuf.Get<float>();
-    for (uint32_t p = GetBlockIdx(); p < static_cast<uint32_t>(t->pk); p += GetBlockNum()) {
-        for (uint32_t i = 0; i < static_cast<uint32_t>(t->pm); ++i) {
-            const uint64_t gi = static_cast<uint64_t>(t->mBase) + i;
-            const uint64_t gp = static_cast<uint64_t>(t->kBase) + p;
-            const float value = (p < static_cast<uint32_t>(t->k) && i < static_cast<uint32_t>(t->m)) ?
-                                    a.GetValue(t->transA == 0 ? gi + gp * t->lda : gp + gi * t->lda) :
-                                    0.0f;
-            row.SetValue(i, value);
-        }
-        PipeBarrier<PIPE_ALL>();
-        DataCopy(packA[uint64_t(p) * t->pm], row, static_cast<uint32_t>(t->pm));
-        PipeBarrier<PIPE_ALL>();
-    }
-    for (uint32_t j = GetBlockIdx(); j < static_cast<uint32_t>(t->pn); j += GetBlockNum()) {
-        for (uint32_t p = 0; p < static_cast<uint32_t>(t->pk); ++p) {
-            const uint64_t gj = static_cast<uint64_t>(t->nBase) + j;
-            const uint64_t gp = static_cast<uint64_t>(t->kBase) + p;
-            const float value = (j < static_cast<uint32_t>(t->n) && p < static_cast<uint32_t>(t->k)) ?
-                                    b.GetValue(t->transB == 0 ? gp + gj * t->ldb : gj + gp * t->ldb) :
-                                    0.0f;
-            row.SetValue(p, value);
-        }
-        PipeBarrier<PIPE_ALL>();
-        DataCopy(packB[uint64_t(j) * t->pk], row, static_cast<uint32_t>(t->pk));
-        PipeBarrier<PIPE_ALL>();
-    }
+    TQueBind<QuePosition::VECIN, QuePosition::VECOUT, 1> queue;
+    TBuf<TPosition::VECCALC> zeroBuf;
+    pipe.InitBuffer(queue, 1, 8192 * sizeof(float));
+    pipe.InitBuffer(zeroBuf, kPackTileElements * sizeof(float));
+    LocalTensor<float> zeros = zeroBuf.Get<float>();
+    Duplicate(zeros, 0.0f, kPackTileElements);
+    SetFlag<HardEvent::V_MTE3>(EVENT_ID0);
+    WaitFlag<HardEvent::V_MTE3>(EVENT_ID0);
+    PackPlaneRows(a, packA, aShape, zeros, queue);
+    PackPlaneRows(b, packB, bShape, zeros, queue);
 }
 
 extern "C" __global__ __aicore__ __vector__ void sgemm_arch22_pack_kernel(
     GM_ADDR aGm, GM_ADDR bGm, GM_ADDR workspaceGm, GemmArch22Tiling tiling)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
-    const auto* t = &tiling;
-    GlobalTensor<float> a, b, packA, packB;
-    a.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(aGm));
-    b.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(bGm));
-    auto* w = reinterpret_cast<__gm__ float*>(workspaceGm);
-    packA.SetGlobalBuffer(w + t->packAOffset);
-    packB.SetGlobalBuffer(w + t->packBOffset);
-    if (t->rawPack != 0) {
-        PackRawOperands(t, a, b, packA, packB);
-    } else if (t->transA == 0 && t->transB == 0) {
-        PackNnOperands(t, a, b, packA, packB);
-    } else {
-        PackGenericOperands(t, a, b, packA, packB);
-    }
+    PackOperands(aGm, bGm, workspaceGm, tiling);
 }
 
 __aicore__ __inline__ void AccumulateStage0(
@@ -819,29 +680,272 @@ extern "C" __global__ __aicore__ void sgemm_arch22_epilogue_kernel(
         }
     }
 }
-extern "C" __global__ __aicore__ void sgemm_arch22_zero_kernel(GM_ADDR cGm, GemmArch22Tiling tiling)
+extern "C" __global__ __aicore__ __vector__ void sgemm_arch22_scale_kernel(GM_ADDR cGm, GemmArch22Tiling t)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
-    const auto* t = &tiling;
     GlobalTensor<float> c;
     c.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(cGm));
     TPipe pipe;
-    TBuf<QuePosition::VECCALC> zeroBuf;
-    pipe.InitBuffer(zeroBuf, kEpilogueTileElements * sizeof(float));
-    LocalTensor<float> zero = zeroBuf.Get<float>();
-    Duplicate(zero, 0.0f, kEpilogueTileElements);
-    const uint32_t block = GetBlockIdx();
-    const uint32_t stride = GetBlockNum();
-    const uint32_t rowChunks = (static_cast<uint32_t>(t->m) + kEpilogueTileElements - 1) / kEpilogueTileElements;
-    for (uint32_t col = block; col < static_cast<uint32_t>(t->n); col += stride) {
-        for (uint32_t chunk = 0; chunk < rowChunks; ++chunk) {
-            const uint32_t row = chunk * kEpilogueTileElements;
-            const uint32_t count = min(kEpilogueTileElements, static_cast<uint32_t>(t->m) - row);
-            DataCopyExtParams copyParams{1, static_cast<uint32_t>(count * sizeof(float)), 0, 0, 0};
-            DataCopyPad(c[static_cast<uint64_t>(row) + static_cast<uint64_t>(col) * t->ldc], zero, copyParams);
+    TQue<QuePosition::VECIN, 1> input;
+    TQue<QuePosition::VECOUT, 1> output;
+    pipe.InitBuffer(input, 1, kEpilogueTileElements * sizeof(float));
+    pipe.InitBuffer(output, 1, kEpilogueTileElements * sizeof(float));
+    const uint32_t chunks = (static_cast<uint32_t>(t.m) + kEpilogueTileElements - 1) / kEpilogueTileElements;
+    for (uint64_t task = GetBlockIdx(); task < static_cast<uint64_t>(t.n) * chunks; task += GetBlockNum()) {
+        const uint32_t row = static_cast<uint32_t>(task % chunks) * kEpilogueTileElements;
+        const uint32_t count = min(kEpilogueTileElements, static_cast<uint32_t>(t.m) - row);
+        const uint64_t offset = (task / chunks) * t.ldc + row;
+        const DataCopyExtParams copy{1, static_cast<uint32_t>(count * sizeof(float)), 0, 0, 0};
+        LocalTensor<float> out = output.AllocTensor<float>();
+        if (t.beta == 0.0f) {
+            Duplicate(out, 0.0f, count);
+        } else {
+            LocalTensor<float> in = input.AllocTensor<float>();
+            DataCopyPad(in, c[offset], copy, DataCopyPadExtParams<float>{false, 0, 0, 0});
+            input.EnQue(in);
+            in = input.DeQue<float>();
+            Muls(out, in, t.beta, count);
+            input.FreeTensor(in);
         }
+        output.EnQue(out);
+        out = output.DeQue<float>();
+        DataCopyPad(c[offset], out, copy);
+        output.FreeTensor(out);
     }
 }
+
+// A signed fixed-point accumulator with a movable binary exponent. FP32
+// products have at most 48 significant bits; reserving eight more avoids the
+// destructive rounding of single-precision multiply-add under cancellation.
+struct FloatParts {
+    int32_t significand;
+    int exponent;
+    bool inf, nan;
+    __aicore__ explicit FloatParts(uint32_t bits)
+    {
+        uint32_t field = (bits >> 23) & 255U;
+        uint32_t frac = bits & 0x7fffffU;
+        inf = field == 255 && frac == 0;
+        nan = field == 255 && frac != 0;
+        const int32_t magnitude = static_cast<int32_t>(frac | (field ? 0x800000U : 0U));
+        significand = bits >> 31 ? -magnitude : magnitude;
+        exponent = (field ? static_cast<int>(field) : 1) - 150;
+    }
+};
+
+struct WideSum {
+    int64_t value = 0;
+    int exponent = 0;
+    int infinity = 0;
+    bool nan = false;
+
+    __aicore__ inline void AddTerm(int64_t term, int power)
+    {
+        if (!term)
+            return;
+        if (!value || power > exponent + 8) {
+            const int newExponent = power - 8;
+            const int shift = newExponent - exponent;
+            if (value)
+                value = shift >= 63 ? 0 : value / (int64_t(1) << shift);
+            exponent = newExponent;
+        }
+        const int shift = exponent - power;
+        if (shift < 0)
+            value += term * (int64_t(1) << -shift);
+        else if (shift < 63)
+            value += term / (int64_t(1) << shift);
+        if (value >= (int64_t(1) << 60) || value <= -(int64_t(1) << 60)) {
+            value /= 2;
+            ++exponent;
+        }
+    }
+
+    __aicore__ inline void AddProduct(const FloatParts& a, const FloatParts& b)
+    {
+        if (a.inf || a.nan || b.inf || b.nan) {
+            nan |= a.nan || b.nan || !a.significand || !b.significand;
+            const int sign = (a.significand < 0) == (b.significand < 0) ? 1 : -1;
+            nan |= infinity && infinity != sign;
+            infinity = sign;
+        } else {
+            AddTerm(static_cast<int64_t>(a.significand) * b.significand, a.exponent + b.exponent);
+        }
+    }
+
+    __aicore__ inline void Scale(const FloatParts& a)
+    {
+        if (a.significand < 0)
+            infinity = -infinity;
+        if (!value)
+            return;
+        const uint64_t mag = static_cast<uint64_t>(value < 0 ? -value : value);
+        const int shift = max(0, (64 - static_cast<int>(__builtin_clzll(mag))) - 34);
+        value = (value / (int64_t(1) << shift)) * a.significand;
+        exponent += shift + a.exponent;
+    }
+
+    __aicore__ inline uint32_t Bits() const
+    {
+        if (nan)
+            return 0x7fc00000U;
+        if (infinity)
+            return infinity < 0 ? 0xff800000U : 0x7f800000U;
+        if (!value)
+            return 0;
+        const uint32_t sign = value < 0 ? 0x80000000U : 0;
+        const uint64_t mag = static_cast<uint64_t>(value < 0 ? -value : value);
+        const int top = 63 - static_cast<int>(__builtin_clzll(mag));
+        int power = max(-126, top + exponent);
+        const int shift = power - 23 - exponent;
+        if (shift >= 64)
+            return sign;
+        uint64_t sig = mag;
+        if (shift > 0) {
+            sig = mag >> shift;
+            const uint64_t tail = mag - (sig << shift);
+            const uint64_t halfUlp = uint64_t(1) << (shift - 1);
+            sig += tail > halfUlp || (tail == halfUlp && (sig & 1));
+        } else {
+            sig <<= -shift;
+        }
+        if (sig == (1U << 24)) {
+            sig >>= 1;
+            ++power;
+        }
+        if (power > 127)
+            return sign | 0x7f800000U;
+        const uint32_t field = sig < (1U << 23) ? 0 : static_cast<uint32_t>(power + 127);
+        return sign | (field << 23) | (static_cast<uint32_t>(sig) & 0x7fffffU);
+    }
+};
+
+union FloatWord {
+    float f;
+    uint32_t bits;
+};
+
+__aicore__ inline float ShortEntry(
+    const GemmArch22Tiling& t, LocalTensor<uint32_t> ta, LocalTensor<uint32_t> tb, const GlobalTensor<uint32_t>& c,
+    int row, uint32_t col, uint64_t cBase)
+{
+    auto af = ta.ReinterpretCast<float>();
+    auto bf = tb.ReinterpretCast<float>();
+    float sum = 0;
+    for (int k = 0; k < t.k; ++k) {
+        sum += af.GetValue(t.transA ? row * t.lda + k : k * t.lda + row) *
+               bf.GetValue(t.transB ? k * t.ldb + col : col * t.ldb + k);
+    }
+    FloatWord old{};
+    if (t.beta != 0.0f)
+        old.bits = c.GetValue(cBase + row);
+    FloatWord v{t.alpha * sum + t.beta * old.f};
+    if ((v.bits & 0x7fffffffU) >= 0x7f800000U) {
+        const FloatWord alpha{t.alpha};
+        const FloatWord beta{t.beta};
+        WideSum exact;
+        for (int k = 0; k < t.k; ++k) {
+            exact.AddProduct(
+                FloatParts(ta.GetValue(t.transA ? row * t.lda + k : k * t.lda + row)),
+                FloatParts(tb.GetValue(t.transB ? k * t.ldb + col : col * t.ldb + k)));
+        }
+        exact.Scale(FloatParts(alpha.bits));
+        if (t.beta != 0.0f)
+            exact.AddProduct(FloatParts(old.bits), FloatParts(beta.bits));
+        v.bits = exact.Bits();
+    }
+    return v.f;
+}
+
+// Compact short inputs fit together in UB. Use native FP32 for ordinary
+// magnitudes and recompute very large products with the wider accumulator.
+__aicore__ inline void ShortColumns(
+    const GemmArch22Tiling& t, const GlobalTensor<uint32_t>& a, const GlobalTensor<uint32_t>& b,
+    const GlobalTensor<uint32_t>& c)
+{
+    TPipe pipe;
+    TBuf<TPosition::VECCALC> local;
+    pipe.InitBuffer(local, (2 * 256 + 16) * sizeof(uint32_t));
+    auto tile = local.Get<uint32_t>();
+    auto ta = tile;
+    auto tb = tile[256];
+    auto out = tile[512];
+    DataCopyPadExtParams<uint32_t> pad{false, 0, 0, 0};
+    DataCopyPad(ta, a, {1, static_cast<uint32_t>(t.m * t.k * sizeof(float)), 0, 0, 0}, pad);
+    DataCopyPad(tb, b, {1, static_cast<uint32_t>(t.k * t.n * sizeof(float)), 0, 0, 0}, pad);
+    SetFlag<HardEvent::MTE2_S>(EVENT_ID0);
+    WaitFlag<HardEvent::MTE2_S>(EVENT_ID0);
+    auto output = out.ReinterpretCast<float>();
+    for (uint32_t col = GetBlockIdx(); col < static_cast<uint32_t>(t.n); col += GetBlockNum()) {
+        const uint64_t cBase = static_cast<uint64_t>(col) * t.ldc;
+        for (int row = 0; row < t.m; ++row) {
+            output.SetValue(row, ShortEntry(t, ta, tb, c, row, col, cBase));
+        }
+        SetFlag<HardEvent::S_MTE3>(EVENT_ID0);
+        WaitFlag<HardEvent::S_MTE3>(EVENT_ID0);
+        DataCopyPad(c[cBase], out, {1, static_cast<uint32_t>(t.m * sizeof(float)), 0, 0, 0});
+        SetFlag<HardEvent::MTE3_S>(EVENT_ID0);
+        WaitFlag<HardEvent::MTE3_S>(EVENT_ID0);
+    }
+}
+
+extern "C" __global__ __aicore__ __vector__ void sgemm_arch22_small_kernel(
+    GM_ADDR aGm, GM_ADDR bGm, GM_ADDR cGm, GemmArch22Tiling t)
+{
+    KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
+    GlobalTensor<uint32_t> a, b, c;
+    a.SetGlobalBuffer(reinterpret_cast<__gm__ uint32_t*>(aGm));
+    b.SetGlobalBuffer(reinterpret_cast<__gm__ uint32_t*>(bGm));
+    c.SetGlobalBuffer(reinterpret_cast<__gm__ uint32_t*>(cGm));
+    if (t.m <= 16 && t.n <= 16 && t.k <= 16 && t.lda == (t.transA ? t.k : t.m) && t.ldb == (t.transB ? t.n : t.k) &&
+        t.alpha >= -64.0f && t.alpha <= 64.0f) {
+        ShortColumns(t, a, b, c);
+        return;
+    }
+    TPipe pipe;
+    TBuf<TPosition::VECCALC> result;
+    pipe.InitBuffer(result, 8 * sizeof(uint32_t));
+    LocalTensor<uint32_t> out = result.Get<uint32_t>();
+    union {
+        float f;
+        uint32_t bits;
+    } av{t.alpha}, bv{t.beta};
+    const FloatParts alpha(av.bits), beta(bv.bits);
+    const uint32_t chunks = (static_cast<uint32_t>(t.m) + 7) / 8;
+    for (uint64_t task = GetBlockIdx(); task < static_cast<uint64_t>(t.n) * chunks; task += GetBlockNum()) {
+        const uint64_t col = task / chunks;
+        const uint32_t first = (task % chunks) * 8;
+        const uint32_t count = min(8U, static_cast<uint32_t>(t.m) - first);
+        const uint64_t cBase = col * t.ldc + first;
+        WideSum sums[8]{};
+        for (uint32_t k = 0; k < static_cast<uint32_t>(t.k); ++k) {
+            const uint64_t bi = t.transB ? col + uint64_t(k) * t.ldb : k + col * t.ldb;
+            const FloatParts bValue(b.GetValue(bi));
+            for (uint32_t i = 0; i < count; ++i) {
+                const uint64_t row = first + i;
+                const uint64_t ai = t.transA ? k + row * t.lda : row + uint64_t(k) * t.lda;
+                sums[i].AddProduct(FloatParts(a.GetValue(ai)), bValue);
+            }
+        }
+        for (uint32_t i = 0; i < count; ++i) {
+            sums[i].Scale(alpha);
+            if (t.beta != 0.0f)
+                sums[i].AddProduct(FloatParts(c.GetValue(cBase + i)), beta);
+            out.SetValue(i, sums[i].Bits());
+        }
+        SetFlag<HardEvent::S_MTE3>(EVENT_ID0);
+        WaitFlag<HardEvent::S_MTE3>(EVENT_ID0);
+        DataCopyPad(c[cBase], out, {1, static_cast<uint32_t>(count * sizeof(uint32_t)), 0, 0, 0});
+        SetFlag<HardEvent::MTE3_S>(EVENT_ID0);
+        WaitFlag<HardEvent::MTE3_S>(EVENT_ID0);
+    }
+}
+
+void sgemm_arch22_small_do(uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, const GemmArch22Tiling& t)
+{
+    sgemm_arch22_small_kernel<<<blocks, nullptr, stream>>>(a, b, c, t);
+}
+
 void sgemm_arch22_pack_do(uint32_t b, void* s, GM_ADDR a, GM_ADDR d, GM_ADDR w, const GemmArch22Tiling& t)
 {
     sgemm_arch22_pack_kernel<<<b, nullptr, s>>>(a, d, w, t);
@@ -855,9 +959,9 @@ void sgemm_arch22_epilogue_do(uint32_t b, void* s, GM_ADDR w, GM_ADDR c, const G
 {
     sgemm_arch22_epilogue_kernel<<<b, nullptr, s>>>(w, c, t);
 }
-void sgemm_arch22_zero_do(uint32_t b, void* s, GM_ADDR c, const GemmArch22Tiling& t)
+void sgemm_arch22_scale_do(uint32_t b, void* s, GM_ADDR c, const GemmArch22Tiling& t)
 {
-    sgemm_arch22_zero_kernel<<<b, nullptr, s>>>(c, t);
+    sgemm_arch22_scale_kernel<<<b, nullptr, s>>>(c, t);
 }
 
 // ---- Merged from gemm_wholegrid_adapter_kernel.cpp ----
@@ -865,169 +969,6 @@ void sgemm_arch22_zero_do(uint32_t b, void* s, GM_ADDR c, const GemmArch22Tiling
 using namespace AscendC;
 namespace {
 constexpr uint32_t kAdapterElements = 1024;
-}
-
-// Zero the added K-padding tail of packed A and B so the Cube accumulate over
-// the padded K contributes nothing beyond the logical problem.
-__aicore__ __inline__ void WholeGridZeroPadding(
-    const GemmArch22Tiling& tiling, const GlobalTensor<float>& packA, const GlobalTensor<float>& packB,
-    const LocalTensor<float>& zero, uint32_t block, uint32_t stride)
-{
-    const uint32_t kPadding = tiling.computeK - tiling.k;
-    // A's physical orientation depends on transA: NN stores [K][M], while
-    // transpose stores [M][K]. Zero the padded reduction tail in either form.
-    if (tiling.transA == 0) {
-        for (uint32_t row = tiling.k + block; row < static_cast<uint32_t>(tiling.computeK); row += stride) {
-            for (uint32_t base = 0; base < static_cast<uint32_t>(tiling.m); base += 128) {
-                DataCopy(
-                    packA[static_cast<uint64_t>(row) * tiling.m + base], zero,
-                    min(128U, static_cast<uint32_t>(tiling.m) - base));
-            }
-        }
-    } else {
-        for (uint32_t row = block; row < static_cast<uint32_t>(tiling.m); row += stride) {
-            DataCopy(packA[static_cast<uint64_t>(row) * tiling.computeK + tiling.k], zero, kPadding);
-        }
-    }
-    if (tiling.transB == 0) {
-        // B/N is raw [N][Kcompute].
-        for (uint32_t row = block; row < static_cast<uint32_t>(tiling.n); row += stride) {
-            DataCopy(packB[static_cast<uint64_t>(row) * tiling.computeK + tiling.k], zero, kPadding);
-        }
-    } else {
-        // B/T is raw [Kcompute][N]; zero the added complete rows.
-        const uint32_t chunks = (static_cast<uint32_t>(tiling.n) + 63) / 64;
-        const uint64_t tasks = static_cast<uint64_t>(kPadding) * chunks;
-        for (uint64_t task = block; task < tasks; task += stride) {
-            const uint32_t padRow = static_cast<uint32_t>(task / chunks);
-            const uint32_t chunk = static_cast<uint32_t>(task % chunks);
-            const uint32_t base = chunk * 64;
-            const uint32_t count = min(64U, static_cast<uint32_t>(tiling.n) - base);
-            DataCopy(packB[static_cast<uint64_t>(tiling.k + padRow) * tiling.n + base], zero, count);
-        }
-    }
-}
-
-// Strip the A operand: remove leading-dimension gaps while preserving the raw
-// physical orientation. The depth-2 bound queue overlaps each GM->UB read with
-// the previous UB->packed-GM write.
-__aicore__ __inline__ void WholeGridStripOperandA(
-    const GemmArch22Tiling& tiling, const GlobalTensor<float>& a, const GlobalTensor<float>& packA)
-{
-    TPipe pipe;
-    TQueBind<QuePosition::VECIN, QuePosition::VECOUT, 2> copyQueue;
-    pipe.InitBuffer(copyQueue, 2, kAdapterElements * sizeof(float));
-    const uint32_t block = GetBlockIdx();
-    const uint32_t stride = GetBlockNum();
-    const uint32_t aRows = tiling.transA == 0 ? tiling.k : tiling.m;
-    const uint32_t aWidth = tiling.transA == 0 ? tiling.m : tiling.k;
-    const uint32_t aPackedWidth = tiling.transA == 0 ? tiling.m : tiling.computeK;
-    const uint32_t aChunks = (aWidth + kAdapterElements - 1) / kAdapterElements;
-    const uint64_t aTasks = static_cast<uint64_t>(aRows) * aChunks;
-    bool pending = false;
-    uint64_t pendingDestination = 0;
-    uint32_t pendingCount = 0;
-    for (uint64_t task = block; task < aTasks; task += stride) {
-        const uint32_t rowIndex = static_cast<uint32_t>(task / aChunks);
-        const uint32_t chunk = static_cast<uint32_t>(task % aChunks);
-        const uint32_t base = chunk * kAdapterElements;
-        const uint32_t count = min(kAdapterElements, aWidth - base);
-        const uint64_t source = static_cast<uint64_t>(rowIndex) * tiling.lda + base;
-        const uint64_t destination = static_cast<uint64_t>(rowIndex) * aPackedWidth + base;
-        LocalTensor<float> current = copyQueue.AllocTensor<float>();
-        DataCopy(current, a[source], count);
-        if (pending) {
-            LocalTensor<float> previous = copyQueue.DeQue<float>();
-            DataCopy(packA[pendingDestination], previous, pendingCount);
-            copyQueue.FreeTensor(previous);
-        }
-        copyQueue.EnQue(current);
-        pending = true;
-        pendingDestination = destination;
-        pendingCount = count;
-    }
-    if (pending) {
-        LocalTensor<float> previous = copyQueue.DeQue<float>();
-        DataCopy(packA[pendingDestination], previous, pendingCount);
-        copyQueue.FreeTensor(previous);
-    }
-}
-
-// Strip the B operand: remove leading-dimension gaps while preserving the raw
-// physical orientation. Independent queue so the depth-2 pipeline is local.
-__aicore__ __inline__ void WholeGridStripOperandB(
-    const GemmArch22Tiling& tiling, const GlobalTensor<float>& b, const GlobalTensor<float>& packB)
-{
-    TPipe pipe;
-    TQueBind<QuePosition::VECIN, QuePosition::VECOUT, 2> copyQueue;
-    pipe.InitBuffer(copyQueue, 2, kAdapterElements * sizeof(float));
-    const uint32_t block = GetBlockIdx();
-    const uint32_t stride = GetBlockNum();
-    const uint32_t bRows = tiling.transB == 0 ? tiling.n : tiling.k;
-    const uint32_t bWidth = tiling.transB == 0 ? tiling.k : tiling.n;
-    const uint32_t bPackedWidth = tiling.transB == 0 ? tiling.computeK : tiling.n;
-    const uint32_t bChunks = (bWidth + kAdapterElements - 1) / kAdapterElements;
-    const uint64_t bTasks = static_cast<uint64_t>(bRows) * bChunks;
-    bool pending = false;
-    uint64_t pendingDestination = 0;
-    uint32_t pendingCount = 0;
-    for (uint64_t task = block; task < bTasks; task += stride) {
-        const uint32_t rowIndex = static_cast<uint32_t>(task / bChunks);
-        const uint32_t chunk = static_cast<uint32_t>(task % bChunks);
-        const uint32_t base = chunk * kAdapterElements;
-        const uint32_t count = min(kAdapterElements, bWidth - base);
-        const uint64_t source = static_cast<uint64_t>(rowIndex) * tiling.ldb + base;
-        const uint64_t destination = static_cast<uint64_t>(rowIndex) * bPackedWidth + base;
-        LocalTensor<float> current = copyQueue.AllocTensor<float>();
-        DataCopy(current, b[source], count);
-        if (pending) {
-            LocalTensor<float> previous = copyQueue.DeQue<float>();
-            DataCopy(packB[pendingDestination], previous, pendingCount);
-            copyQueue.FreeTensor(previous);
-        }
-        copyQueue.EnQue(current);
-        pending = true;
-        pendingDestination = destination;
-        pendingCount = count;
-    }
-    if (pending) {
-        LocalTensor<float> previous = copyQueue.DeQue<float>();
-        DataCopy(packB[pendingDestination], previous, pendingCount);
-        copyQueue.FreeTensor(previous);
-    }
-}
-
-// Strip public leading-dimension gaps while preserving raw physical
-// orientations. The depth-2 bound queue overlaps each GM->UB read with the
-// previous UB->packed-GM write.
-extern "C" __global__ __aicore__ __vector__ void sgemm_arch22_wholegrid_pack_kernel(
-    GM_ADDR aGm, GM_ADDR bGm, GM_ADDR workspaceGm, GemmArch22Tiling tiling)
-{
-    KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
-    GlobalTensor<float> a, b, packA, packB;
-    a.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(aGm));
-    b.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(bGm));
-    auto* workspace = reinterpret_cast<__gm__ float*>(workspaceGm);
-    packA.SetGlobalBuffer(workspace + tiling.packAOffset);
-    packB.SetGlobalBuffer(workspace + tiling.packBOffset);
-
-    TPipe pipe;
-    TBuf<TPosition::VECCALC> zeroBuffer;
-    pipe.InitBuffer(zeroBuffer, 128 * sizeof(float));
-    const uint32_t block = GetBlockIdx();
-    const uint32_t stride = GetBlockNum();
-
-    const uint32_t kPadding = tiling.computeK - tiling.k;
-    if (kPadding != 0) {
-        LocalTensor<float> zero = zeroBuffer.Get<float>();
-        Duplicate(zero, 0.0f, 128);
-        SetFlag<HardEvent::V_MTE3>(EVENT_ID0);
-        WaitFlag<HardEvent::V_MTE3>(EVENT_ID0);
-        WholeGridZeroPadding(tiling, packA, packB, zero, block, stride);
-    }
-
-    WholeGridStripOperandA(tiling, a, packA);
-    WholeGridStripOperandB(tiling, b, packB);
 }
 
 __aicore__ __inline__ void WholeGridEpilogueRead(
@@ -1041,11 +982,13 @@ __aicore__ __inline__ void WholeGridEpilogueRead(
     const uint32_t mBase = segment * kAdapterElements;
     const uint32_t count = min(kAdapterElements, static_cast<uint32_t>(tiling.m) - mBase);
     LocalTensor<float> productLocal = productQueue.AllocTensor<float>();
-    DataCopy(productLocal, product[static_cast<uint64_t>(j) * tiling.m + mBase], count);
+    const DataCopyExtParams copy{1, static_cast<uint32_t>(count * sizeof(float)), 0, 0, 0};
+    const DataCopyPadExtParams<float> pad{false, 0, 0, 0};
+    DataCopyPad(productLocal, product[static_cast<uint64_t>(j) * tiling.pm + mBase], copy, pad);
     productQueue.EnQue(productLocal);
     if (tiling.beta != 0.0f) {
         LocalTensor<float> cLocal = cQueue.AllocTensor<float>();
-        DataCopy(cLocal, c[static_cast<uint64_t>(j) * tiling.ldc + mBase], count);
+        DataCopyPad(cLocal, c[static_cast<uint64_t>(j) * tiling.ldc + mBase], copy, pad);
         cQueue.EnQue(cLocal);
     }
 }
@@ -1083,55 +1026,115 @@ __aicore__ __inline__ void WholeGridEpilogueWrite(
     const uint32_t mBase = segment * kAdapterElements;
     const uint32_t count = min(kAdapterElements, static_cast<uint32_t>(tiling.m) - mBase);
     LocalTensor<float> outLocal = outQueue.DeQue<float>();
-    DataCopy(c[static_cast<uint64_t>(j) * tiling.ldc + mBase], outLocal, count);
+    DataCopyPad(
+        c[static_cast<uint64_t>(j) * tiling.ldc + mBase], outLocal,
+        {1, static_cast<uint32_t>(count * sizeof(float)), 0, 0, 0});
     outQueue.FreeTensor(outLocal);
 }
 
 // Three-stage product/C read -> alpha/beta vector work -> C write pipeline.
 extern "C" __global__ __aicore__ __vector__ void sgemm_arch22_wholegrid_epilogue_kernel(
-    GM_ADDR workspaceGm, GM_ADDR cGm, GemmArch22Tiling tiling)
+    GM_ADDR workspaceGm, GM_ADDR cGm, GemmArch22Tiling t)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     GlobalTensor<float> product, c;
-    product.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(workspaceGm) + tiling.productOffset);
+    product.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(workspaceGm) + t.productOffset);
     c.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(cGm));
-
+    constexpr uint32_t capacity = 8192;
     TPipe pipe;
-    TQue<QuePosition::VECIN, 2> productQueue;
-    TQue<QuePosition::VECIN, 2> cQueue;
-    TQue<QuePosition::VECOUT, 2> outQueue;
-    pipe.InitBuffer(productQueue, 2, kAdapterElements * sizeof(float));
-    pipe.InitBuffer(cQueue, 2, kAdapterElements * sizeof(float));
-    pipe.InitBuffer(outQueue, 2, kAdapterElements * sizeof(float));
-
-    const uint32_t segments = (static_cast<uint32_t>(tiling.m) + kAdapterElements - 1) / kAdapterElements;
-    const uint64_t total = static_cast<uint64_t>(tiling.n) * segments;
-    const uint64_t block = GetBlockIdx();
-    const uint64_t stride = GetBlockNum();
-    const uint64_t iterations = block < total ? (total - block + stride - 1) / stride : 0;
-    for (uint64_t step = 0; step < iterations + 2; ++step) {
-        if (step < iterations) {
-            WholeGridEpilogueRead(tiling, product, c, block + step * stride, segments, productQueue, cQueue);
+    TBuf<TPosition::VECCALC> buf;
+    pipe.InitBuffer(buf, 2 * capacity * sizeof(float));
+    auto value = buf.Get<float>();
+    auto old = value[capacity];
+    const bool flat = t.m == t.pm && t.m == t.ldc;
+    const uint64_t elements = uint64_t(t.m) * t.n;
+    const uint32_t step = (t.m + 7) / 8 * 8;
+    const uint32_t batch =
+        min(capacity / step, (uint32_t(t.n) + uint32_t(GetBlockNum()) - 1) / uint32_t(GetBlockNum()));
+    const uint64_t tasks = flat ? (elements + capacity - 1) / capacity : (t.n + batch - 1) / batch;
+    for (uint64_t idx = GetBlockIdx(); idx < tasks; idx += GetBlockNum()) {
+        const uint32_t col = static_cast<uint32_t>(idx) * batch;
+        const uint64_t off = idx * capacity;
+        const uint32_t len = flat ? min(uint64_t(capacity), elements - off) : uint32_t(t.m);
+        const uint16_t rows = flat ? 1 : min(batch, uint32_t(t.n) - col);
+        const uint64_t src = flat ? off : uint64_t(col) * t.pm;
+        const uint64_t dst = flat ? off : uint64_t(col) * t.ldc;
+        const uint32_t n = flat ? len : rows * step;
+        const uint32_t srcGap = flat ? 0 : (t.pm - t.m) * 4U;
+        const uint32_t dstGap = flat ? 0 : (t.ldc - t.m) * 4U;
+        DataCopyPadExtParams<float> pad{false, 0, 0, 0};
+        DataCopyPad(value, product[src], {rows, len * 4U, srcGap, 0, 0}, pad);
+        if (t.beta != 0.0f)
+            DataCopyPad(old, c[dst], {rows, len * 4U, dstGap, 0, 0}, pad);
+        PipeBarrier<PIPE_ALL>();
+        if (t.alpha != 1.0f)
+            Muls(value, value, t.alpha, n);
+        if (t.beta != 0.0f) {
+            Muls(old, old, t.beta, n);
+            PipeBarrier<PIPE_V>();
+            Add(value, value, old, n);
         }
-        if (step >= 1 && step - 1 < iterations) {
-            WholeGridEpilogueCompute(tiling, block + (step - 1) * stride, segments, productQueue, cQueue, outQueue);
-        }
-        if (step >= 2) {
-            WholeGridEpilogueWrite(tiling, c, block + (step - 2) * stride, segments, outQueue);
-        }
+        PipeBarrier<PIPE_ALL>();
+        DataCopyPad(c[dst], value, {rows, len * 4U, 0, dstGap, 0});
+        PipeBarrier<PIPE_ALL>();
     }
 }
 
 void sgemm_arch22_wholegrid_pack_do(
     uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR workspace, const GemmArch22Tiling& tiling)
 {
-    sgemm_arch22_wholegrid_pack_kernel<<<blocks, nullptr, stream>>>(a, b, workspace, tiling);
+    GemmArch22Tiling packed = tiling;
+    packed.pk = tiling.computeK;
+    sgemm_arch22_pack_kernel<<<blocks, nullptr, stream>>>(a, b, workspace, packed);
+}
+
+extern "C" __global__ __aicore__ __vector__ void sgemm_arch22_reduce_kernel(GM_ADDR w, GM_ADDR cGm, GemmArch22Tiling t)
+{
+    KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
+    GlobalTensor<float> parts, c;
+    parts.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(w) + t.productOffset);
+    c.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(cGm));
+    TPipe pipe;
+    TBuf<TPosition::VECCALC> buf;
+    constexpr uint32_t kReductionWidth = 128;
+    const uint32_t step = (t.m + 7) / 8 * 8;
+    pipe.InitBuffer(buf, (t.parts + 1) * kReductionWidth * sizeof(float));
+    auto tmp = buf.Get<float>();
+    auto old = tmp[t.parts * step];
+    const uint32_t bytes = static_cast<uint32_t>(t.m * sizeof(float));
+    const uint32_t stride = static_cast<uint32_t>(t.partialStride - t.m) * sizeof(float);
+    DataCopyExtParams cp{static_cast<uint16_t>(t.parts), bytes, stride, 0, 0};
+    DataCopyExtParams one{1, bytes, 0, 0, 0};
+    DataCopyPadExtParams<float> pad{false, 0, 0, 0};
+    for (uint32_t col = GetBlockIdx(); col < static_cast<uint32_t>(t.n); col += GetBlockNum()) {
+        DataCopyPad(tmp, parts[static_cast<uint64_t>(col) * t.pm], cp, pad);
+        if (t.beta != 0.0f)
+            DataCopyPad(old, c[static_cast<uint64_t>(col) * t.ldc], one, pad);
+        PipeBarrier<PIPE_ALL>();
+        for (int i = 1; i < t.parts; ++i) {
+            Add(tmp, tmp, tmp[i * step], t.m);
+            PipeBarrier<PIPE_V>();
+        }
+        if (t.alpha != 1.0f)
+            Muls(tmp, tmp, t.alpha, t.m);
+        if (t.beta != 0.0f) {
+            Muls(old, old, t.beta, t.m);
+            PipeBarrier<PIPE_V>();
+            Add(tmp, tmp, old, t.m);
+        }
+        PipeBarrier<PIPE_ALL>();
+        DataCopyPad(c[static_cast<uint64_t>(col) * t.ldc], tmp, one);
+        PipeBarrier<PIPE_ALL>();
+    }
 }
 
 void sgemm_arch22_wholegrid_epilogue_do(
     uint32_t blocks, void* stream, GM_ADDR workspace, GM_ADDR c, const GemmArch22Tiling& tiling)
 {
-    sgemm_arch22_wholegrid_epilogue_kernel<<<blocks, nullptr, stream>>>(workspace, c, tiling);
+    if (tiling.parts > 1)
+        sgemm_arch22_reduce_kernel<<<blocks, nullptr, stream>>>(workspace, c, tiling);
+    else
+        sgemm_arch22_wholegrid_epilogue_kernel<<<blocks, nullptr, stream>>>(workspace, c, tiling);
 }
 
 // ---- Merged from gemm_wholegrid_nosplit_kernel.cpp ----
@@ -1167,6 +1170,19 @@ constexpr MatmulApiStaticTiling kNtTiling =
 constexpr MatmulApiStaticTiling kTnTiling =
     GetMatmulApiTiling<Fp32NoTrans, Fp32Trans, Fp32NoTrans, Fp32NoTrans>(kTnConfig);
 constexpr MatmulApiStaticTiling kTtTiling = GetMatmulApiTiling<Fp32Trans, Fp32Trans, Fp32NoTrans, Fp32NoTrans>(kConfig);
+// Small outputs with long reductions benefit from fewer K traversal steps.
+constexpr MatmulShapeParams kThinShape{16, 16, kMaxK, 16, 16, 512};
+constexpr MatmulConfig kThinConfig =
+    GetMMConfig<MatmulConfigMode::CONFIG_NORM>(kThinShape, kWholeGridFunc, kWholeGridBias);
+constexpr MatmulApiStaticTiling kThinTiling =
+    GetMatmulApiTiling<Fp32NoTrans, Fp32NoTrans, Fp32NoTrans, Fp32NoTrans>(kThinConfig);
+using ThinNnMatmul = MatmulImpl<Fp32NoTrans, Fp32NoTrans, Fp32NoTrans, Fp32NoTrans, kThinTiling>;
+constexpr MatmulShapeParams kShortShape{kRows, kCols, 128, 128, 128, 64};
+constexpr MatmulConfig kShortConfig =
+    GetMMConfig<MatmulConfigMode::CONFIG_NORM>(kShortShape, kWholeGridFunc, kWholeGridBias);
+constexpr MatmulApiStaticTiling kShortTiling =
+    GetMatmulApiTiling<Fp32NoTrans, Fp32NoTrans, Fp32NoTrans, Fp32NoTrans>(kShortConfig);
+using ShortNnMatmul = MatmulImpl<Fp32NoTrans, Fp32NoTrans, Fp32NoTrans, Fp32NoTrans, kShortTiling>;
 using NnMatmul = MatmulImpl<Fp32NoTrans, Fp32NoTrans, Fp32NoTrans, Fp32NoTrans, kNnTiling>;
 using NtMatmul = MatmulImpl<Fp32Trans, Fp32NoTrans, Fp32NoTrans, Fp32NoTrans, kNtTiling>;
 using TnMatmul = MatmulImpl<Fp32NoTrans, Fp32Trans, Fp32NoTrans, Fp32NoTrans, kTnTiling>;
@@ -1175,18 +1191,23 @@ using TtMatmul = MatmulImpl<Fp32Trans, Fp32Trans, Fp32NoTrans, Fp32NoTrans, kTtT
 template <bool LeftTrans, bool RightTrans, class MatmulT>
 __aicore__ inline void RunSquare(GM_ADDR aGm, GM_ADDR bGm, GM_ADDR cGm, GemmArch22Tiling tiling)
 {
-    const int32_t nTiles = (tiling.n + kRows - 1) / kRows;
+    const int32_t nTiles = (tiling.n + tiling.gridRows - 1) / tiling.gridRows;
     const int32_t nTile = static_cast<int32_t>(GetBlockIdx()) % nTiles;
-    const int32_t mTile = static_cast<int32_t>(GetBlockIdx()) / nTiles;
-    const int32_t nBase = nTile * kRows;
-    const int32_t mBase = mTile * kCols;
-    const int32_t rows = min(kRows, tiling.n - nBase);
-    const int32_t cols = min(kCols, tiling.m - mBase);
+    const int32_t mTiles = (tiling.m + tiling.gridCols - 1) / tiling.gridCols;
+    const int32_t mTile = (static_cast<int32_t>(GetBlockIdx()) / nTiles) % mTiles;
+    const int32_t part = static_cast<int32_t>(GetBlockIdx()) / (nTiles * mTiles);
+    const int32_t kStart = part * tiling.splitDepth;
+    const int32_t nBase = nTile * tiling.gridRows;
+    const int32_t mBase = mTile * tiling.gridCols;
+    const int32_t rows = min(tiling.gridRows, tiling.n - nBase);
+    const int32_t cols = min(tiling.gridCols, tiling.m - mBase);
     const int32_t computeK = tiling.computeK;
 
     GlobalTensor<float> left, right, output;
     auto* b = reinterpret_cast<__gm__ float*>(bGm);
     auto* a = reinterpret_cast<__gm__ float*>(aGm);
+    a += RightTrans ? kStart : static_cast<uint64_t>(kStart) * tiling.m;
+    b += LeftTrans ? static_cast<uint64_t>(kStart) * tiling.n : kStart;
     if constexpr (LeftTrans) {
         left.SetGlobalBuffer(b + nBase, static_cast<uint64_t>(computeK) * tiling.n - nBase);
     } else {
@@ -1198,7 +1219,8 @@ __aicore__ inline void RunSquare(GM_ADDR aGm, GM_ADDR bGm, GM_ADDR cGm, GemmArch
         right.SetGlobalBuffer(a + mBase, static_cast<uint64_t>(computeK) * tiling.m - mBase);
     }
     output.SetGlobalBuffer(
-        reinterpret_cast<__gm__ float*>(cGm) + static_cast<uint64_t>(nBase) * tiling.m + mBase,
+        reinterpret_cast<__gm__ float*>(cGm) + part * tiling.partialStride + static_cast<uint64_t>(nBase) * tiling.m +
+            mBase,
         static_cast<uint64_t>(rows) * tiling.m);
 
     TPipe pipe;
@@ -1207,7 +1229,7 @@ __aicore__ inline void RunSquare(GM_ADDR aGm, GM_ADDR bGm, GM_ADDR cGm, GemmArch
     matmul.Init(static_cast<const TCubeTiling*>(nullptr), &pipe);
     matmul.DisableBias();
     matmul.SetOrgShape(LeftTrans ? tiling.n : rows, tiling.m, computeK, computeK, tiling.m);
-    matmul.SetSingleShape(rows, cols, computeK);
+    matmul.SetSingleShape(rows, cols, min(tiling.splitDepth, computeK - kStart));
     matmul.SetTensorA(left, LeftTrans);
     matmul.SetTensorB(right, RightTrans);
     matmul.IterateAll(output, 0);
@@ -1222,7 +1244,12 @@ extern "C" __global__ __aicore__ __cube__ void sgemm_arch22_wholegrid_square_nn_
     // FP32 Cube defaults to HF32 on some CANN/SOC combinations, which truncates the
     // mantissa and drifts against the FP32 CPU golden over long K reductions.
     AscendC::SetHF32Mode(AscendC::HF32Mode::DISABLE);
-    RunSquare<false, false, NnMatmul>(a, b, c, tiling);
+    if (tiling.gridRows == 16 && tiling.gridCols == 16 && tiling.computeK >= 512)
+        RunSquare<false, false, ThinNnMatmul>(a, b, c, tiling);
+    else if (tiling.computeK <= 128)
+        RunSquare<false, false, ShortNnMatmul>(a, b, c, tiling);
+    else
+        RunSquare<false, false, NnMatmul>(a, b, c, tiling);
 }
 extern "C" __global__ __aicore__ __cube__ void sgemm_arch22_wholegrid_square_nt_kernel(
     GM_ADDR a, GM_ADDR b, GM_ADDR c, GemmArch22Tiling tiling)

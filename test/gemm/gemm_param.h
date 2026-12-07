@@ -8,8 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#ifndef GEMM_PARAM_H
-#define GEMM_PARAM_H
+#pragma once
 
 #include <complex>
 #include <string>
@@ -19,7 +18,7 @@
 #include "csv_loader.h"
 
 struct GemmParam : public BlasTestParamBase {
-    std::string func = "sgemm";
+    std::string func;
     aclblasOperation_t transA = ACLBLAS_OP_N;
     aclblasOperation_t transB = ACLBLAS_OP_N;
     int m = 0;
@@ -49,15 +48,24 @@ struct GemmParam : public BlasTestParamBase {
 
     GemmParam(const csv_map& map) : BlasTestParamBase(map)
     {
-        func = ReadMap(map, "func", "sgemm");
+#if defined(ARCH22_GEMM_TEST_HGEMM) && !defined(ARCH22_GEMM_TEST_CGEMM) && !defined(ARCH22_GEMM_TEST_SGEMM)
+        constexpr auto defaultFunc = "hgemm";
+#elif defined(ARCH22_GEMM_TEST_CGEMM) && !defined(ARCH22_GEMM_TEST_HGEMM) && !defined(ARCH22_GEMM_TEST_SGEMM)
+        constexpr auto defaultFunc = "cgemm";
+#else
+        constexpr auto defaultFunc = "sgemm";
+#endif
+        func = ReadMap(map, "func", defaultFunc);
         transA = parseOpTrans(ReadMap(map, "transA", "N"));
         transB = parseOpTrans(ReadMap(map, "transB", "N"));
         m = parseInt(ReadMap(map, "m", "0"));
         n = parseInt(ReadMap(map, "n", "0"));
         k = parseInt(ReadMap(map, "k", "0"));
-        alphaReal = parseFloat(ReadMap(map, "alpha_real", "1.0"));
+        const auto alpha = ReadMap(map, "alpha_real", ReadMap(map, "alpha", "1"));
+        const auto beta = ReadMap(map, "beta_real", ReadMap(map, "beta", "0"));
+        alphaReal = alpha == "null" ? 0.0f : parseFloat(alpha);
         alphaImag = parseFloat(ReadMap(map, "alpha_imag", "0.0"));
-        betaReal = parseFloat(ReadMap(map, "beta_real", "0.0"));
+        betaReal = beta == "null" ? 0.0f : parseFloat(beta);
         betaImag = parseFloat(ReadMap(map, "beta_imag", "0.0"));
 
         int physRowsA = (transA == ACLBLAS_OP_N) ? m : k;
@@ -70,8 +78,8 @@ struct GemmParam : public BlasTestParamBase {
         bFill = parseFill(ReadMap(map, "b_fill", "RANDOM"));
         cFill = parseFill(ReadMap(map, "c_fill", "VALUE_NORM_0"));
 
-        alphaNull = (ReadMap(map, "alpha_null", "false") == "true");
-        betaNull = (ReadMap(map, "beta_null", "false") == "true");
+        alphaNull = alpha == "null" || (ReadMap(map, "alpha_null", "false") == "true");
+        betaNull = beta == "null" || (ReadMap(map, "beta_null", "false") == "true");
         aNull = (ReadMap(map, "a_null", "false") == "true");
         bNull = (ReadMap(map, "b_null", "false") == "true");
         cNull = (ReadMap(map, "c_null", "false") == "true");
@@ -85,5 +93,3 @@ struct GemmParam : public BlasTestParamBase {
 
     bool isComplex() const { return func == "cgemm"; }
 };
-
-#endif // GEMM_PARAM_H

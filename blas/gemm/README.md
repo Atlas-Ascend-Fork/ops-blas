@@ -1,5 +1,7 @@
 # Gemm算子
 
+[English](README_en.md)
+
 ## 算子概述
 
 aclblasSgemm / aclblasCgemm / aclblasCgemmEx / aclblasHgemm 算子实现了通用矩阵乘法，核心运算为 C = alpha * op(A) * op(B) + beta * C。aclblasSgemm 支持单精度（FP32）数据类型，aclblasCgemm 支持复数单精度（COMPLEX64，每个复数由两个 FP32 分量组成）数据类型，aclblasCgemmEx 在此基础上允许 A/B/C 独立选择 FP32 / COMPLEX64 / FP16 / COMPLEX32 元素类型，aclblasHgemm 支持半精度（FLOAT16）数据类型（FLOAT32 累加）。均采用 BLAS 标准列主序存储。
@@ -26,6 +28,8 @@ C = alpha * op(A) * op(B) + beta * C
 | aclblasCgemmEx | 扩展复数通用矩阵乘法，A/B/C 可独立指定元素类型（Ascend 950） |
 | aclblasCgemm3m | 复数单精度三乘法通用矩阵乘法（950PR） |
 | aclblasHgemm | 半精度（FLOAT16）通用矩阵乘法，支持矩阵转置和 alpha/beta 缩放，FLOAT32 累加 |
+
+Atlas A2/A3 的 `aclblasSgemm`、`aclblasCgemm` 和 `aclblasHgemm` 用例及运行方法见[自测说明](../../test/gemm/arch22/README.md)。
 
 ## 算子执行接口
 
@@ -68,8 +72,8 @@ auto status = aclblasHgemmStridedBatched(handle, ACLBLAS_OP_N, ACLBLAS_OP_N,
 #### 产品支持情况
 
 - Ascend 950PR / Ascend 950DT：支持
-- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：不支持
-- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：不支持
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持
+- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持
 
 #### 函数原型
 
@@ -88,12 +92,12 @@ aclblasStatus_t aclblasSgemm(aclblasHandle_t handle, aclblasOperation_t transa, 
 | n | 输入 | int | op(B) 和 C 的列数，N >= 0，Host 内存 |
 | k | 输入 | int | op(A) 的列数和 op(B) 的行数，K >= 0，Host 内存 |
 | alpha | 输入 | const float*（FP32） | 标量 alpha 指针，指向 FP32 标量，不可为 nullptr，Host 内存 |
-| A | 输入 | const float*（FP32） | 矩阵 A 的设备内存指针，FP32，列主序；当 K > 0 时不可为 nullptr，Device 内存 |
+| A | 输入 | const float*（FP32） | 矩阵 A 的设备内存指针，FP32，列主序；M、N、K 均大于 0 且 alpha 非零时须为有效指针 |
 | lda | 输入 | int | 矩阵 A 的主维度（列主序），transA=N 时 lda >= max(1, M)，transA=T/C 时 lda >= max(1, K)，Host 内存 |
-| B | 输入 | const float*（FP32） | 矩阵 B 的设备内存指针，FP32，列主序；当 K > 0 时不可为 nullptr，Device 内存 |
+| B | 输入 | const float*（FP32） | 矩阵 B 的设备内存指针，FP32，列主序；M、N、K 均大于 0 且 alpha 非零时须为有效指针 |
 | ldb | 输入 | int | 矩阵 B 的主维度（列主序），transB=N 时 ldb >= max(1, K)，transB=T/C 时 ldb >= max(1, N)，Host 内存 |
 | beta | 输入 | const float*（FP32） | 标量 beta 指针，指向 FP32 标量，不可为 nullptr，Host 内存 |
-| C | 输入/输出 | float*（FP32） | 矩阵 C 的设备内存指针，FP32，列主序；当 K > 0 或 beta != 0 时不可为 nullptr，Device 内存 |
+| C | 输入/输出 | float*（FP32） | 矩阵 C 的设备内存指针，FP32，列主序；M、N 均大于 0 时传入有效的输出缓冲区 |
 | ldc | 输入 | int | 矩阵 C 的主维度（列主序），ldc >= max(1, M)，Host 内存 |
 
 #### 约束说明
@@ -108,14 +112,11 @@ aclblasStatus_t aclblasSgemm(aclblasHandle_t handle, aclblasOperation_t transa, 
 - ldc >= max(1, m)
 - alpha 不可为 nullptr
 - beta 不可为 nullptr
-- k > 0 时 A 不可为 nullptr
-- k > 0 时 B 不可为 nullptr
-- k > 0 或 beta != 0 时 C 不可为 nullptr
 
 边界情况处理：
 - m == 0 或 n == 0 时直接返回 ACLBLAS_STATUS_SUCCESS，不执行计算
 - k == 0 或 alpha == 0 时跳过矩阵乘，执行 C = beta * C（beta == 0 时置零，beta == 1 时不变，其他值逐元素缩放）
-- beta == 0.0f 时 C 无需在调用前初始化
+- beta == 0.0f 时 C 无需在调用前初始化。Ascend 950PR / 950DT 在 k 和 beta 均为零时也允许 C 为空
 
 依赖限制：
 - arch35（Ascend 950）的 Cube kernel 使用 tensor_api，需 asc-devkit >= 9.1（ASC_DEVKIT_MAJOR >= 9 且 ASC_DEVKIT_MINOR > 0）
@@ -331,9 +332,9 @@ result C (column-major):
 
 #### 产品支持情况
 
-- Ascend 950PR / Ascend 950DT：支持（arch35 实现）
-- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持（arch22 实现）
-- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：不支持
+- Ascend 950PR / Ascend 950DT：支持
+- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持
 
 #### Ascend 950PR 实现说明
 
@@ -343,18 +344,6 @@ result C (column-major):
 - 存储格式：BLAS 列主序，支持 `N`、`T`、`C` 全部转置组合
 - 自测目录：`test/gemm/cgemm/arch35/`
 - 精度测试：`./build/test/gemm/cgemm/cgemm_test`
-
-#### Atlas A2/A3 实现说明
-
-- 实现目录：`blas/gemm/arch22/`
-- 实现方式：三阶段管线。Phase 0 把 A/B 拆为实部/虚部实数平面；Phase 1 通过子句柄把四个实数乘积交给同目录的 `aclblasSgemm`；Phase 2 做复数 alpha/beta 组装写回 C。
-- 共轭由 Phase 1 四个实数乘积的标量符号承载（`s_a`/`s_b` 对共轭操作数取 -1），因此 Phase 0 不需要区分 `OP_T` 与 `OP_C`，四种转置/共轭组合共用同一套拆分与发射表。
-- 数据类型与存储格式同 arch35：`aclblasComplex`、BLAS 列主序，支持 `N`、`T`、`C`。
-- 自测目录：`test/gemm/cgemm/arch22/`
-- 精度测试：`./build/test/gemm/cgemm/cgemm_test`
-- 工作区约为 `2*(m*k + k*n + 2*m*n)` 个 float 加 4MiB 余量；超出 `ACLBLAS_MAX_WORKSPACE_SIZE`（2 GiB）时返回 `ACLBLAS_STATUS_ALLOC_FAILED`。
-- `alpha=(0,0)` 或 `k=0` 时跳过全部实数乘积，仅按 `beta` 更新 C；`alpha=(0,0)` 且 `beta=(1,0)` 时直接返回，不发射任何 kernel。
-- **K 分块**：arch22 实数入口在 `K > 1024` 且 `M/N` 均小于 wholegrid 门限时计算结果错误（[ops-blas#1077](https://gitcode.com/cann/ops-blas/issues/1077)，910B3 实测 512×512×1536 有 262123/262144 个元素错误）。本实现因此把归约长度按 1024 切块后逐块累加到同一实部/虚部平面——累加是精确的 fp32 加法，精度不低于单次长归约。#1077 修复后可移除此分块。
 
 #### 函数原型
 
@@ -373,9 +362,9 @@ aclblasStatus_t aclblasCgemm(aclblasHandle_t handle, aclblasOperation_t transa, 
 | n | 输入 | int | op(B) 和 C 的列数，N >= 0，Host 内存 |
 | k | 输入 | int | op(A) 的列数和 op(B) 的行数，K >= 0，Host 内存 |
 | alpha | 输入 | const aclblasComplex* | 标量 alpha 指针，不可为 nullptr，Host 内存 |
-| A | 输入 | const aclblasComplex* | 矩阵 A 的设备内存指针，COMPLEX64，列主序；当 M > 0、N > 0 且 K > 0 时不可为 nullptr，Device 内存 |
+| A | 输入 | const aclblasComplex* | 矩阵 A 的设备内存指针，COMPLEX64，列主序；M、N、K 均大于 0 时传入有效指针 |
 | lda | 输入 | int | 矩阵 A 的主维度（列主序），transA=N 时 lda >= max(1, M)，transA=T/C 时 lda >= max(1, K)，Host 内存 |
-| B | 输入 | const aclblasComplex* | 矩阵 B 的设备内存指针，COMPLEX64，列主序；当 M > 0、N > 0 且 K > 0 时不可为 nullptr，Device 内存 |
+| B | 输入 | const aclblasComplex* | 矩阵 B 的设备内存指针，COMPLEX64，列主序；M、N、K 均大于 0 时传入有效指针 |
 | ldb | 输入 | int | 矩阵 B 的主维度（列主序），transB=N 时 ldb >= max(1, K)，transB=T/C 时 ldb >= max(1, N)，Host 内存 |
 | beta | 输入 | const aclblasComplex* | 标量 beta 指针，不可为 nullptr，Host 内存 |
 | C | 输入/输出 | aclblasComplex* | 矩阵 C 的设备内存指针，COMPLEX64，列主序；当 M > 0 且 N > 0 时不可为 nullptr，Device 内存 |
@@ -393,13 +382,11 @@ aclblasStatus_t aclblasCgemm(aclblasHandle_t handle, aclblasOperation_t transa, 
 - ldc >= max(1, m)
 - alpha 不可为 nullptr
 - beta 不可为 nullptr
-- m > 0、n > 0 且 k > 0 时 A 不可为 nullptr（alpha == 0 时同样不豁免）
-- m > 0、n > 0 且 k > 0 时 B 不可为 nullptr（alpha == 0 时同样不豁免）
-- m > 0 且 n > 0 时 C 不可为 nullptr
+- Atlas A2/A3 还支持 Device 上的 alpha 和 beta。alpha 为零时，这些产品允许 A、B 为空
 
 边界情况处理：
 - m == 0 或 n == 0 时直接返回 ACLBLAS_STATUS_SUCCESS，不执行计算，且发生在 A/B/C 指针校验之前
-- k == 0 或 alpha == 0 时跳过矩阵乘，执行 C = beta * C（beta == 0 时置零，beta == 1 时不变，其他值逐元素缩放）；alpha == 0 时 A/B 仍须满足上述非空约束
+- k == 0 或 alpha == 0 时跳过矩阵乘，执行 C = beta * C（beta == 0 时置零，beta == 1 时不变，其他值逐元素缩放）
 - beta == 0.0f 时 C 无需在调用前初始化
 
 依赖限制：
@@ -993,8 +980,8 @@ m,n>0 时 C 必须非空。beta=0 不读取旧 C，输出 padding 不被修改�
 #### 产品支持情况
 
 - Ascend 950PR / Ascend 950DT：支持
-- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：不支持
-- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：不支持
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持
+- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持
 
 #### Ascend 950PR 实现说明
 
@@ -1005,8 +992,8 @@ m,n>0 时 C 必须非空。beta=0 不读取旧 C，输出 padding 不被修改�
 - Kernel 设计：
     - Cube kernel `hgemm_kernel_fp16`：`(GROUP_M x GROUP_N) = (2 x 2)` 个 `128 x 128` tile 组共享 L0A/L0B 操作数，L0C 以 FLOAT32 累加；L1 以 128KB K 分块（K_CHUNK=128）组织为 512KB L1 上的 4 级环形缓冲，L0A/L0B 以 64-K 子块（单条 `(128 x 128 x 64)` Mmad）2 级乒乓装载；Fixpipe 经 `L0C -> GM` 完成 FLOAT32 -> FLOAT16 转换，并与下一 tile 组的装载流水重叠
     - 多核切分按组级代价模型（MAC 与带宽代价取大）选取最优矩形分块，偏好每核保持完整 `2 x 2` tile 组
-    - `alpha/beta` 量纲通过 AIV 向量 kernel `hgemm_alpha_beta_kernel` 以 FLOAT32 精度施加（alpha != 1 或 beta != 0 时经 FLOAT32 workspace 中转）
-    - `alpha == 0` / `k == 0` 退化路径：`C = beta * C`（beta == 0 时仅对 m*n 逻辑区域置零，保留前导维填充）
+    - 计算矩阵乘积且满足 `alpha != 1 || beta != 0` 时，AIV 向量 kernel `hgemm_alpha_beta_kernel` 使用 FLOAT32 精度对结果进行缩放，需 `CeilAlign(M, 16) * N * 4` 字节的工作区（见 `aclblasSetWorkspace`）。库管理的工作区扩容上限为 2 GiB
+    - `alpha == 0` / `k == 0` 退化路径：`C = beta * C`（beta == 0 时仅对 m*n 逻辑区域置零，保留前导维填充）。k 和 beta 均为零时也允许 C 为空
 - 自测目录：`test/gemm/hgemm/arch35/`
 - 精度/性能测试：`./build/test/gemm/hgemm/hgemm_test`
 
@@ -1032,7 +1019,7 @@ aclblasStatus_t aclblasHgemm(aclblasHandle_t handle, aclblasOperation_t transa, 
 | B | 输入 | const aclblasHalf* | 矩阵 B 的设备内存指针，FLOAT16，列主序；M > 0、N > 0、K > 0 且 alpha != 0 时不可为 nullptr |
 | ldb | 输入 | int | 矩阵 B 的前导维度（列主序），transB=N 时 ldb >= max(1, K)，transB=T/C 时 ldb >= max(1, N) |
 | beta | 输入 | const aclblasHalf* | FLOAT16 标量 beta 指针，不可为 nullptr，Host 内存；beta = 0 时 C 不必是有效输入（置零输出） |
-| C | 输入/输出 | aclblasHalf* | 矩阵 C 的设备内存指针，FLOAT16，列主序，原地覆写；M > 0、N > 0 且（K > 0 或 beta != 0）时不可为 nullptr |
+| C | 输入/输出 | aclblasHalf* | 矩阵 C 的设备内存指针，FLOAT16，列主序，原地覆写；M、N 均大于 0 时传入有效的输出缓冲区 |
 | ldc | 输入 | int | 矩阵 C 的前导维度（列主序），ldc >= max(1, M) |
 
 #### 约束说明
@@ -1040,8 +1027,7 @@ aclblasStatus_t aclblasHgemm(aclblasHandle_t handle, aclblasOperation_t transa, 
 - 参数校验顺序：handle / transa / transb / m,n,k / lda,ldb,ldc / alpha,beta 判空先于 m,n 短路判定（M = 0 或 N = 0 时 alpha/beta 仍不可为 nullptr）；A/B/C 判空后于短路判定
 - 非法枚举返回 `ACLBLAS_STATUS_INVALID_ENUM`；负维度、非法前导维、空指针返回 `ACLBLAS_STATUS_INVALID_VALUE`
 - 不支持非连续 Tensor（仅前导维语义）、不支持 broadcast；C 为原地覆写
-- FLOAT16 累加在 L0C 中以 FLOAT32 进行；输出按 IEEE 754 就近舍入转回 FLOAT16
-- alpha != 1 或 beta != 0 时经 FLOAT32 workspace 中转施加量纲，需 `CeilAlign(M, 16) * N * 4` 字节（见 `aclblasSetWorkspace`）；请求超过 handle workspace 上限（2 GiB）时返回 `ACLBLAS_STATUS_ALLOC_FAILED`
+- FLOAT16 输入以 FLOAT32 累加，输出按 IEEE 754 就近舍入转回 FLOAT16
 
 #### 精度验证
 

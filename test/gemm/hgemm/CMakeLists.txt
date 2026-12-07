@@ -9,3 +9,8 @@
 # ----------------------------------------------------------------------------------------------------------
 
 ops_blas_add_gtest_tests(${OPS_BLAS} hgemm_test)
+
+if("arch22" IN_LIST SOC_ARCH_DIRS)
+    target_sources(hgemm_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../arch22/gemm_test_acceptance.cpp")
+    target_compile_definitions(hgemm_test PRIVATE ARCH22_GEMM_TEST_HGEMM)
+endif()

@@ -141,12 +141,12 @@ bool RunCgemmShape(aclblasHandle_t handle, const CgemmParam& base, std::function
     if (p.m <= 0 || p.n <= 0 || p.k < 0) {
         return false;
     }
-    std::vector<aclblasComplex> a =
-        (rowsA > 0 && colsA > 0) ? makeBlasComplexMatrix(rowsA, colsA, p.lda, p.aFill, p.randomSeed) :
-                                   std::vector<aclblasComplex>{};
-    std::vector<aclblasComplex> b =
-        (rowsB > 0 && colsB > 0) ? makeBlasComplexMatrix(rowsB, colsB, p.ldb, p.bFill, p.randomSeed + 1U) :
-                                   std::vector<aclblasComplex>{};
+    std::vector<aclblasComplex> a = (rowsA > 0 && colsA > 0) ?
+                                        makeBlasComplexMatrix(rowsA, colsA, p.lda, p.aFill, p.randomSeed) :
+                                        std::vector<aclblasComplex>{};
+    std::vector<aclblasComplex> b = (rowsB > 0 && colsB > 0) ?
+                                        makeBlasComplexMatrix(rowsB, colsB, p.ldb, p.bFill, p.randomSeed + 1U) :
+                                        std::vector<aclblasComplex>{};
     std::vector<aclblasComplex> c = makeBlasComplexMatrix(p.m, p.n, p.ldc, p.cFill, p.randomSeed + 2U);
     const std::vector<aclblasComplex> input = c;
     std::vector<aclblasComplex> golden = c;
@@ -191,6 +191,20 @@ CgemmParam MakeCgemmCase(
     return p;
 }
 } // namespace
+
+TEST_F(CgemmTest, RetainsSmallTermBetweenOppositeComplexValues)
+{
+    const aclblasComplex one{1.0F, 0.0F};
+    const aclblasComplex zero{0.0F, 0.0F};
+    const aclblasComplex a[] = {{1.0e8F, 1.0e8F}, {1.0F, -2.0F}, {-1.0e8F, -1.0e8F}};
+    const aclblasComplex b[] = {one, one, one};
+    aclblasComplex c{};
+    ASSERT_EQ(
+        aclblasCgemm_npu(handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, 1, 1, 3, &one, a, 1, b, 3, &zero, &c, 1),
+        ACLBLAS_STATUS_SUCCESS);
+    EXPECT_EQ(c.real, 1.0F);
+    EXPECT_EQ(c.imag, -2.0F);
+}
 
 TEST_F(CgemmTest, NullHandle)
 {

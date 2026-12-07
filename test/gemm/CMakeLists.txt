@@ -8,4 +8,22 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # ----------------------------------------------------------------------------------------------------------
 
-ops_blas_add_gtest_tests(${OPS_BLAS} gemm_test)
+if("arch22" IN_LIST SOC_ARCH_DIRS)
+    if("gemm" IN_LIST TEST_NAMES)
+        ops_blas_add_gtest_tests(${OPS_BLAS} gemm_test)
+        target_compile_definitions(gemm_test PRIVATE ARCH22_GEMM_TEST_SGEMM)
+        target_sources(gemm_test PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/arch22/sgemm_test_acceptance.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/cgemm/arch22/cgemm_test_acceptance.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/hgemm/arch22/hgemm_test_acceptance.cpp")
+    endif()
+    if("sgemm" IN_LIST TEST_NAMES)
+        ops_blas_add_gtest_tests(${OPS_BLAS} sgemm_test)
+        target_compile_definitions(sgemm_test PRIVATE ARCH22_GEMM_TEST_SGEMM)
+        target_sources(sgemm_test PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/arch22/gemm_test.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/arch22/gemm_test_acceptance.cpp")
+    endif()
+else()
+    ops_blas_add_gtest_tests(${OPS_BLAS} gemm_test)
+endif()

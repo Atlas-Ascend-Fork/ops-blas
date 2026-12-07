@@ -29,15 +29,18 @@
 #define GM_ADDR uint8_t*
 #endif
 
-// Phase 0 (AIV): one complex operand -> its two packed real planes. The shared
-// implementation in common/helper/complex_blas3_arch22.h; negateImag folds the
-// conjugation of trans = 'C' into the imaginary plane.
 void cgemm_split_kernel_do(
-    uint32_t blockDim, void* stream, GM_ADDR a, GM_ADDR ar, GM_ADDR ai, CBlas3SplitTilingData tiling);
+    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR planesA, GM_ADDR planesB, CgemmSplitPair tiling);
 
-// Phase 1b (AIV): accumulate one real product plane into re or im.
-void cgemm_accum_kernel_do(uint32_t blockDim, void* stream, GM_ADDR dst, GM_ADDR src, CgemmAccumTilingData tiling);
+void cgemm_products_do(
+    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR products, bool transposeA, bool transposeB,
+    CgemmProductTiling tiling);
 
-// Phase 2 (AIV): assemble the complex result from the two real product planes.
-void cgemm_combine_kernel_do(
-    uint32_t blockDim, void* stream, GM_ADDR re, GM_ADDR im, GM_ADDR c, CgemmCombineTilingData tiling);
+void cgemm_combine_kernel_do(uint32_t blocks, void* stream, GM_ADDR products, GM_ADDR c, CgemmCombineTilingData tiling);
+
+void cgemm_direct_do(uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, CgemmDirectTiling t);
+
+void cgemm_expand_do(
+    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR packed, GM_ADDR b, GM_ADDR packedB, CgemmDirectTiling t);
+void cgemm_interleaved_do(uint32_t blocks, void* stream, GM_ADDR packed, GM_ADDR b, GM_ADDR c, CgemmDirectTiling t);
+void cgemm_unpack_do(uint32_t blocks, void* stream, GM_ADDR packed, GM_ADDR c, CgemmDirectTiling t);
