@@ -137,8 +137,9 @@ bool AllocAndCopy(
         return false;
     }
     for (int i = 0; i < TOTAL_RUNS; ++i) {
-        if (aclrtMemcpy(xDev + static_cast<size_t>(i) * xHost.size(), xBytes, xHost.data(), xBytes,
-                        ACL_MEMCPY_HOST_TO_DEVICE) != ACL_SUCCESS) {
+        if (aclrtMemcpy(
+            xDev + static_cast<size_t>(i) * xHost.size(), xBytes, xHost.data(), xBytes,
+            ACL_MEMCPY_HOST_TO_DEVICE) != ACL_SUCCESS) {
             FreePair(aDev, xDev);
             aDev = nullptr;
             xDev = nullptr;
