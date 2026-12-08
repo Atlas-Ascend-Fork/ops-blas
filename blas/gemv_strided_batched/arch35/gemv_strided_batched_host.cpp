@@ -25,7 +25,7 @@ static constexpr const char* K_OP_NAME = "aclblasGemvStridedBatched";
 #define GM_ADDR uint8_t*
 #endif
 
-void gemv_strided_batched_kernel_do(
+aclError gemv_strided_batched_kernel_do(
     GM_ADDR A, GM_ADDR x, GM_ADDR y, const GemvStridedBatchedTilingData& tiling, uint32_t numBlocks, void* stream);
 
 struct GemvBufLayout {
@@ -233,9 +233,13 @@ static aclblasStatus_t LaunchKernel(
     _aclblas_handle* h, const T_IN* A, const T_IN* x, T_OUT* y, const GemvStridedBatchedTilingData& tiling,
     uint32_t usedCoreNum)
 {
-    gemv_strided_batched_kernel_do(
+    const aclError launchRet = gemv_strided_batched_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<T_IN*>(A)), reinterpret_cast<uint8_t*>(const_cast<T_IN*>(x)),
         reinterpret_cast<uint8_t*>(y), tiling, usedCoreNum, h->stream);
+    if (launchRet != ACL_SUCCESS) {
+        OP_LOGE(K_OP_NAME, "kernel launch failed, ACL error %d.", static_cast<int>(launchRet));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }

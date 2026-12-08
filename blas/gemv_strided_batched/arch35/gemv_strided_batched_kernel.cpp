@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <type_traits>
+#include "acl/acl_rt.h"
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
 #include "simt_api/asc_fp16.h"
@@ -617,8 +618,13 @@ extern "C" __global__ __aicore__ void gemv_strided_batched(
 #undef D_TRANS
 }
 
-void gemv_strided_batched_kernel_do(
+aclError gemv_strided_batched_kernel_do(
     GM_ADDR A, GM_ADDR x, GM_ADDR y, const GemvStridedBatchedTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch check only reports
+    // this launch's own failure (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     gemv_strided_batched<<<numBlocks, nullptr, stream>>>(A, x, y, tiling);
+    // issue #1228: 返回发射阶段错误码，host 据此返回 EXECUTION_FAILED（对齐 sspmv 口径）
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

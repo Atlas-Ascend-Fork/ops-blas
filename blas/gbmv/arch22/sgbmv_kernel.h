@@ -11,14 +11,15 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "sgbmv_tiling_data.h"
 
-void sgbmv_kernel_do(
+aclError sgbmv_kernel_do(
     uint8_t* a, uint8_t* x, uint8_t* y, uint8_t* workSpace, const SgbmvTilingData& tiling, uint32_t numBlocks,
     void* stream);
 
 // L1 column-split entry (compact band storage N path); requires a workspace
 // of cores * ceil8(m) floats and a column-partitioned grid.
-void sgbmv_kernel_l1_do(
+aclError sgbmv_kernel_l1_do(
     uint8_t* a, uint8_t* x, uint8_t* y, uint8_t* workSpace, const SgbmvTilingData& tiling, uint32_t numBlocks,
     void* stream);

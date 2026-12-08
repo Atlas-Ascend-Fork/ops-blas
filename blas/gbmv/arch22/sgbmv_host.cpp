@@ -257,15 +257,23 @@ aclblasStatus_t aclblasSgbmv(
         tiling.colSplit = 1U;
         tiling.useCoreNum = l1Cores;
         workSpace = reinterpret_cast<uint8_t*>(GetEffectiveWorkspace(h));
-        sgbmv_kernel_l1_do(
+        const aclError l1LaunchRet = sgbmv_kernel_l1_do(
             reinterpret_cast<uint8_t*>(const_cast<float*>(A)), reinterpret_cast<uint8_t*>(const_cast<float*>(x)),
             reinterpret_cast<uint8_t*>(y), workSpace, tiling, tiling.useCoreNum, h->stream);
+        if (l1LaunchRet != ACL_SUCCESS) {
+            OP_LOGE("aclblasSgbmv", "kernel launch failed, ACL error %d.", static_cast<int>(l1LaunchRet));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
         return ACLBLAS_STATUS_SUCCESS;
     }
 
-    sgbmv_kernel_do(
+    const aclError launchRet = sgbmv_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<float*>(A)), reinterpret_cast<uint8_t*>(const_cast<float*>(x)),
         reinterpret_cast<uint8_t*>(y), nullptr, tiling, tiling.useCoreNum, h->stream);
+    if (launchRet != ACL_SUCCESS) {
+        OP_LOGE("aclblasSgbmv", "kernel launch failed, ACL error %d.", static_cast<int>(launchRet));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }

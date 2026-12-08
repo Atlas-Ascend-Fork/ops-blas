@@ -523,9 +523,14 @@ __global__ __aicore__ void sgbmv_kernel_l1(
     ProcessSgbmvNColSplit(blkIdx, numBlocks, tiling, a, x, y, workSpace);
 }
 
-void sgbmv_kernel_l1_do(
+aclError sgbmv_kernel_l1_do(
     uint8_t* a, uint8_t* x, uint8_t* y, uint8_t* workSpace, const SgbmvTilingData& tiling, uint32_t numBlocks,
     void* stream)
 {
+    // Drain any stale thread-level error so the post-launch check only reports
+    // this launch's own failure (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     sgbmv_kernel_l1<<<numBlocks, nullptr, stream>>>(a, x, y, workSpace, tiling);
+    // issue #1223: 返回发射阶段错误码，host 据此返回 EXECUTION_FAILED（对齐 sgbmv_kernel_do 口径）
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
