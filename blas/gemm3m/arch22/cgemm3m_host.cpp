@@ -690,6 +690,25 @@ aclblasStatus_t RunCgemm3m(
     CombineProducts(internal->stream, ws, DeviceAddress(C), direct, blocks, hasProduct);
     return LaunchStatus();
 }
+
+// issue #1798: alpha/beta 支持 Host/Device 两种位置，解析出 host 副本再使用
+// （对齐 cgemm_host.cpp ReadCgemmScalars 口径），Device 标量不再被主机解引用
+aclblasStatus_t ReadCgemm3mScalars(
+    aclrtStream stream, const aclblasComplex* alpha, const aclblasComplex* beta, aclblasComplex& alphaValue,
+    aclblasComplex& betaValue)
+{
+    const aclblasStatus_t alphaRet = ReadScalarFromHostOrDevice(alpha, stream, alphaValue);
+    if (alphaRet != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(OP_TAG, "read alpha failed, ret=%d", static_cast<int>(alphaRet));
+        return alphaRet;
+    }
+    const aclblasStatus_t betaRet = ReadScalarFromHostOrDevice(beta, stream, betaValue);
+    if (betaRet != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(OP_TAG, "read beta failed, ret=%d", static_cast<int>(betaRet));
+        return betaRet;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
 } // namespace
 
 extern "C" aclblasStatus_t aclblasCgemm3m(
@@ -704,7 +723,16 @@ extern "C" aclblasStatus_t aclblasCgemm3m(
     if (m == 0 || n == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
-    const bool hasProduct = k != 0 && (alpha->real != 0.0F || alpha->imag != 0.0F);
+    auto* internal = static_cast<_aclblas_handle*>(handle);
+    // issue #1798: alpha/beta 支持 Host/Device 两种位置，解析出 host 副本再使用
+    // （对齐 cgemm_host.cpp ReadCgemmScalars 口径），Device 标量不再被主机解引用
+    aclblasComplex alphaValue{};
+    aclblasComplex betaValue{};
+    const aclblasStatus_t scalarStatus = ReadCgemm3mScalars(internal->stream, alpha, beta, alphaValue, betaValue);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    const bool hasProduct = k != 0 && (alphaValue.real != 0.0F || alphaValue.imag != 0.0F);
     if (C == nullptr) {
         OP_LOGE(OP_TAG, "C must not be nullptr for a non-empty output");
         return ACLBLAS_STATUS_INVALID_VALUE;
@@ -713,10 +741,8 @@ extern "C" aclblasStatus_t aclblasCgemm3m(
         OP_LOGE(OP_TAG, "%s must not be nullptr when k > 0 and alpha is nonzero", A == nullptr ? "A" : "B");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (!hasProduct && beta->real == 1.0F && beta->imag == 0.0F) {
+    if (!hasProduct && betaValue.real == 1.0F && betaValue.imag == 0.0F) {
         return ACLBLAS_STATUS_SUCCESS;
     }
-    return RunCgemm3m(
-        static_cast<_aclblas_handle*>(handle), transa, transb, m, n, k, *alpha, A, lda, B, ldb, *beta, C, ldc,
-        hasProduct);
+    return RunCgemm3m(internal, transa, transb, m, n, k, alphaValue, A, lda, B, ldb, betaValue, C, ldc, hasProduct);
 }

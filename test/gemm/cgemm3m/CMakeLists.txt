@@ -8,9 +8,9 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # ----------------------------------------------------------------------------------------------------------
 
-if("arch35" IN_LIST SOC_ARCH_DIRS)
+if("arch35" IN_LIST SOC_ARCH_DIRS OR "arch22" IN_LIST SOC_ARCH_DIRS)
     ops_blas_add_gtest_tests(${OPS_BLAS} cgemm3m_test)
 else()
     # This operator has no tests for other architectures; do not auto-discover an empty target set.
-    message(STATUS "Skipping cgemm3m tests: arch35 is required")
+    message(STATUS "Skipping cgemm3m tests: arch22 or arch35 is required")
 endif()
