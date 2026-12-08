@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <climits>
+#include <iostream>
 #include <optional>
 #include <vector>
 
@@ -21,13 +22,13 @@
 #include "fill.h"
 #include "stbsv_param.h"
 #include "stbsv_golden.h"
+#include "stbsv_verify.h"
 #include "stbsv_npu_wrapper.h"
 
 class StbsvArch35Test : public BlasTest<StbsvParam> {};
 
 INSTANTIATE_TEST_SUITE_P(
-    Stbsv, StbsvArch35Test,
-    ::testing::ValuesIn(GetCasesFromCsv<StbsvParam>(ReplaceFileExtension2Csv(__FILE__))),
+    Stbsv, StbsvArch35Test, ::testing::ValuesIn(GetCasesFromCsv<StbsvParam>(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<StbsvParam>);
 
 struct StbsvFixture {
@@ -108,27 +109,8 @@ struct StbsvFixture {
 
     void Verify(aclblasHandle_t handle, aclblasStatus_t ret)
     {
-        if (p.expectResult != ACLBLAS_STATUS_SUCCESS) {
-            EXPECT_EQ(static_cast<int>(ret), static_cast<int>(p.expectResult));
-            return;
-        }
-        ASSERT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_SUCCESS))
-            << "Unexpected NPU error code: " << static_cast<int>(ret);
-        if (p.n <= 0) {
-            return;
-        }
-        if (xDev.has_value()) {
-            ASSERT_EQ(aclrtSynchronizeDevice(), ACL_SUCCESS);
-            xDev->copyToHost(xHost.data(), xSize * sizeof(float));
-        }
-        aclblasStbsv_cpu(handle, p.uplo, p.trans, p.diag, p.n, effK,
-                         aHost.data(), allocLda, golden.data(), p.incx);
-        const float* outPtr = (p.incx < 0) ? xHost.data() + (p.n - 1) * absIncx : xHost.data();
-        const float* goldPtr = (p.incx < 0) ? golden.data() + (p.n - 1) * absIncx : golden.data();
-        VerifyConfig cfg;
-        applyMixedTolerance(cfg, ACL_FLOAT, goldPtr, static_cast<size_t>(p.n));
-        EXPECT_TRUE(Verifier::verifyVector(outPtr, goldPtr,
-            static_cast<size_t>(p.n), (p.incx < 0) ? -absIncx : absIncx, cfg, p.caseName));
+        VerifyStbsvResult(handle, ret, p, xDev, xHost, aHost, golden, xSize, effK, allocLda, absIncx,
+                          [](VerifyConfig&) {});
     }
 };
 
