@@ -116,6 +116,7 @@ def main():
     env = os.environ.copy()
     if args.device is not None:
         env["ASCEND_DEVICE_ID"] = str(args.device)
+        env["BLAS_DEVICE_ID"] = str(args.device)
 
     patterns = [pattern for pattern in args.filter.split(":") if pattern]
     results = []

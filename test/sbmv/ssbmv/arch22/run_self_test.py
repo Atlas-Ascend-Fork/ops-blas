@@ -59,6 +59,7 @@ def run_accuracy(binary, device):
     env = os.environ.copy()
     if device is not None:
         env["ASCEND_DEVICE_ID"] = str(device)
+        env["BLAS_DEVICE_ID"] = str(device)
     result = subprocess.run(
         [str(binary), "--gtest_filter=-*TC_PF*"],
         capture_output=True,
