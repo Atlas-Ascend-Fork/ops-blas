@@ -16,7 +16,12 @@
 #include "common/helper/kernel_constant.h"
 #include "chemv_tiling_data.h"
 
-void chemv_kernel_do(uint8_t* a, uint8_t* x, uint8_t* y, uint32_t blocks, const ChemvTilingData& tiling, void* stream);
+// Returns the launch-stage status of this invocation (parameter validation and
+// task submission errors only; kernel execution errors are asynchronous and
+// surface at stream synchronization). Stale thread-local runtime errors are
+// pre-cleared before the launch so the return value reflects only this launch;
+// see chemv_RegOrdered.cpp.
+aclError chemv_kernel_do(uint8_t* a, uint8_t* x, uint8_t* y, uint32_t blocks, const ChemvTilingData& t, void* stream);
 
 namespace {
 aclblasStatus_t ValidateChemvAttributes(
@@ -102,10 +107,14 @@ aclblasStatus_t LaunchChemvKernel(
     }
     const uint32_t blocks = std::min(CeilDiv<uint32_t>(n, rowsPerBlock), cores);
     const auto t = ChemvMakeTiling(n, lda, uplo, incx, incy, a, b, rowsPerBlock);
-    chemv_kernel_do(
+    const aclError launchErr = chemv_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(y), blocks, t,
         handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasChemv", "chemv_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 } // namespace

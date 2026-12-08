@@ -11,8 +11,13 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "crot_tiling_data.h"
 
-// crot_kernel_do: host-side kernel launcher.
-void crot_kernel_do(
+// crot_kernel_do: host-side kernel launcher. Returns the launch-stage status of
+// this invocation (parameter validation and task submission errors only; kernel
+// execution errors are asynchronous and surface at stream synchronization).
+// Stale thread-local runtime errors are pre-cleared before the launch so the
+// return value reflects only this launch.
+aclError crot_kernel_do(
     float* x, float* y, float* cPtr, float* sPtr, uint32_t numBlocks, const CrotTilingData& tiling, void* stream);

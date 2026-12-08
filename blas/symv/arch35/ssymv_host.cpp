@@ -23,26 +23,37 @@
 #include "common/helper/kernel_constant.h"
 #include "ssymv_tiling_data.h"
 
-void ssymv_kernel_do(uint8_t* a, uint8_t* x, uint8_t* y, uint8_t* workSpace,
-                      uint32_t numBlocks, const SsymvTilingData& tiling, void* stream);
+// Returns the launch-stage status of this invocation (parameter validation and
+// task submission errors only; kernel execution errors are asynchronous and
+// surface at stream synchronization). Stale thread-local runtime errors are
+// pre-cleared before the launch so the return value reflects only this launch;
+// see ssymv_kernel.cpp.
+aclError ssymv_kernel_do(
+    uint8_t* a, uint8_t* x, uint8_t* y, uint8_t* workSpace, uint32_t numBlocks, const SsymvTilingData& tiling,
+    void* stream);
 
 static aclblasStatus_t ValidateSsymvParams(
     aclblasFillMode_t uplo, int n, int lda, int incx, int incy, const float* alpha, const float* beta, const float* A,
     const float* x, const float* y)
 {
-    CHECK_RET(
-        uplo == ACLBLAS_UPPER || uplo == ACLBLAS_LOWER,
+    if (uplo != ACLBLAS_UPPER && uplo != ACLBLAS_LOWER) {
         OP_LOGE("aclblasSsymv", "invalid uplo=%d", static_cast<int>(uplo));
-        return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        lda >= std::max(1, n), OP_LOGE("aclblasSsymv", "invalid lda=%d, n=%d", lda, n);
-        return ACLBLAS_STATUS_INVALID_VALUE);
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    if (lda < std::max(1, n)) {
+        OP_LOGE("aclblasSsymv", "invalid lda=%d, n=%d", lda, n);
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
     CHECK_RET(incx != 0, OP_LOGE("aclblasSsymv", "incx must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(incy != 0, OP_LOGE("aclblasSsymv", "incy must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        alpha != nullptr, OP_LOGE("aclblasSsymv", "alpha must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        beta != nullptr, OP_LOGE("aclblasSsymv", "beta must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
+    if (alpha == nullptr) {
+        OP_LOGE("aclblasSsymv", "alpha must not be nullptr");
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    if (beta == nullptr) {
+        OP_LOGE("aclblasSsymv", "beta must not be nullptr");
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
     CHECK_RET(A != nullptr, OP_LOGE("aclblasSsymv", "A must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(x != nullptr, OP_LOGE("aclblasSsymv", "x must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(y != nullptr, OP_LOGE("aclblasSsymv", "y must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
@@ -96,11 +107,13 @@ aclblasStatus_t aclblasSsymv(
         tiling.nthreads, useNumBlocks);
     OP_LOGI("aclblasSsymv", "launching kernel");
 
-    ssymv_kernel_do(
-        reinterpret_cast<uint8_t*>(const_cast<float*>(A)),
-        reinterpret_cast<uint8_t*>(const_cast<float*>(x)),
-        reinterpret_cast<uint8_t*>(y), nullptr,
-        useNumBlocks, tiling, useStream);
+    const aclError launchErr = ssymv_kernel_do(
+        reinterpret_cast<uint8_t*>(const_cast<float*>(A)), reinterpret_cast<uint8_t*>(const_cast<float*>(x)),
+        reinterpret_cast<uint8_t*>(y), nullptr, useNumBlocks, tiling, useStream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasSsymv", "ssymv_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }

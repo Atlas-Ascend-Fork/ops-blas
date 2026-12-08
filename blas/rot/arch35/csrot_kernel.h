@@ -11,6 +11,7 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "csrot_tiling_data.h"
 
 // csrot_kernel_do: host-side kernel launcher.
@@ -19,5 +20,9 @@
 // cPtr/sPtr are non-null device pointers when the corresponding scalar lives on
 // the device, and nullptr when it was resolved to a host scalar (the kernel then
 // reads tiling.cosValue / tiling.sinValue instead).
-void csrot_kernel_do(
+// Returns the launch-stage status of this invocation (parameter validation and
+// task submission errors only; kernel execution errors are asynchronous and
+// surface at stream synchronization). Stale thread-local runtime errors are
+// pre-cleared before the launch so the return value reflects only this launch.
+aclError csrot_kernel_do(
     float* x, float* y, float* cPtr, float* sPtr, uint32_t numBlocks, const CsrotTilingData& tiling, void* stream);

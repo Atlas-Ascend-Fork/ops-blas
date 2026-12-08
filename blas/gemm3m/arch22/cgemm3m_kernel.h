@@ -51,3 +51,5 @@ void cgemm3m_reduce_combine_do(
 
 void cgemm3m_combine_kernel_do(
     uint32_t blockDim, void* stream, GM_ADDR p0, GM_ADDR p1, GM_ADDR p2, GM_ADDR c, Cgemm3mCombineTilingData tiling);
+
+void cgemm3m_accum_kernel_do(uint32_t blocks, void* stream, GM_ADDR dst, GM_ADDR src, Cgemm3mAccumTilingData tiling);

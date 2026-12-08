@@ -115,19 +115,19 @@ static void CalSrotTilingContiguous(uint32_t n, uint32_t numBlocks, SrotTilingDa
 // launches 128 threads rather than 2048, eliminating the wasted-thread startup
 // cost while large n still saturates the full 2048 per block.
 // ==========================================================================
-static aclblasStatus_t CalSrotTilingStrided(uint32_t n, int incx, int incy, uint32_t numBlocks,
-                                            SrotTilingData& tiling, int32_t* outLastX, int32_t* outLastY)
+static aclblasStatus_t CalSrotTilingStrided(
+    uint32_t n, int incx, int incy, uint32_t numBlocks, SrotTilingData& tiling, int32_t* outLastX, int32_t* outLastY)
 {
     tiling.incx = incx;
     tiling.incy = incy;
-    tiling.nthreads = std::min(
-        CeilAlign<uint32_t>(CeilDiv<uint32_t>(n, numBlocks), SIMT_MIN_THREAD_NUM),
-        SIMT_MAX_THREAD_NUM);
+    tiling.nthreads =
+        std::min(CeilAlign<uint32_t>(CeilDiv<uint32_t>(n, numBlocks), SIMT_MIN_THREAD_NUM), SIMT_MAX_THREAD_NUM);
     int64_t lastX = static_cast<int64_t>(n - 1) * static_cast<int64_t>(incx);
     int64_t lastY = static_cast<int64_t>(n - 1) * static_cast<int64_t>(incy);
     if (lastX > INT32_MAX || lastX < INT32_MIN || lastY > INT32_MAX || lastY < INT32_MIN) {
-        OP_LOGE("aclblasSrot", "strided offset overflow: n=%u incx=%d incy=%d lastX=%lld lastY=%lld",
-                static_cast<unsigned>(n), incx, incy, static_cast<long long>(lastX), static_cast<long long>(lastY));
+        OP_LOGE(
+            "aclblasSrot", "strided offset overflow: n=%u incx=%d incy=%d lastX=%lld lastY=%lld",
+            static_cast<unsigned>(n), incx, incy, static_cast<long long>(lastX), static_cast<long long>(lastY));
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     *outLastX = static_cast<int32_t>(lastX);
@@ -143,8 +143,8 @@ static aclblasStatus_t CalSrotTilingStrided(uint32_t n, int incx, int incy, uint
 // The two pointers are independent (c on host + s on device is legal). Device
 // pointers are forwarded as-is with no dereference, no D2H copy, no stream sync.
 // ==========================================================================
-static aclblasStatus_t PrepareSrotCsSource(const float* c, const float* s, SrotTilingData& tiling, float** cPtr,
-                                           float** sPtr)
+static aclblasStatus_t PrepareSrotCsSource(
+    const float* c, const float* s, SrotTilingData& tiling, float** cPtr, float** sPtr)
 {
     bool cIsDevice = false;
     bool sIsDevice = false;
@@ -169,10 +169,42 @@ static aclblasStatus_t PrepareSrotCsSource(const float* c, const float* s, SrotT
 }
 
 // ==========================================================================
+// Path selection + per-path tiling: contiguous (incx==1 && incy==1) uses the
+// SIMD membase tiling, any other stride combination uses the SIMT tiling with
+// the int64-range-checked tail offsets. Returns numBlocks and the diagnostic
+// lastX/lastY via the out params.
+// ==========================================================================
+static aclblasStatus_t BuildSrotPathTiling(
+    uint32_t totalN, bool contiguous, int incx, int incy, uint32_t aivCoreNum, SrotTilingData& tiling,
+    uint32_t* outNumBlocks, int32_t* outLastX, int32_t* outLastY)
+{
+    tiling.totalN = totalN;
+    uint32_t numBlocks;
+    if (contiguous) {
+        tiling.tilingKey = 0;
+        numBlocks = (totalN < aivCoreNum) ? totalN : aivCoreNum;
+        CalSrotTilingContiguous(totalN, numBlocks, tiling);
+    } else {
+        tiling.tilingKey = 1;
+        uint32_t blocksByThreads = CeilDiv<uint32_t>(totalN, SIMT_MIN_THREAD_NUM);
+        numBlocks = (blocksByThreads < aivCoreNum) ? blocksByThreads : aivCoreNum;
+        if (numBlocks == 0) {
+            numBlocks = 1;
+        }
+        aclblasStatus_t stridedSt = CalSrotTilingStrided(totalN, incx, incy, numBlocks, tiling, outLastX, outLastY);
+        if (stridedSt != ACLBLAS_STATUS_SUCCESS) {
+            return stridedSt;
+        }
+    }
+    *outNumBlocks = numBlocks;
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+// ==========================================================================
 // Launch — tiling computation + asynchronous kernel launch
 // ==========================================================================
-static aclblasStatus_t LaunchSrotKernel(aclblasHandle_t handle, int n, float* x, int incx, float* y, int incy,
-                                        const float* c, const float* s)
+static aclblasStatus_t LaunchSrotKernel(
+    aclblasHandle_t handle, int n, float* x, int incx, float* y, int incy, const float* c, const float* s)
 {
     auto* h = handle;
     aclrtStream useStream = h->stream;
@@ -187,7 +219,16 @@ static aclblasStatus_t LaunchSrotKernel(aclblasHandle_t handle, int n, float* x,
     bool contiguous = (incx == 1 && incy == 1);
 
     SrotTilingData tiling{};
-    tiling.totalN = totalN;
+    // lastX/lastY: strided-path tail offset ((n-1)*stride), host-side diagnostic only.
+    // Contiguous path leaves them at 0 (no stride offset); the kernel never reads them.
+    int32_t lastX = 0;
+    int32_t lastY = 0;
+    uint32_t numBlocks = 0;
+    aclblasStatus_t tilingSt =
+        BuildSrotPathTiling(totalN, contiguous, incx, incy, aivCoreNum, tiling, &numBlocks, &lastX, &lastY);
+    if (tilingSt != ACLBLAS_STATUS_SUCCESS) {
+        return tilingSt;
+    }
 
     // Resolve c/s source (host scalar vs device GM pointer); fills tiling.cosValue/
     // sinValue/cIsDevice/sIsDevice and yields the pointers to forward.
@@ -198,39 +239,22 @@ static aclblasStatus_t LaunchSrotKernel(aclblasHandle_t handle, int n, float* x,
         return csSt;
     }
 
-    // lastX/lastY: strided-path tail offset ((n-1)*stride), host-side diagnostic only.
-    // Contiguous path leaves them at 0 (no stride offset); the kernel never reads them.
-    int32_t lastX = 0;
-    int32_t lastY = 0;
-    uint32_t numBlocks;
-    if (contiguous) {
-        tiling.tilingKey = 0;
-        numBlocks = (totalN < aivCoreNum) ? totalN : aivCoreNum;
-        CalSrotTilingContiguous(totalN, numBlocks, tiling);
-    } else {
-        tiling.tilingKey = 1;
-        uint32_t blocksByThreads = CeilDiv<uint32_t>(totalN, SIMT_MIN_THREAD_NUM);
-        numBlocks = (blocksByThreads < aivCoreNum) ? blocksByThreads : aivCoreNum;
-        if (numBlocks == 0) {
-            numBlocks = 1;
-        }
-        aclblasStatus_t stridedSt = CalSrotTilingStrided(totalN, incx, incy, numBlocks, tiling, &lastX, &lastY);
-        if (stridedSt != ACLBLAS_STATUS_SUCCESS) {
-            return stridedSt;
-        }
-    }
-
-    OP_LOGD("aclblasSrot",
-            "tiling: key=%u totalN=%u incx=%d incy=%d lastX=%d lastY=%d c=%f s=%f cIsDevice=%u sIsDevice=%u "
-            "perCoreN=%u remainder=%u tileSize=%u numBlocks=%u nthreads=%u",
-            tiling.tilingKey, tiling.totalN, incx, incy, lastX, lastY, tiling.cosValue,
-            tiling.sinValue, tiling.cIsDevice, tiling.sIsDevice, tiling.perCoreN, tiling.remainder, tiling.tileSize,
-            numBlocks, tiling.nthreads);
-    OP_LOGI("aclblasSrot", "launching kernel: key=%u blocks=%u cIsDevice=%u sIsDevice=%u", tiling.tilingKey,
-            numBlocks, tiling.cIsDevice, tiling.sIsDevice);
+    OP_LOGD(
+        "aclblasSrot",
+        "tiling: key=%u totalN=%u incx=%d incy=%d lastX=%d lastY=%d c=%f s=%f cIsDevice=%u sIsDevice=%u "
+        "perCoreN=%u remainder=%u tileSize=%u numBlocks=%u nthreads=%u",
+        tiling.tilingKey, tiling.totalN, incx, incy, lastX, lastY, tiling.cosValue, tiling.sinValue, tiling.cIsDevice,
+        tiling.sIsDevice, tiling.perCoreN, tiling.remainder, tiling.tileSize, numBlocks, tiling.nthreads);
+    OP_LOGI(
+        "aclblasSrot", "launching kernel: key=%u blocks=%u cIsDevice=%u sIsDevice=%u", tiling.tilingKey, numBlocks,
+        tiling.cIsDevice, tiling.sIsDevice);
 
     // In-place operation: no workspace needed. Pass nullptr; no aclrtMalloc here.
-    srot_kernel_do(x, y, cPtr, sPtr, numBlocks, tiling, useStream);
+    const aclError launchErr = srot_kernel_do(x, y, cPtr, sPtr, numBlocks, tiling, useStream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasSrot", "srot_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }
@@ -238,8 +262,8 @@ static aclblasStatus_t LaunchSrotKernel(aclblasHandle_t handle, int n, float* x,
 // ==========================================================================
 // Public API entry — dispatch only (validate then launch)
 // ==========================================================================
-extern "C" aclblasStatus_t aclblasSrot(aclblasHandle_t handle, int n, float* x, int incx, float* y, int incy,
-                                       const float* c, const float* s)
+extern "C" aclblasStatus_t aclblasSrot(
+    aclblasHandle_t handle, int n, float* x, int incx, float* y, int incy, const float* c, const float* s)
 {
     if (handle == nullptr) {
         OP_LOGE("aclblasSrot", "handle is nullptr");

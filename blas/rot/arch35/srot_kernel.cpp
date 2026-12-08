@@ -8,7 +8,6 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-
 // Two separate kernel entries selected by tilingKey in srot_kernel_do:
 //   tilingKey == 0: srot_aiv_kernel  — contiguous path (incx==1 && incy==1) -> SIMD membase
 //                   DataCopy/DataCopyPad GM<->UB, paired vector compute in UB
@@ -38,8 +37,9 @@ using namespace AscendC;
 class SrotAIV {
 public:
     __aicore__ inline SrotAIV() {}
-    __aicore__ inline void Init(__gm__ float* x, __gm__ float* y, __gm__ float* cPtr, __gm__ float* sPtr,
-                                const SrotTilingData& tiling, TPipe* pipe);
+    __aicore__ inline void Init(
+        __gm__ float* x, __gm__ float* y, __gm__ float* cPtr, __gm__ float* sPtr, const SrotTilingData& tiling,
+        TPipe* pipe);
     __aicore__ inline void Process();
 
 private:
@@ -47,23 +47,24 @@ private:
     __aicore__ inline void Compute(uint32_t dataCount);
     __aicore__ inline void CopyOut(uint32_t curOffset, uint32_t dataCount);
 
-    GlobalTensor<float> xGM_;
-    GlobalTensor<float> yGM_;
-    TQue<TPosition::VECIN, BUFFER_NUM> inQueueX_;    // MTE2 input for x (EnQue signals MTE2 done)
-    TQue<TPosition::VECIN, BUFFER_NUM> inQueueY_;    // MTE2 input for y (EnQue signals MTE2 done)
-    TQue<TPosition::VECOUT, BUFFER_NUM> outNewX_;    // Vector output for new x (EnQue signals Vector done)
-    TQue<TPosition::VECOUT, BUFFER_NUM> outNewY_;    // Vector output for new y (EnQue signals Vector done)
-    TBuf<TPosition::VECCALC> workBuf_;      // pure-Vector scratch (round(c*y)), no MTE traffic
     SrotTilingData tiling_;
     float cosValue_;
     float sinValue_;
     uint32_t blockIdx_;
     uint32_t myOffset_;
     uint32_t myCount_;
+
+    GlobalTensor<float> xGM_;
+    GlobalTensor<float> yGM_;
+    TQue<TPosition::VECIN, BUFFER_NUM> inQueueX_;
+    TQue<TPosition::VECIN, BUFFER_NUM> inQueueY_;
+    TQue<TPosition::VECOUT, BUFFER_NUM> outNewX_;
+    TQue<TPosition::VECOUT, BUFFER_NUM> outNewY_;
+    TBuf<TPosition::VECCALC> workBuf_; // pure-Vector scratch (round(c*y)), no MTE traffic
 };
 
-__aicore__ inline void SrotAIV::Init(__gm__ float* x, __gm__ float* y, __gm__ float* cPtr, __gm__ float* sPtr,
-                                     const SrotTilingData& tiling, TPipe* pipe)
+__aicore__ inline void SrotAIV::Init(
+    __gm__ float* x, __gm__ float* y, __gm__ float* cPtr, __gm__ float* sPtr, const SrotTilingData& tiling, TPipe* pipe)
 {
     blockIdx_ = GetBlockIdx();
     tiling_ = tiling;
@@ -138,8 +139,8 @@ __aicore__ inline void SrotAIV::Compute(uint32_t dataCount)
     // Both legs read xLocal/yLocal, which stay live until the end of Compute.
 
     // ----- new_x = c*x + s*y (Axpy FMA: tmp = c*x; tmp += s*y) -----
-    Muls(newX, xLocal, cosValue_, count);    // newX = round(c*x)
-    Axpy(newX, yLocal, sinValue_, count);    // newX = round(c*x) + s*y (FMA, single rounding on the addend)
+    Muls(newX, xLocal, cosValue_, count); // newX = round(c*x)
+    Axpy(newX, yLocal, sinValue_, count); // newX = round(c*x) + s*y (FMA, single rounding on the addend)
 
     // ----- new_y = c*y - s*x (per-step rounding, Muls + Muls + Add) -----
     // Use per-step rounding (Muls + Muls + Add) instead of Axpy's FMA: when c==s
@@ -147,9 +148,9 @@ __aicore__ inline void SrotAIV::Compute(uint32_t dataCount)
     // leg diverges from the OpenBLAS reference (which rounds each step), inflating
     // the relative error past the FP32 gate. workBuf holds the rounded c*y; the two
     // rounded legs are then added.
-    Muls(newY, xLocal, -sinValue_, count);   // newY = round(-s*x)
-    Muls(work, yLocal, cosValue_, count);    // work = round(c*y)
-    Add(newY, newY, work, count);            // newY = round(c*y - s*x)
+    Muls(newY, xLocal, -sinValue_, count); // newY = round(-s*x)
+    Muls(work, yLocal, cosValue_, count);  // work = round(c*y)
+    Add(newY, newY, work, count);          // newY = round(c*y - s*x)
 
     // EnQue signals MTE3 that Vector is done with these outputs.
     outNewX_.EnQue(newX);
@@ -224,29 +225,28 @@ __aicore__ inline void SrotAIV::Process()
 // return immediately so the reused address is touched by exactly one program-order stream.
 // The non-zero stride stays on the parallel grid-stride path; the zero-stride side is
 // simply re-read/re-written each iteration.
-__simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM)
-inline void srot_simt_compute(uint32_t n, uint32_t absIncX, uint32_t absIncY, int32_t negX, int32_t negY,
-                              int32_t zeroIncX, int32_t zeroIncY, float c, float s, __gm__ float* xGm,
-                              __gm__ float* yGm)
+__simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void srot_simt_compute(
+    uint32_t totalN, uint32_t absIncX, uint32_t absIncY, int32_t negX, int32_t negY, int32_t zeroIncX, int32_t zeroIncY,
+    float cosTheta, float sinTheta, __gm__ float* xGm, __gm__ float* yGm)
 {
-    // Zero stride (either side) forces single-thread serial execution to reproduce netlib's
-    // serial accumulation over the reused address. absInc is set to 1 for the zero side so the
-    // address math stays valid (the index is forced to element 0 by jx/jy below).
-    // Multi-core guard: with numBlocks cores in flight, the race would span blocks too, so the
-    // guard must retire every thread except block0.thread0.
+    // A zero stride on either side turns this into a serial single-thread update of the shared
+    // address, mirroring netlib's sequential accumulation. absInc stays 1 on the zero-stride side
+    // so the address arithmetic remains well-defined (jx/jy below pin the index to element 0).
+    // Multi-core guard: parallel blocks would race on that shared address, so every thread outside
+    // block0.thread0 retires immediately.
     if ((zeroIncX != 0) || (zeroIncY != 0)) {
         if ((blockIdx.x != 0) || (threadIdx.x != 0)) {
             return;
         }
-        for (uint32_t i = 0; i < n; i++) {
-            uint32_t jx = (zeroIncX != 0) ? 0U : ((negX != 0) ? (n - 1 - i) : i);
-            uint32_t jy = (zeroIncY != 0) ? 0U : ((negY != 0) ? (n - 1 - i) : i);
+        for (uint32_t i = 0; i < totalN; i++) {
+            uint32_t jx = (zeroIncX != 0) ? 0U : ((negX != 0) ? (totalN - 1 - i) : i);
+            uint32_t jy = (zeroIncY != 0) ? 0U : ((negY != 0) ? (totalN - 1 - i) : i);
             uint32_t xIdx = jx * absIncX;
             uint32_t yIdx = jy * absIncY;
             float xi = xGm[xIdx];
             float yi = yGm[yIdx];
-            float newX = c * xi + s * yi;
-            float newY = c * yi - s * xi;
+            float newX = cosTheta * xi + sinTheta * yi;
+            float newY = cosTheta * yi - sinTheta * xi;
             xGm[xIdx] = newX;
             yGm[yIdx] = newY;
         }
@@ -259,15 +259,15 @@ inline void srot_simt_compute(uint32_t n, uint32_t absIncX, uint32_t absIncY, in
     // this is genuine multi-core parallelism (vs the old single-block threadIdx.x loop).
     uint32_t tidGlobal = threadIdx.x + blockIdx.x * blockDim.x;
     uint32_t gridStride = block_num * blockDim.x;
-    for (uint32_t i = tidGlobal; i < n; i += gridStride) {
-        uint32_t jx = (negX != 0) ? (n - 1 - i) : i;
-        uint32_t jy = (negY != 0) ? (n - 1 - i) : i;
+    for (uint32_t i = tidGlobal; i < totalN; i += gridStride) {
+        uint32_t jx = (negX != 0) ? (totalN - 1 - i) : i;
+        uint32_t jy = (negY != 0) ? (totalN - 1 - i) : i;
         uint32_t xIdx = jx * absIncX;
         uint32_t yIdx = jy * absIncY;
         float xi = xGm[xIdx];
         float yi = yGm[yIdx];
-        float newX = c * xi + s * yi;
-        float newY = c * yi - s * xi;
+        float newX = cosTheta * xi + sinTheta * yi;
+        float newY = cosTheta * yi - sinTheta * xi;
         xGm[xIdx] = newX;
         yGm[yIdx] = newY;
     }
@@ -275,12 +275,12 @@ inline void srot_simt_compute(uint32_t n, uint32_t absIncX, uint32_t absIncY, in
 
 // ==========================================================================
 // Kernel entries — two separate binaries so SIMD (TPipe/DataCopy) and SIMT
-// (asc_vf_call) code never coexist in one kernel image. 
+// (asc_vf_call) code never coexist in one kernel image.
 // ==========================================================================
 
 // Contiguous path: SIMD membase (incx==1 && incy==1)
-extern "C" __global__ __aicore__ void srot_aiv_kernel(__gm__ float* x, __gm__ float* y, __gm__ float* cPtr,
-                                                      __gm__ float* sPtr, SrotTilingData tiling)
+extern "C" __global__ __aicore__ void srot_aiv_kernel(
+    __gm__ float* x, __gm__ float* y, __gm__ float* cPtr, __gm__ float* sPtr, SrotTilingData tiling)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     TPipe pipe;
@@ -290,14 +290,14 @@ extern "C" __global__ __aicore__ void srot_aiv_kernel(__gm__ float* x, __gm__ fl
 }
 
 // Strided path: SIMT (any other incx/incy combination)
-extern "C" __global__ __aicore__ void srot_simt_kernel(__gm__ float* x, __gm__ float* y, __gm__ float* cPtr,
-                                                       __gm__ float* sPtr, SrotTilingData tiling)
+extern "C" __global__ __aicore__ void srot_simt_kernel(
+    __gm__ float* x, __gm__ float* y, __gm__ float* cPtr, __gm__ float* sPtr, SrotTilingData tiling)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
 
     __gm__ float* xGm = x;
     __gm__ float* yGm = y;
-    uint32_t n = tiling.totalN;
+    uint32_t totalN = tiling.totalN;
     int32_t incx = tiling.incx;
     int32_t incy = tiling.incy;
     int32_t zeroIncX = (incx == 0) ? 1 : 0;
@@ -305,31 +305,34 @@ extern "C" __global__ __aicore__ void srot_simt_kernel(__gm__ float* x, __gm__ f
     // |incx|/|incy| computed via int64 to avoid signed-negation UB when incx == INT32_MIN.
     uint32_t absIncX = static_cast<uint32_t>(incx < 0 ? -static_cast<int64_t>(incx) : static_cast<int64_t>(incx));
     uint32_t absIncY = static_cast<uint32_t>(incy < 0 ? -static_cast<int64_t>(incy) : static_cast<int64_t>(incy));
-    if (absIncX == 0) {
-        absIncX = 1; // inc==0 reuses element 0; a single stride covers it
-    }
-    if (absIncY == 0) {
-        absIncY = 1;
-    }
+    absIncX = (absIncX == 0) ? 1U : absIncX; // inc==0 reuses element 0; a single stride covers it
+    absIncY = (absIncY == 0) ? 1U : absIncY;
     int32_t negX = (incx < 0) ? 1 : 0;
     int32_t negY = (incy < 0) ? 1 : 0;
     // c/s source: device pointer -> read scalar from GM; host pointer -> use tiling scalar.
-    float c = tiling.cIsDevice ? *cPtr : tiling.cosValue;
-    float s = tiling.sIsDevice ? *sPtr : tiling.sinValue;
-    asc_vf_call<srot_simt_compute>(dim3{tiling.nthreads, 1, 1}, n, absIncX, absIncY, negX, negY, zeroIncX,
-                                   zeroIncY, c, s, xGm, yGm);
+    float cosTheta = tiling.cIsDevice ? *cPtr : tiling.cosValue;
+    float sinTheta = tiling.sIsDevice ? *sPtr : tiling.sinValue;
+    const dim3 grid{tiling.nthreads, 1, 1};
+    asc_vf_call<srot_simt_compute>(
+        grid, totalN, absIncX, absIncY, negX, negY, zeroIncX, zeroIncY, cosTheta, sinTheta, xGm, yGm);
 }
 
 // ==========================================================================
 // Host-side kernel launcher
 // ==========================================================================
-void srot_kernel_do(float* x, float* y, float* cPtr, float* sPtr, uint32_t numBlocks,
-                    const SrotTilingData& tiling, void* stream)
+// issue #1789: 返回本次发射阶段（参数校验/任务下发）错误码供 host 判别；kernel 执行期
+// 错误异步于 stream，由上层 stream 同步点捕获，不在本返回值范围内。发射前有意清空
+// （drain）本线程未读取的残留运行时错误——残留错误归属先前调用、不在此传播，避免其
+// 被误判为本次发射失败（对齐 7432be7 已统一的 cswap/srotm kernel_do 口径）
+aclError srot_kernel_do(
+    float* x, float* y, float* cPtr, float* sPtr, uint32_t numBlocks, const SrotTilingData& tiling, void* stream)
 {
     auto aclStream = static_cast<aclrtStream>(stream);
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (tiling.tilingKey == 0) {
         srot_aiv_kernel<<<numBlocks, nullptr, aclStream>>>(x, y, cPtr, sPtr, tiling);
-    } else {
-        srot_simt_kernel<<<numBlocks, nullptr, aclStream>>>(x, y, cPtr, sPtr, tiling);
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
+    srot_simt_kernel<<<numBlocks, nullptr, aclStream>>>(x, y, cPtr, sPtr, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

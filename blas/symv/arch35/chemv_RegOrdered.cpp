@@ -9,6 +9,7 @@
  */
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
+#include "acl/acl.h"
 #include "cann_ops_blas_common.h"
 #include "common/helper/kernel_constant.h"
 #include "chemv_tiling_data.h"
@@ -663,7 +664,13 @@ __global__ __aicore__ void chemv_kernel(GM_ADDR a, GM_ADDR x, GM_ADDR y, const C
             reinterpret_cast<__gm__ float*>(y));
     }
 }
-void chemv_kernel_do(GM_ADDR a, GM_ADDR x, GM_ADDR y, uint32_t blocks, const ChemvTilingData& t, void* stream)
+// issue #1789: 返回本次发射阶段（参数校验/任务下发）错误码供 host 判别；kernel 执行期
+// 错误异步于 stream，由上层 stream 同步点捕获，不在本返回值范围内。发射前有意清空
+// （drain）本线程未读取的残留运行时错误——残留错误归属先前调用、不在此传播，避免其
+// 被误判为本次发射失败
+aclError chemv_kernel_do(GM_ADDR a, GM_ADDR x, GM_ADDR y, uint32_t blocks, const ChemvTilingData& t, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     chemv_kernel<<<blocks, nullptr, stream>>>(a, x, y, t);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

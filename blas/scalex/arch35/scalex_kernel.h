@@ -11,9 +11,12 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 
 #include "scalex_tiling_data.h"
 
-void scalex_kernel_do(uint8_t* x, void* alpha, const ScalexTilingData& tiling,
-                      uint32_t numBlocks, void* stream);
-
+// Returns the launch-stage status of this invocation (parameter validation and
+// task submission errors only; kernel execution errors are asynchronous and
+// surface at stream synchronization). Stale thread-local runtime errors are
+// pre-cleared before the launch so the return value reflects only this launch.
+aclError scalex_kernel_do(uint8_t* x, void* alpha, const ScalexTilingData& tiling, uint32_t numBlocks, void* stream);

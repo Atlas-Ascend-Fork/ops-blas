@@ -63,13 +63,13 @@ private:
     __aicore__ inline void Compute(uint32_t dataCount);
     __aicore__ inline void CopyOut(uint32_t curOffset, uint32_t dataCount);
 
-    GlobalTensor<float> xGM_;            // float-lane view of the complex x buffer (2*totalN lanes)
-    GlobalTensor<float> yGM_;            // float-lane view of the complex y buffer (2*totalN lanes)
+    GlobalTensor<float> xGM_;                     // float-lane view of the complex x buffer (2*totalN lanes)
+    GlobalTensor<float> yGM_;                     // float-lane view of the complex y buffer (2*totalN lanes)
     TQue<TPosition::VECIN, BUFFER_NUM> inQueueX_; // MTE2 input for x (EnQue signals MTE2 done)
     TQue<TPosition::VECIN, BUFFER_NUM> inQueueY_; // MTE2 input for y (EnQue signals MTE2 done)
     TQue<TPosition::VECOUT, BUFFER_NUM> outNewX_; // Vector output for new x (EnQue signals Vector done)
     TQue<TPosition::VECOUT, BUFFER_NUM> outNewY_; // Vector output for new y (EnQue signals Vector done)
-    TBuf<TPosition::VECCALC> workBuf_;   // pure-Vector scratch (round(s*y) / round(-s*x)), no MTE traffic
+    TBuf<TPosition::VECCALC> workBuf_;            // pure-Vector scratch (round(s*y) / round(-s*x)), no MTE traffic
     CsrotTilingData tiling_;
     float cosValue_;
     float sinValue_;
@@ -369,31 +369,35 @@ extern "C" __global__ __aicore__ void csrot_simt_kernel(
     // |incx|/|incy| computed via int64 to avoid signed-negation UB when incx == INT32_MIN.
     uint32_t absIncX = static_cast<uint32_t>(incx < 0 ? -static_cast<int64_t>(incx) : static_cast<int64_t>(incx));
     uint32_t absIncY = static_cast<uint32_t>(incy < 0 ? -static_cast<int64_t>(incy) : static_cast<int64_t>(incy));
-    if (absIncX == 0) {
-        absIncX = 1; // inc==0 reuses element 0; a single stride covers it
-    }
-    if (absIncY == 0) {
-        absIncY = 1;
+    if (absIncX == 0 || absIncY == 0) {
+        absIncX = (absIncX == 0) ? 1U : absIncX; // inc==0 reuses element 0; a single stride covers it
+        absIncY = (absIncY == 0) ? 1U : absIncY;
     }
     int32_t negX = (incx < 0) ? 1 : 0;
     int32_t negY = (incy < 0) ? 1 : 0;
     // c/s source: device pointer -> read scalar from GM; host pointer -> use tiling scalar.
     float c = tiling.cIsDevice ? *cPtr : tiling.cosValue;
     float s = tiling.sIsDevice ? *sPtr : tiling.sinValue;
-    asc_vf_call<csrot_simt_compute>(
-        dim3{tiling.nthreads, 1, 1}, n, absIncX, absIncY, negX, negY, zeroIncX, zeroIncY, c, s, xGm, yGm);
+    const dim3 grid{tiling.nthreads, 1, 1};
+    asc_vf_call<csrot_simt_compute>(grid, n, absIncX, absIncY, negX, negY, zeroIncX, zeroIncY, c, s, xGm, yGm);
 }
 
 // ==========================================================================
 // Host-side kernel launcher
 // ==========================================================================
-void csrot_kernel_do(
+// issue #1789: 返回本次发射阶段（参数校验/任务下发）错误码供 host 判别；kernel 执行期
+// 错误异步于 stream，由上层 stream 同步点捕获，不在本返回值范围内。发射前有意清空
+// （drain）本线程未读取的残留运行时错误——残留错误归属先前调用、不在此传播，避免其
+// 被误判为本次发射失败
+aclError csrot_kernel_do(
     float* x, float* y, float* cPtr, float* sPtr, uint32_t numBlocks, const CsrotTilingData& tiling, void* stream)
 {
     auto aclStream = static_cast<aclrtStream>(stream);
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (tiling.tilingKey == 0) {
         csrot_aiv_kernel<<<numBlocks, nullptr, aclStream>>>(x, y, cPtr, sPtr, tiling);
-    } else {
-        csrot_simt_kernel<<<numBlocks, nullptr, aclStream>>>(x, y, cPtr, sPtr, tiling);
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
+    csrot_simt_kernel<<<numBlocks, nullptr, aclStream>>>(x, y, cPtr, sPtr, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

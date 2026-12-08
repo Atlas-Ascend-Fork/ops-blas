@@ -1256,6 +1256,56 @@ extern "C" __global__ __aicore__ void cgemm3m_reduce_combine_kernel(
 }
 
 // ===========================================================================
+//  Split-K accumulation
+// ===========================================================================
+constexpr uint32_t ACCUM_CHUNK_FLOATS = 4096U;
+
+// dst[0, count) += src[0, count), elementwise over the packed real product
+// plane. Each block owns a strided set of contiguous chunks so the DMA and
+// vector work stays balanced for both short and long reduction tails.
+__aicore__ inline void AccumulatePlane(GM_ADDR dst, GM_ADDR src, const Cgemm3mAccumTilingData& t)
+{
+    const uint32_t cores = static_cast<uint32_t>(GetBlockNum());
+    if (cores == 0U || t.count == 0U) {
+        return;
+    }
+    GlobalTensor<float> dstGm;
+    GlobalTensor<float> srcGm;
+    dstGm.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(dst));
+    srcGm.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(src));
+    TPipe pipe;
+    TBuf<TPosition::VECCALC> dstBuffer;
+    TBuf<TPosition::VECCALC> srcBuffer;
+    pipe.InitBuffer(dstBuffer, ACCUM_CHUNK_FLOATS * sizeof(float));
+    pipe.InitBuffer(srcBuffer, ACCUM_CHUNK_FLOATS * sizeof(float));
+    const auto acc = dstBuffer.Get<float>();
+    const auto addend = srcBuffer.Get<float>();
+    const uint64_t chunks = (t.count + ACCUM_CHUNK_FLOATS - 1U) / ACCUM_CHUNK_FLOATS;
+    for (uint64_t chunk = GetBlockIdx(); chunk < chunks; chunk += cores) {
+        const uint64_t base = chunk * ACCUM_CHUNK_FLOATS;
+        const uint64_t remaining = t.count - base;
+        const uint32_t len = static_cast<uint32_t>(remaining < ACCUM_CHUNK_FLOATS ? remaining : ACCUM_CHUNK_FLOATS);
+        const DataCopyExtParams copy{1U, len * static_cast<uint32_t>(sizeof(float)), 0U, 0U, 0U};
+        const DataCopyPadExtParams<float> pad{false, 0U, 0U, 0.0F};
+        DataCopyPad(acc, dstGm[base], copy, pad);
+        DataCopyPad(addend, srcGm[base], copy, pad);
+        SetFlag<HardEvent::MTE2_V>(EVENT_ID0);
+        WaitFlag<HardEvent::MTE2_V>(EVENT_ID0);
+        Add(acc, acc, addend, len);
+        PipeBarrier<PIPE_V>();
+        SetFlag<HardEvent::V_MTE3>(EVENT_ID0);
+        WaitFlag<HardEvent::V_MTE3>(EVENT_ID0);
+        DataCopyPad(dstGm[base], acc, copy);
+        cblas3::SyncAfterChunkStore();
+    }
+}
+
+extern "C" __global__ __aicore__ void cgemm3m_accum_kernel(GM_ADDR dst, GM_ADDR src, Cgemm3mAccumTilingData tiling)
+{
+    AccumulatePlane(dst, src, tiling);
+}
+
+// ===========================================================================
 //  Launchers
 // ===========================================================================
 void cgemm3m_split_kernel_do(
@@ -1309,4 +1359,9 @@ void cgemm3m_combine_kernel_do(
     uint32_t blockDim, void* stream, GM_ADDR p0, GM_ADDR p1, GM_ADDR p2, GM_ADDR c, Cgemm3mCombineTilingData tiling)
 {
     cgemm3m_combine_kernel<<<blockDim, nullptr, stream>>>(p0, p1, p2, c, tiling);
+}
+
+void cgemm3m_accum_kernel_do(uint32_t blocks, void* stream, GM_ADDR dst, GM_ADDR src, Cgemm3mAccumTilingData tiling)
+{
+    cgemm3m_accum_kernel<<<blocks, nullptr, stream>>>(dst, src, tiling);
 }

@@ -25,7 +25,12 @@
 #include "common/helper/kernel_constant.h"
 #include "csymv_tiling_data.h"
 
-void csymv_kernel_do(
+// Returns the launch-stage status of this invocation (parameter validation and
+// task submission errors only; kernel execution errors are asynchronous and
+// surface at stream synchronization). Stale thread-local runtime errors are
+// pre-cleared before the launch so the return value reflects only this launch;
+// see csymv_kernel.cpp.
+aclError csymv_kernel_do(
     uint8_t* alpha, uint8_t* a, uint8_t* x, uint8_t* beta, uint8_t* y, uint8_t* workSpace, uint32_t numBlocks,
     const CsymvTilingData& tiling, void* stream);
 
@@ -260,19 +265,24 @@ aclblasStatus_t BuildLaunchPlan(
     return ACLBLAS_STATUS_SUCCESS;
 }
 
-void LaunchCsymv(
+aclblasStatus_t LaunchCsymv(
     const CsymvArguments& args, const ComplexScalarSource& alphaSource, const ComplexScalarSource& betaSource,
     const CsymvLaunchPlan& plan)
 {
     OP_LOGD(
         "aclblasCsymv", "tiling: n=%u lda=%u uplo=%u nthreads=%u numBlocks=%u fastPath=%u", plan.tiling.n,
         plan.tiling.lda, plan.tiling.uplo, plan.tiling.nthreads, plan.numBlocks, plan.tiling.fastPath);
-    csymv_kernel_do(
+    const aclError launchErr = csymv_kernel_do(
         alphaSource.isDevice ? reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.alpha)) : nullptr,
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.a)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.x)),
         betaSource.isDevice ? reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.beta)) : nullptr,
         reinterpret_cast<uint8_t*>(args.y), plan.workspace, plan.numBlocks, plan.tiling, plan.stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCsymv", "csymv_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 aclblasStatus_t ExecuteCsymv(const CsymvArguments& args)
@@ -293,8 +303,7 @@ aclblasStatus_t ExecuteCsymv(const CsymvArguments& args)
     if (status != ACLBLAS_STATUS_SUCCESS) {
         return status;
     }
-    LaunchCsymv(args, alphaSource, betaSource, plan);
-    return ACLBLAS_STATUS_SUCCESS;
+    return LaunchCsymv(args, alphaSource, betaSource, plan);
 }
 
 } // namespace

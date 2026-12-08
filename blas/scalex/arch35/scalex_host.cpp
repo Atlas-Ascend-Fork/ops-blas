@@ -144,7 +144,11 @@ static aclblasStatus_t LaunchScalexKernel(
         incx, tiling.alphaIsDevice);
 
     void* alphaPtr = alphaIsDevice ? const_cast<void*>(alpha) : nullptr;
-    scalex_kernel_do(reinterpret_cast<uint8_t*>(x), alphaPtr, tiling, numBlocks, stream);
+    const aclError launchErr = scalex_kernel_do(reinterpret_cast<uint8_t*>(x), alphaPtr, tiling, numBlocks, stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasScalex", "scalex_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }

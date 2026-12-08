@@ -363,9 +363,11 @@ extern "C" __global__ __aicore__ void crot_simt_kernel(
 
     __gm__ float* xGm = x;
     __gm__ float* yGm = y;
-    uint32_t n = tiling.totalN;
+    uint32_t elemN = tiling.totalN;
     int32_t incx = tiling.incx;
     int32_t incy = tiling.incy;
+    int32_t negX = (incx < 0) ? 1 : 0;
+    int32_t negY = (incy < 0) ? 1 : 0;
     int32_t zeroIncX = (incx == 0) ? 1 : 0;
     int32_t zeroIncY = (incy == 0) ? 1 : 0;
     // |inc| via int64 to avoid signed-negation UB when inc == INT32_MIN.
@@ -377,8 +379,6 @@ extern "C" __global__ __aicore__ void crot_simt_kernel(
     if (absIncY == 0) {
         absIncY = 1;
     }
-    int32_t negX = (incx < 0) ? 1 : 0;
-    int32_t negY = (incy < 0) ? 1 : 0;
     int32_t serialOnly = (tiling.serialOnly != 0U) ? 1 : 0;
 
     // c/s source: device pointer -> read scalar from GM; host pointer -> tiling scalar.
@@ -386,21 +386,27 @@ extern "C" __global__ __aicore__ void crot_simt_kernel(
     float sr = tiling.sIsDevice ? sPtr[0] : tiling.sinRe;
     float si = tiling.sIsDevice ? sPtr[1] : tiling.sinIm;
 
+    const dim3 grid{tiling.nthreads, 1, 1};
     asc_vf_call<crot_simt_compute>(
-        dim3{tiling.nthreads, 1, 1}, n, absIncX, absIncY, negX, negY, zeroIncX, zeroIncY, serialOnly, c, sr, si, xGm,
-        yGm);
+        grid, elemN, absIncX, absIncY, negX, negY, zeroIncX, zeroIncY, serialOnly, c, sr, si, xGm, yGm);
 }
 
 // ==========================================================================
 // Host-side kernel launcher
 // ==========================================================================
-void crot_kernel_do(
+// issue #1789: 返回本次发射阶段（参数校验/任务下发）错误码供 host 判别；kernel 执行期
+// 错误异步于 stream，由上层 stream 同步点捕获，不在本返回值范围内。发射前有意清空
+// （drain）本线程未读取的残留运行时错误——残留错误归属先前调用、不在此传播，避免其
+// 被误判为本次发射失败
+aclError crot_kernel_do(
     float* x, float* y, float* cPtr, float* sPtr, uint32_t numBlocks, const CrotTilingData& tiling, void* stream)
 {
     auto aclStream = static_cast<aclrtStream>(stream);
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (tiling.tilingKey == 0U) {
         crot_aiv_kernel<<<numBlocks, nullptr, aclStream>>>(x, y, cPtr, sPtr, tiling);
-    } else {
-        crot_simt_kernel<<<numBlocks, nullptr, aclStream>>>(x, y, cPtr, sPtr, tiling);
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
+    crot_simt_kernel<<<numBlocks, nullptr, aclStream>>>(x, y, cPtr, sPtr, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

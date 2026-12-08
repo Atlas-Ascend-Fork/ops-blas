@@ -20,7 +20,7 @@
 
 using namespace AscendC;
 
-template<typename XType>
+template <typename XType>
 class ScalexAIV {
 public:
     __aicore__ inline ScalexAIV() {}
@@ -46,9 +46,8 @@ private:
     uint32_t myCount_;
 };
 
-template<typename XType>
-__aicore__ inline void ScalexAIV<XType>::Init(GM_ADDR x, GM_ADDR alpha,
-    const ScalexTilingData& tdata, TPipe* pipe)
+template <typename XType>
+__aicore__ inline void ScalexAIV<XType>::Init(GM_ADDR x, GM_ADDR alpha, const ScalexTilingData& tdata, TPipe* pipe)
 {
     pipe_ = pipe;
     blockIdx_ = GetBlockIdx();
@@ -72,7 +71,7 @@ __aicore__ inline void ScalexAIV<XType>::Init(GM_ADDR x, GM_ADDR alpha,
     }
 }
 
-template<typename XType>
+template <typename XType>
 __aicore__ inline void ScalexAIV<XType>::Process()
 {
     if (myCount_ == 0) {
@@ -93,7 +92,7 @@ __aicore__ inline void ScalexAIV<XType>::Process()
     }
 }
 
-template<typename XType>
+template <typename XType>
 __aicore__ inline void ScalexAIV<XType>::SingleIteration(uint32_t curOffset, uint32_t dataCount)
 {
     if constexpr (std::is_same<XType, float>::value) {
@@ -103,7 +102,7 @@ __aicore__ inline void ScalexAIV<XType>::SingleIteration(uint32_t curOffset, uin
     }
 }
 
-template<typename XType>
+template <typename XType>
 __aicore__ inline void ScalexAIV<XType>::ProcessFp32(uint32_t curOffset, uint32_t dataCount)
 {
     uint32_t alignedCount = (dataCount / ELEMENTS_PER_BLOCK) * ELEMENTS_PER_BLOCK;
@@ -146,7 +145,7 @@ __aicore__ inline void ScalexAIV<XType>::ProcessFp32(uint32_t curOffset, uint32_
     outQueue_.FreeTensor(writeData);
 }
 
-template<typename XType>
+template <typename XType>
 __aicore__ inline void ScalexAIV<XType>::ProcessMixed(uint32_t curOffset, uint32_t dataCount)
 {
     uint32_t alignedCount = (dataCount / ELEMENTS_PER_BLOCK) * ELEMENTS_PER_BLOCK;
@@ -195,10 +194,10 @@ __aicore__ inline void ScalexAIV<XType>::ProcessMixed(uint32_t curOffset, uint32
 
 // SIMT VF functions for incx != 1 paths (interleaved distribution)
 
-template<typename XType>
+template <typename XType>
 __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void ScalexSimtCompute(
-    uint32_t totalN, int64_t incx, uint32_t numBlocks, __gm__ float* alphaGm,
-    __gm__ XType* xGm, float alphaHost, uint32_t alphaIsDevice)
+    uint32_t totalN, int64_t incx, uint32_t numBlocks, __gm__ float* alphaGm, __gm__ XType* xGm, float alphaHost,
+    uint32_t alphaIsDevice)
 {
     uint32_t stride = static_cast<uint32_t>(incx);
     float alpha = alphaIsDevice ? *alphaGm : alphaHost;
@@ -242,37 +241,37 @@ __global__ __aicore__ void scalex_simt_kernel(GM_ADDR x, GM_ADDR alpha, ScalexTi
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
 
+    const dim3 grid{tdata.nthreads, 1, 1};
     if (tdata.xType == static_cast<uint32_t>(ACL_FLOAT)) {
-        asc_vf_call<ScalexSimtCompute<float>>(dim3{tdata.nthreads, 1, 1},
-            tdata.totalN, tdata.incx, tdata.numBlocks,
-            reinterpret_cast<__gm__ float*>(alpha),
-            reinterpret_cast<__gm__ float*>(x),
-            tdata.alpha, tdata.alphaIsDevice);
+        asc_vf_call<ScalexSimtCompute<float>>(
+            grid, tdata.totalN, tdata.incx, tdata.numBlocks, reinterpret_cast<__gm__ float*>(alpha),
+            reinterpret_cast<__gm__ float*>(x), tdata.alpha, tdata.alphaIsDevice);
     } else if (tdata.xType == static_cast<uint32_t>(ACL_FLOAT16)) {
-        asc_vf_call<ScalexSimtCompute<half>>(dim3{tdata.nthreads, 1, 1},
-            tdata.totalN, tdata.incx, tdata.numBlocks,
-            reinterpret_cast<__gm__ float*>(alpha),
-            reinterpret_cast<__gm__ half*>(x),
-            tdata.alpha, tdata.alphaIsDevice);
+        asc_vf_call<ScalexSimtCompute<half>>(
+            grid, tdata.totalN, tdata.incx, tdata.numBlocks, reinterpret_cast<__gm__ float*>(alpha),
+            reinterpret_cast<__gm__ half*>(x), tdata.alpha, tdata.alphaIsDevice);
     } else {
-        asc_vf_call<ScalexSimtCompute<bfloat16_t>>(dim3{tdata.nthreads, 1, 1},
-            tdata.totalN, tdata.incx, tdata.numBlocks,
-            reinterpret_cast<__gm__ float*>(alpha),
-            reinterpret_cast<__gm__ bfloat16_t*>(x),
-            tdata.alpha, tdata.alphaIsDevice);
+        asc_vf_call<ScalexSimtCompute<bfloat16_t>>(
+            grid, tdata.totalN, tdata.incx, tdata.numBlocks, reinterpret_cast<__gm__ float*>(alpha),
+            reinterpret_cast<__gm__ bfloat16_t*>(x), tdata.alpha, tdata.alphaIsDevice);
     }
 }
 
-void scalex_kernel_do(uint8_t* x, void* alpha, const ScalexTilingData& tiling,
-                      uint32_t numBlocks, void* stream)
+// issue #1789: 返回本次发射阶段（参数校验/任务下发）错误码供 host 判别；kernel 执行期
+// 错误异步于 stream，由上层 stream 同步点捕获，不在本返回值范围内。发射前有意清空
+// （drain）本线程未读取的残留运行时错误——残留错误归属先前调用、不在此传播，避免其
+// 被误判为本次发射失败
+aclError scalex_kernel_do(uint8_t* x, void* alpha, const ScalexTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     auto aclStream = static_cast<aclrtStream>(stream);
     GM_ADDR xGm = x;
     GM_ADDR alphaGm = static_cast<uint8_t*>(alpha);
 
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (tiling.incx == 1) {
         scalex_aiv_kernel<<<numBlocks, nullptr, aclStream>>>(xGm, alphaGm, tiling);
-    } else {
-        scalex_simt_kernel<<<numBlocks, nullptr, aclStream>>>(xGm, alphaGm, tiling);
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
+    scalex_simt_kernel<<<numBlocks, nullptr, aclStream>>>(xGm, alphaGm, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

@@ -128,34 +128,13 @@ static aclblasStatus_t CalCrotTiling(uint32_t n, int incx, int incy, uint32_t nu
 }
 
 // ==========================================================================
-// Launch — tiling computation + asynchronous kernel launch
+// Path selection + per-path tiling: contiguous (incx == incy == 1) takes the
+// SIMD membase tiling (one core per 1/numBlocks slice, walked in UB tiles);
+// any other stride stays on the SIMT path. Returns numBlocks via the out param.
 // ==========================================================================
-static aclblasStatus_t LaunchCrotKernel(
-    aclblasHandle_t handle, int n, aclblasComplex* x, int incx, aclblasComplex* y, int incy, const float* c,
-    const aclblasComplex* s)
+static aclblasStatus_t BuildCrotPathTiling(
+    uint32_t totalN, uint32_t aivCoreNum, int incx, int incy, CrotTilingData& tiling, uint32_t* outNumBlocks)
 {
-    auto* h = handle;
-    aclrtStream useStream = h->stream;
-
-    uint32_t aivCoreNum = GetAivCoreCount();
-    if (aivCoreNum == 0) {
-        OP_LOGE("aclblasCrot", "GetAivCoreCount failed");
-        return ACLBLAS_STATUS_INTERNAL_ERROR;
-    }
-
-    uint32_t totalN = static_cast<uint32_t>(n);
-
-    CrotTilingData tiling{};
-    tiling.totalN = totalN;
-    // Aliased buffers with different strides cannot be split across threads: iteration i
-    // writes an element that iteration j reads, so the outcome would depend on scheduling.
-    // The same-pointer case is detected here and routed to the single-thread serial path.
-    // Partially overlapping buffers cannot be detected cheaply and stay out of contract.
-    tiling.serialOnly = ((x == y) && (incx != incy)) ? 1U : 0U;
-
-    // Contiguous (incx == incy == 1) takes the SIMD membase path: one core per
-    // 1/numBlocks slice, walked in UB tiles. Any other stride (including 0 and
-    // negative) stays on the SIMT kernel.
     uint32_t numBlocks;
     aclblasStatus_t tilingSt;
     if (incx == 1 && incy == 1) {
@@ -175,6 +154,41 @@ static aclblasStatus_t LaunchCrotKernel(
         }
         tilingSt = CalCrotTiling(totalN, incx, incy, numBlocks, tiling);
     }
+    if (tilingSt != ACLBLAS_STATUS_SUCCESS) {
+        return tilingSt;
+    }
+    *outNumBlocks = numBlocks;
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+// ==========================================================================
+// Launch — tiling computation + asynchronous kernel launch
+// ==========================================================================
+static aclblasStatus_t LaunchCrotKernel(
+    aclblasHandle_t handle, int n, aclblasComplex* x, int incx, aclblasComplex* y, int incy, const float* c,
+    const aclblasComplex* s)
+{
+    auto* h = handle;
+    aclrtStream useStream = h->stream;
+
+    uint32_t aivCoreNum = GetAivCoreCount();
+    if (aivCoreNum == 0) {
+        OP_LOGE("aclblasCrot", "GetAivCoreCount failed");
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+
+    uint32_t totalN = static_cast<uint32_t>(n);
+
+    CrotTilingData tiling{};
+    // Aliased buffers with different strides cannot be split across threads: iteration i
+    // writes an element that iteration j reads, so the outcome would depend on scheduling.
+    // The same-pointer case is detected here and routed to the single-thread serial path.
+    // Partially overlapping buffers cannot be detected cheaply and stay out of contract.
+    tiling.totalN = totalN;
+    tiling.serialOnly = ((x == y) && (incx != incy)) ? 1U : 0U;
+
+    uint32_t numBlocks = 0;
+    aclblasStatus_t tilingSt = BuildCrotPathTiling(totalN, aivCoreNum, incx, incy, tiling, &numBlocks);
     if (tilingSt != ACLBLAS_STATUS_SUCCESS) {
         return tilingSt;
     }
@@ -199,7 +213,12 @@ static aclblasStatus_t LaunchCrotKernel(
         tiling.cIsDevice, tiling.sIsDevice);
 
     // In-place operation: no workspace needed.
-    crot_kernel_do(reinterpret_cast<float*>(x), reinterpret_cast<float*>(y), cPtr, sPtr, numBlocks, tiling, useStream);
+    const aclError launchErr = crot_kernel_do(
+        reinterpret_cast<float*>(x), reinterpret_cast<float*>(y), cPtr, sPtr, numBlocks, tiling, useStream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCrot", "crot_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }

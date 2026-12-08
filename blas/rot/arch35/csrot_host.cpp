@@ -178,6 +178,38 @@ static aclblasStatus_t PrepareCsrotCsSource(
 }
 
 // ==========================================================================
+// Path selection + per-path tiling: contiguous (incx==1 && incy==1) uses the
+// SIMD membase tiling, any other stride combination uses the SIMT tiling with
+// the int64-range-checked tail offsets. Returns numBlocks and the diagnostic
+// lastX/lastY via the out params.
+// ==========================================================================
+static aclblasStatus_t BuildCsrotPathTiling(
+    uint32_t totalN, bool contiguous, int incx, int incy, uint32_t aivCoreNum, CsrotTilingData& tiling,
+    uint32_t* outNumBlocks, int32_t* outLastX, int32_t* outLastY)
+{
+    tiling.totalN = totalN;
+    uint32_t numBlocks;
+    if (contiguous) {
+        tiling.tilingKey = 0;
+        numBlocks = (totalN < aivCoreNum) ? totalN : aivCoreNum;
+        CalCsrotTilingContiguous(totalN, numBlocks, tiling);
+    } else {
+        tiling.tilingKey = 1;
+        uint32_t blocksByThreads = CeilDiv<uint32_t>(totalN, SIMT_MIN_THREAD_NUM);
+        numBlocks = (blocksByThreads < aivCoreNum) ? blocksByThreads : aivCoreNum;
+        if (numBlocks == 0) {
+            numBlocks = 1;
+        }
+        aclblasStatus_t stridedSt = CalCsrotTilingStrided(totalN, incx, incy, numBlocks, tiling, outLastX, outLastY);
+        if (stridedSt != ACLBLAS_STATUS_SUCCESS) {
+            return stridedSt;
+        }
+    }
+    *outNumBlocks = numBlocks;
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+// ==========================================================================
 // Launch — tiling computation + asynchronous kernel launch
 // ==========================================================================
 static aclblasStatus_t LaunchCsrotKernel(
@@ -197,7 +229,6 @@ static aclblasStatus_t LaunchCsrotKernel(
     bool contiguous = (incx == 1 && incy == 1);
 
     CsrotTilingData tiling{};
-    tiling.totalN = totalN;
 
     // Resolve c/s source (host scalar vs device GM pointer); fills tiling.cosValue/
     // sinValue/cIsDevice/sIsDevice and yields the pointers to forward.
@@ -212,22 +243,11 @@ static aclblasStatus_t LaunchCsrotKernel(
     // Contiguous path leaves them at 0 (no stride offset); the kernel never reads them.
     int32_t lastX = 0;
     int32_t lastY = 0;
-    uint32_t numBlocks;
-    if (contiguous) {
-        tiling.tilingKey = 0;
-        numBlocks = (totalN < aivCoreNum) ? totalN : aivCoreNum;
-        CalCsrotTilingContiguous(totalN, numBlocks, tiling);
-    } else {
-        tiling.tilingKey = 1;
-        uint32_t blocksByThreads = CeilDiv<uint32_t>(totalN, SIMT_MIN_THREAD_NUM);
-        numBlocks = (blocksByThreads < aivCoreNum) ? blocksByThreads : aivCoreNum;
-        if (numBlocks == 0) {
-            numBlocks = 1;
-        }
-        aclblasStatus_t stridedSt = CalCsrotTilingStrided(totalN, incx, incy, numBlocks, tiling, &lastX, &lastY);
-        if (stridedSt != ACLBLAS_STATUS_SUCCESS) {
-            return stridedSt;
-        }
+    uint32_t numBlocks = 0;
+    aclblasStatus_t tilingSt =
+        BuildCsrotPathTiling(totalN, contiguous, incx, incy, aivCoreNum, tiling, &numBlocks, &lastX, &lastY);
+    if (tilingSt != ACLBLAS_STATUS_SUCCESS) {
+        return tilingSt;
     }
 
     OP_LOGD(
@@ -243,7 +263,12 @@ static aclblasStatus_t LaunchCsrotKernel(
     // In-place operation: no workspace needed. Pass nullptr; no aclrtMalloc here.
     // x/y are complex64 buffers; the kernels consume the float-lane view (2 lanes
     // per complex element).
-    csrot_kernel_do(reinterpret_cast<float*>(x), reinterpret_cast<float*>(y), cPtr, sPtr, numBlocks, tiling, useStream);
+    const aclError launchErr = csrot_kernel_do(
+        reinterpret_cast<float*>(x), reinterpret_cast<float*>(y), cPtr, sPtr, numBlocks, tiling, useStream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCsrot", "csrot_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }

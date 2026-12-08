@@ -75,3 +75,7 @@ struct Cgemm3mCubeTilingData {
     uint32_t reductionParts;
     uint64_t planeStride;
 };
+
+struct Cgemm3mAccumTilingData {
+    uint64_t count;
+};

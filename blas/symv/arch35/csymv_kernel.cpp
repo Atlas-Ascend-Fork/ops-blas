@@ -15,6 +15,7 @@
 
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
+#include "acl/acl.h"
 #include "csymv_tiling_data.h"
 #include "cann_ops_blas_common.h"
 #include "common/helper/kernel_constant.h"
@@ -55,8 +56,7 @@ constexpr uint32_t CSYMV_REG_RECT_MATRIX_FLOATS = CSYMV_REG_RECT_ROWS * CSYMV_RE
 
 template <bool UPLO_IS_UPPER, bool IS_DIAGONAL>
 __simd_callee__ inline void CsymvRegRowProductsVf(
-    __ubuf__ float* aAddr, __ubuf__ float* xColAddr, __ubuf__ float* rowOutAddr, uint32_t rowCount,
-    uint32_t colCount)
+    __ubuf__ float* aAddr, __ubuf__ float* xColAddr, __ubuf__ float* rowOutAddr, uint32_t rowCount, uint32_t colCount)
 {
     using namespace AscendC::Reg;
     RegTensor<float> aReal, aImag, xColReal, xColImag, rowReal, rowImag, temp, zero;
@@ -100,8 +100,7 @@ __simd_callee__ inline void CsymvRegRowProductsVf(
 
 template <bool UPLO_IS_UPPER, bool IS_DIAGONAL>
 __simd_callee__ inline void CsymvRegColProductsVf(
-    __ubuf__ float* aAddr, __ubuf__ float* xRowAddr, __ubuf__ float* colOutAddr, uint32_t rowCount,
-    uint32_t colCount)
+    __ubuf__ float* aAddr, __ubuf__ float* xRowAddr, __ubuf__ float* colOutAddr, uint32_t rowCount, uint32_t colCount)
 {
     using namespace AscendC::Reg;
     RegTensor<float> aReal, aImag, xRowReal, xRowImag, productReal, productImag, temp, zero;
@@ -220,12 +219,12 @@ private:
         const uint32_t remainingRows = rowCount > firstRow ? rowCount - firstRow : 0U;
         if constexpr (UPLO_IS_UPPER) {
             asc_vf_call<CsymvRegFixedTileVf<true, IS_DIAGONAL, CHUNK_COUNT>>(
-                aAddr + offset, xRowAddr + offset, xColAddr, rowOutAddr + offset, colOutAddr + offset,
-                remainingRows, colCount);
+                aAddr + offset, xRowAddr + offset, xColAddr, rowOutAddr + offset, colOutAddr + offset, remainingRows,
+                colCount);
         } else {
             asc_vf_call<CsymvRegFixedTileVf<false, IS_DIAGONAL, CHUNK_COUNT>>(
-                aAddr + offset, xRowAddr + offset, xColAddr, rowOutAddr + offset, colOutAddr + offset,
-                remainingRows, colCount);
+                aAddr + offset, xRowAddr + offset, xColAddr, rowOutAddr + offset, colOutAddr + offset, remainingRows,
+                colCount);
         }
     }
 
@@ -251,14 +250,12 @@ private:
         const uint32_t rowFloats = rowCount * 2U;
         const uint32_t alignedRowFloats = (rowFloats + 7U) & ~7U;
         const uint32_t rowPaddingFloats = alignedRowFloats - rowFloats;
-        const int64_t srcStride =
-            static_cast<int64_t>(lda_ - rowCount) * 2L * static_cast<int64_t>(sizeof(float));
+        const int64_t srcStride = static_cast<int64_t>(lda_ - rowCount) * 2L * static_cast<int64_t>(sizeof(float));
         constexpr uint32_t floatsPerBlock = 32U / sizeof(float);
-        const int64_t dstStride =
-            static_cast<int64_t>((CSYMV_REG_RECT_ROWS * 2U - alignedRowFloats) / floatsPerBlock);
+        const int64_t dstStride = static_cast<int64_t>((CSYMV_REG_RECT_ROWS * 2U - alignedRowFloats) / floatsPerBlock);
         DataCopyExtParams aParams{
-            static_cast<uint16_t>(colCount), rowCount * 2U * static_cast<uint32_t>(sizeof(float)), srcStride,
-            dstStride, 0};
+            static_cast<uint16_t>(colCount), rowCount * 2U * static_cast<uint32_t>(sizeof(float)), srcStride, dstStride,
+            0};
         DataCopyPadExtParams<float> padParams{true, 0, static_cast<uint8_t>(rowPaddingFloats), 0.0f};
         const uint64_t aOffset = (static_cast<uint64_t>(colBase) * lda_ + rowBase) * 2U;
         DataCopyPad(aLocal, aGlobal_[aOffset], aParams, padParams);
@@ -392,17 +389,14 @@ private:
         const uint32_t diagonalBlock = colTile / CSYMV_REG_ROW_CHUNKS;
         const bool hasDiagonal = rowBlock == diagonalBlock;
         const uint16_t diagonalChunk = static_cast<uint16_t>(colTile % CSYMV_REG_ROW_CHUNKS);
-        const uint32_t rowCount =
-            n_ - rowBlock * CSYMV_REG_RECT_ROWS < CSYMV_REG_RECT_ROWS ?
-                n_ - rowBlock * CSYMV_REG_RECT_ROWS :
-                CSYMV_REG_RECT_ROWS;
+        const uint32_t rowsInBlock = n_ - rowBlock * CSYMV_REG_RECT_ROWS;
+        const uint32_t rowCount = rowsInBlock < CSYMV_REG_RECT_ROWS ? rowsInBlock : CSYMV_REG_RECT_ROWS;
         const uint16_t validChunks = static_cast<uint16_t>((rowCount + CSYMV_REG_TILE - 1U) / CSYMV_REG_TILE);
         const uint32_t colCount =
             n_ - colTile * CSYMV_REG_TILE < CSYMV_REG_TILE ? n_ - colTile * CSYMV_REG_TILE : CSYMV_REG_TILE;
         const uint16_t firstChunk = hasDiagonal && !UPLO_IS_UPPER ? diagonalChunk : 0U;
-        const uint16_t chunkCount = hasDiagonal ?
-                                        (UPLO_IS_UPPER ? diagonalChunk + 1U : validChunks - diagonalChunk) :
-                                        validChunks;
+        const uint16_t chunkCount =
+            hasDiagonal ? (UPLO_IS_UPPER ? diagonalChunk + 1U : validChunks - diagonalChunk) : validChunks;
         const uint32_t rowBase = rowBlock * CSYMV_REG_RECT_ROWS;
         const uint32_t colBase = colTile * CSYMV_REG_TILE;
         CopyInputs(rowBase, colBase, rowCount, colCount);
@@ -445,6 +439,32 @@ __simt_callee__ __aicore__ inline void CsymvStore(
 }
 
 template <bool UPLO_IS_UPPER>
+__simt_callee__ __aicore__ inline void CsymvAccumulateColumn(
+    uint32_t n, int64_t n64, int64_t lda64, uint32_t row, int64_t incx, __gm__ const float* aGm,
+    __gm__ const float* xGm, float& accReal, float& accImag)
+{
+    accReal = 0.0f;
+    accImag = 0.0f;
+    const int64_t row64 = static_cast<int64_t>(row);
+    for (uint32_t col = 0; col < n; ++col) {
+        const int64_t col64 = static_cast<int64_t>(col);
+        int64_t aIdx;
+        if constexpr (UPLO_IS_UPPER) {
+            aIdx = (row <= col) ? (row64 + col64 * lda64) : (col64 + row64 * lda64);
+        } else {
+            aIdx = (row >= col) ? (row64 + col64 * lda64) : (col64 + row64 * lda64);
+        }
+        const int64_t xIdx = (incx >= 0) ? (col64 * incx) : ((n64 - 1 - col64) * (-incx));
+        const float aReal = aGm[2 * aIdx];
+        const float aImag = aGm[2 * aIdx + 1];
+        const float xReal = xGm[2 * xIdx];
+        const float xImag = xGm[2 * xIdx + 1];
+        accReal += aReal * xReal - aImag * xImag;
+        accImag += aReal * xImag + aImag * xReal;
+    }
+}
+
+template <bool UPLO_IS_UPPER>
 __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void CsymvSimtCompute(
     uint32_t n, uint32_t lda, float alphaReal, float alphaImag, float betaReal, float betaImag, int64_t incx,
     int64_t incy, uint32_t alphaIsDevice, uint32_t betaIsDevice, __gm__ const float* alphaGm, __gm__ const float* aGm,
@@ -483,22 +503,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void CsymvSimtCo
         float accReal = 0.0f;
         float accImag = 0.0f;
         if (!alphaIsZero) {
-            for (uint32_t col = 0; col < n; ++col) {
-                const int64_t col64 = static_cast<int64_t>(col);
-                int64_t aIdx;
-                if constexpr (UPLO_IS_UPPER) {
-                    aIdx = (row <= col) ? (row64 + col64 * lda64) : (col64 + row64 * lda64);
-                } else {
-                    aIdx = (row >= col) ? (row64 + col64 * lda64) : (col64 + row64 * lda64);
-                }
-                const int64_t xIdx = (incx >= 0) ? (col64 * incx) : ((n64 - 1 - col64) * (-incx));
-                const float aReal = aGm[2 * aIdx];
-                const float aImag = aGm[2 * aIdx + 1];
-                const float xReal = xGm[2 * xIdx];
-                const float xImag = xGm[2 * xIdx + 1];
-                accReal += aReal * xReal - aImag * xImag;
-                accImag += aReal * xImag + aImag * xReal;
-            }
+            CsymvAccumulateColumn<UPLO_IS_UPPER>(n, n64, lda64, row, incx, aGm, xGm, accReal, accImag);
         }
 
         CsymvStore(yIdx, alphaReal, alphaImag, betaReal, betaImag, accReal, accImag, yReal, yImag, betaIsOne, yGm);
@@ -559,17 +564,18 @@ __global__ __aicore__ void csymv_kernel(
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
 
+    const dim3 grid{tiling.nthreads, 1, 1};
     if (tiling.uplo == ACLBLAS_UPPER) {
         asc_vf_call<CsymvSimtCompute<true>>(
-            dim3{tiling.nthreads, 1, 1}, tiling.n, tiling.lda, tiling.alphaReal, tiling.alphaImag, tiling.betaReal,
-            tiling.betaImag, tiling.incx, tiling.incy, tiling.alphaIsDevice, tiling.betaIsDevice,
+            grid, tiling.n, tiling.lda, tiling.alphaReal, tiling.alphaImag, tiling.betaReal, tiling.betaImag,
+            tiling.incx, tiling.incy, tiling.alphaIsDevice, tiling.betaIsDevice,
             reinterpret_cast<__gm__ const float*>(alpha), reinterpret_cast<__gm__ const float*>(a),
             reinterpret_cast<__gm__ const float*>(x), reinterpret_cast<__gm__ const float*>(beta),
             reinterpret_cast<__gm__ float*>(y));
     } else {
         asc_vf_call<CsymvSimtCompute<false>>(
-            dim3{tiling.nthreads, 1, 1}, tiling.n, tiling.lda, tiling.alphaReal, tiling.alphaImag, tiling.betaReal,
-            tiling.betaImag, tiling.incx, tiling.incy, tiling.alphaIsDevice, tiling.betaIsDevice,
+            grid, tiling.n, tiling.lda, tiling.alphaReal, tiling.alphaImag, tiling.betaReal, tiling.betaImag,
+            tiling.incx, tiling.incy, tiling.alphaIsDevice, tiling.betaIsDevice,
             reinterpret_cast<__gm__ const float*>(alpha), reinterpret_cast<__gm__ const float*>(a),
             reinterpret_cast<__gm__ const float*>(x), reinterpret_cast<__gm__ const float*>(beta),
             reinterpret_cast<__gm__ float*>(y));
@@ -627,12 +633,9 @@ __global__ __aicore__ void csymv_regtile_reduce_kernel(GM_ADDR workspace, GM_ADD
     outQueue.EnQue(outLocal);
     partialQueue.FreeTensor(partialLocal);
     outLocal = outQueue.DeQue<float>();
-    const uint32_t outputCount =
-        tiling.n - outputTile * CSYMV_REG_TILE < CSYMV_REG_TILE ?
-            tiling.n - outputTile * CSYMV_REG_TILE :
-            CSYMV_REG_TILE;
-    DataCopyExtParams outputParams{
-        1U, outputCount * 2U * static_cast<uint32_t>(sizeof(float)), 0, 0, 0};
+    const uint32_t rowsLeft = tiling.n - outputTile * CSYMV_REG_TILE;
+    const uint32_t outputCount = rowsLeft < CSYMV_REG_TILE ? rowsLeft : CSYMV_REG_TILE;
+    DataCopyExtParams outputParams{1U, outputCount * 2U * static_cast<uint32_t>(sizeof(float)), 0, 0, 0};
     DataCopyPad(yGlobal[static_cast<uint64_t>(outputTile) * CSYMV_REG_COMPLEX_FLOATS], outLocal, outputParams);
     outQueue.FreeTensor(outLocal);
 }
@@ -640,32 +643,42 @@ __global__ __aicore__ void csymv_regtile_reduce_kernel(GM_ADDR workspace, GM_ADD
 __global__ __aicore__ void csymv_cooperative_kernel(GM_ADDR a, GM_ADDR x, GM_ADDR y, const CsymvTilingData tiling)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
+    const dim3 grid{tiling.nthreads, 1, 1};
     if (tiling.uplo == ACLBLAS_UPPER) {
         asc_vf_call<CsymvSimtCooperative<true>>(
-            dim3{tiling.nthreads, 1, 1}, tiling.n, tiling.lda, tiling.alphaReal, tiling.alphaImag,
-            reinterpret_cast<__gm__ const float*>(a), reinterpret_cast<__gm__ const float*>(x),
-            reinterpret_cast<__gm__ float*>(y));
+            grid, tiling.n, tiling.lda, tiling.alphaReal, tiling.alphaImag, reinterpret_cast<__gm__ const float*>(a),
+            reinterpret_cast<__gm__ const float*>(x), reinterpret_cast<__gm__ float*>(y));
     } else {
         asc_vf_call<CsymvSimtCooperative<false>>(
-            dim3{tiling.nthreads, 1, 1}, tiling.n, tiling.lda, tiling.alphaReal, tiling.alphaImag,
-            reinterpret_cast<__gm__ const float*>(a), reinterpret_cast<__gm__ const float*>(x),
-            reinterpret_cast<__gm__ float*>(y));
+            grid, tiling.n, tiling.lda, tiling.alphaReal, tiling.alphaImag, reinterpret_cast<__gm__ const float*>(a),
+            reinterpret_cast<__gm__ const float*>(x), reinterpret_cast<__gm__ float*>(y));
     }
 }
 
-void csymv_kernel_do(
+// issue #1789: 返回本次发射阶段（参数校验/任务下发）错误码供 host 判别；kernel 执行期
+// 错误异步于 stream，由上层 stream 同步点捕获，不在本返回值范围内。发射前有意清空
+// （drain）本线程未读取的残留运行时错误——残留错误归属先前调用、不在此传播，避免其
+// 被误判为本次发射失败；regtile compute 与 reduce 两段式发射，compute 失败不再触发
+// 消费其结果的 reduce
+aclError csymv_kernel_do(
     GM_ADDR alpha, GM_ADDR a, GM_ADDR x, GM_ADDR beta, GM_ADDR y, GM_ADDR workSpace, uint32_t numBlocks,
     const CsymvTilingData& tiling, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (tiling.fastPath != 0U) {
         if (tiling.fastPath == 2U) {
             csymv_cooperative_kernel<<<numBlocks, nullptr, stream>>>(a, x, y, tiling);
-            return;
+            return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
         }
         csymv_regtile_kernel<<<numBlocks, nullptr, stream>>>(a, x, workSpace, tiling);
+        const aclError computeErr = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+        if (computeErr != ACL_SUCCESS) {
+            return computeErr;
+        }
         const uint32_t tileCount = (tiling.n + CSYMV_REG_TILE - 1U) / CSYMV_REG_TILE;
         csymv_regtile_reduce_kernel<<<tileCount, nullptr, stream>>>(workSpace, y, tiling);
-        return;
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
     csymv_kernel<<<numBlocks, nullptr, stream>>>(alpha, a, x, beta, y, workSpace, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

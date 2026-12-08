@@ -388,7 +388,7 @@ aclblasStatus_t ComputeSplitProducts(
                 return status;
             }
             if (base != 0U) {
-                cgemm_accum_kernel_do(blocks, handle->stream, ws.product[i], output, {ws.outputFloats, one, 0U});
+                cgemm3m_accum_kernel_do(blocks, handle->stream, ws.product[i], output, {ws.outputFloats});
             }
         }
         base += count;
