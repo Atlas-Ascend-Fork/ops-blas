@@ -23,10 +23,7 @@ namespace {
 
 constexpr const char* OP_NAME = "aclblasCsyr2";
 
-bool IsZero(const aclblasComplex& value)
-{
-    return value.real == 0.0f && value.imag == 0.0f;
-}
+bool IsZero(const aclblasComplex& value) { return value.real == 0.0f && value.imag == 0.0f; }
 
 aclblasStatus_t ValidateStructuralParams(
     aclblasFillMode_t uplo, int n, const aclblasComplex* alpha, int incx, int incy, int lda)
@@ -80,8 +77,8 @@ Csyr2TilingData CalculateCsyr2Tiling(
 {
     const uint32_t nValue = static_cast<uint32_t>(n);
     Csyr2TilingData tiling{};
-    tiling.numThreads = std::min(
-        CeilAlign<uint32_t>(CeilDiv<uint32_t>(nValue, numBlocks), SIMT_MIN_THREAD_NUM), SIMT_MAX_THREAD_NUM);
+    tiling.numThreads =
+        std::min(CeilAlign<uint32_t>(CeilDiv<uint32_t>(nValue, numBlocks), SIMT_MIN_THREAD_NUM), SIMT_MAX_THREAD_NUM);
     tiling.rowsPerBlock = CeilDiv<uint32_t>(nValue, numBlocks);
     tiling.n = nValue;
     tiling.lda = static_cast<uint32_t>(lda);
@@ -96,8 +93,8 @@ Csyr2TilingData CalculateCsyr2Tiling(
 } // namespace
 
 extern "C" aclblasStatus_t aclblasCsyr2(
-    aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const aclblasComplex* alpha,
-    const aclblasComplex* x, int incx, const aclblasComplex* y, int incy, aclblasComplex* A, int lda)
+    aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const aclblasComplex* alpha, const aclblasComplex* x,
+    int incx, const aclblasComplex* y, int incy, aclblasComplex* A, int lda)
 {
     if (handle == nullptr) {
         OP_LOGE(OP_NAME, "handle is nullptr");
@@ -123,14 +120,10 @@ extern "C" aclblasStatus_t aclblasCsyr2(
         return pointerStatus;
     }
 
-    const aclblasStatus_t workspaceStatus =
-        EnsureDefaultWorkspace(handle, static_cast<size_t>(n) * sizeof(aclblasComplex));
-    if (workspaceStatus != ACLBLAS_STATUS_SUCCESS) {
-        OP_LOGE(OP_NAME, "workspace preparation failed, status=%d", static_cast<int>(workspaceStatus));
-        return workspaceStatus;
-    }
-    auto* workspace = static_cast<uint8_t*>(GetEffectiveWorkspace(handle));
-    static_cast<void>(workspace);
+    // No workspace is required: csyr2_aiv_kernel_do/csyr2_kernel_do are
+    // stateless elementwise kernels that read x/y/alpha and write A directly,
+    // so requesting handle workspace here would only reserve memory that is
+    // never consumed (and turn OOM pressure into spurious ALLOC_FAILED).
 
     const uint32_t aivCoreNum = GetAivCoreCount();
     if (aivCoreNum == 0) {
@@ -140,14 +133,15 @@ extern "C" aclblasStatus_t aclblasCsyr2(
 
     const uint32_t nValue = static_cast<uint32_t>(n);
     const bool useAiv = incx == 1 && incy == 1 && n <= 4096;
-    const uint32_t numBlocks = useAiv ? std::min(nValue, aivCoreNum) : std::max(
-        std::min(CeilDiv<uint32_t>(nValue, SIMT_MIN_THREAD_NUM), aivCoreNum), static_cast<uint32_t>(1));
+    const uint32_t numBlocks =
+        useAiv ?
+            std::min(nValue, aivCoreNum) :
+            std::max(std::min(CeilDiv<uint32_t>(nValue, SIMT_MIN_THREAD_NUM), aivCoreNum), static_cast<uint32_t>(1));
     const Csyr2TilingData tiling = CalculateCsyr2Tiling(numBlocks, n, lda, uplo, *alpha, incx, incy);
 
     OP_LOGD(
-        OP_NAME,
-        "tiling: n=%u lda=%u uplo=%u incx=%ld incy=%ld numThreads=%u rowsPerBlock=%u numBlocks=%u",
-        tiling.n, tiling.lda, tiling.uplo, tiling.incx, tiling.incy, tiling.numThreads, tiling.rowsPerBlock, numBlocks);
+        OP_NAME, "tiling: n=%u lda=%u uplo=%u incx=%ld incy=%ld numThreads=%u rowsPerBlock=%u numBlocks=%u", tiling.n,
+        tiling.lda, tiling.uplo, tiling.incx, tiling.incy, tiling.numThreads, tiling.rowsPerBlock, numBlocks);
     const auto launch = useAiv ? csyr2_aiv_kernel_do : csyr2_kernel_do;
     launch(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)),
