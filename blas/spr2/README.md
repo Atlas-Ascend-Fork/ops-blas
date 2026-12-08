@@ -149,7 +149,7 @@ aclblasStatus_t aclblasChpr2(aclblasHandle_t handle, aclblasFillMode_t uplo, con
 | handle | Host | 有效库句柄，使用其绑定的 stream |
 | uplo | Host | `ACLBLAS_UPPER` 或 `ACLBLAS_LOWER` |
 | n | Host | 矩阵阶数，`n >= 0` |
-| alpha | Host | 指向一个 `aclblasComplex` 标量，不支持 Device 标量指针 |
+| alpha | Host；arch22 也支持 Device | 指向一个 `aclblasComplex` 标量。arch22 的计算 kernel 在 handle 关联的流上读取 Device 标量，调用方应保持标量有效直至计算完成 |
 | x、y | Device | 只读复数向量，分配长度分别至少为 `1 + (n-1)*abs(incx)`、`1 + (n-1)*abs(incy)` |
 | incx、incy | Host | 复数元素单位的步长，非零且不为 `INT_MIN` |
 | ap | Device | 输入/输出复数 packed 数组，长度至少为 `n*(n+1)/2` |
@@ -159,7 +159,10 @@ aclblasStatus_t aclblasChpr2(aclblasHandle_t handle, aclblasFillMode_t uplo, con
 - 使用 0-based 下标，上三角 `A(i,j)` 的 packed 下标为 `i+j*(j+1)/2`（`i<=j`）；下三角为 `i+(2*n-j-1)*j/2`（`i>=j`）。没有 `lda` 参数。
 - 负步长时，逻辑元素 `k` 从物理下标 `(1-n)*inc+k*inc` 读取；正步长时下标为 `k*inc`。
 - 非 quick return 时，对角线的输入虚部不参与计算，输出虚部置零。`n=0` 或合法零 alpha 调用完全不修改 `ap`。
-- 检查顺序为：空 handle → 负 n → n=0 quick return → 空 alpha → 非法 uplo → 非法 incx → 非法 incy → 空 x/y/ap → 零 alpha quick return。空 handle 返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`，其他非法参数返回 `ACLBLAS_STATUS_INVALID_VALUE`。特别地，`n>0` 时零 alpha 不能掩盖空 x/y/ap。
+- arch22 依次检查句柄、矩阵阶数、标量指针、三角存储模式以及两个向量的步长。三角存储模式非法时返回 `ACLBLAS_STATUS_INVALID_ENUM`。结构参数合法且 n=0 时允许 x/y/ap 为空。n>0 时先检查三个数据指针和缓冲区字节长度，再读取 alpha。Host 零标量直接返回；Device 零标量在 kernel 入口返回，x、y 和 AP 均不访问。
+- arch22 根据步长、列长度和可用 UB 分块。单位步长时可合并连续 packed 列，大矩阵按行片复用 x/y；非单位步长使用向量窗口，负步长从相应逻辑首元素开始。
+- arch22 常规数值用例使用 Netlib BLAS 3.10.0 的 C 接口计算参考结果，非有限值专项按任务提供的 cuBLAS 实测 packed AP 逐分量比较。数据和复测命令见[arch22 测试说明](../../test/spr2/chpr2/arch22/README.md)。
+- arch35 检查顺序为：空 handle → 负 n → n=0 quick return → 空 alpha → 非法三角存储模式 → x 的步长非法 → y 的步长非法 → 空 x/y/ap → 零 alpha quick return。空 handle 返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`，其他非法参数返回 `ACLBLAS_STATUS_INVALID_VALUE`。特别地，`n>0` 时零 alpha 不能掩盖空 x/y/ap。
 - 不支持广播。调用方保证 Device 缓冲区长度有效且 `ap` 不与输入向量发生有害重叠。
 - 接口异步执行；复制结果到 Host 或释放 Device 缓冲区前须同步 handle 绑定的 stream。
 

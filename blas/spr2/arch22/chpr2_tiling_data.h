@@ -8,25 +8,29 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-/*!
- * \file chpr2_tiling_data.h
- * \brief Tiling data structure for aclblasChpr2 (arch22 / dav-2201).
- */
-
 #pragma once
 
 #include <cstdint>
 
-inline constexpr uint32_t CHPR2_ARCH22_TILE_ROWS = 1024U;
-inline constexpr uint32_t CHPR2_ARCH22_WIN_MAX_CPLX = 4096U;
+constexpr uint32_t CHPR2_TILE = 512;
+constexpr uint32_t CHPR2_ROW_TILE = 2048;
+constexpr uint32_t CHPR2_ROW_MODE = 0xffffffffU;
+constexpr uint64_t CHPR2_ROW_UB_BYTES = 11ULL * CHPR2_ROW_TILE * 8;
 
 struct Chpr2TilingData {
+    uint32_t cacheElements;
+    uint32_t cachePhases;
+    uint32_t batchColumns;
+    uint32_t shortColumns;
+    uint32_t shortRemainder;
     uint32_t n;
     uint32_t uplo;
-    uint32_t numBlocks;
     float alphaReal;
     float alphaImag;
     int64_t incx;
     int64_t incy;
+    int64_t xStart;
+    int64_t yStart;
+    uint64_t packedLength;
+    uint64_t alphaAddress;
 };
-

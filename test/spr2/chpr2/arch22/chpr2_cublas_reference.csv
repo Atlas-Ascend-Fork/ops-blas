@@ -1,0 +1,7 @@
+case_name,n,diagonal_real,diagonal_imag,off_diagonal_real,off_diagonal_imag
+TC_SP_000,32,nan,0.0,nan,nan
+TC_SP_001,32,nan,0.0,nan,nan
+TC_SP_002,33,inf,0.0,inf,inf
+TC_SP_003,64,nan,0.0,nan,nan
+TC_SP_004,31,nan,0.0,nan,nan
+TC_SP_005,127,nan,0.0,nan,nan
