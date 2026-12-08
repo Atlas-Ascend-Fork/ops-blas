@@ -26,7 +26,15 @@ constexpr MatmulShapeParams SHAPE{128, 128, 4096, 128, 128, 64};
 constexpr MatmulFuncParams FUNC{false, false, false, false, 0, IterateOrder::UNDEF, ScheduleType::INNER_PRODUCT,
                                 true,  true};
 constexpr MatmulBiasParams BIAS{false};
-constexpr MatmulConfig CONFIG = GetMMConfig<MatmulConfigMode::CONFIG_MDL>(SHAPE, FUNC, BIAS);
+__aicore__ constexpr MatmulConfig MakeConfig()
+{
+    auto config = GetMMConfig<MatmulConfigMode::CONFIG_MDL>(SHAPE, FUNC, BIAS);
+    // On arch22 the SDK keeps a single ND2NZ copy for gCol < UINT16_MAX
+    // and copies one row at a time for gCol >= UINT16_MAX.
+    config.intrinsicsCheck = true;
+    return config;
+}
+constexpr MatmulConfig CONFIG = MakeConfig();
 
 template <bool TRANS>
 using Input = MatmulType<TPosition::GM, CubeFormat::ND, float, TRANS>;
