@@ -26,7 +26,7 @@ C = alpha * op(A) * op(B) + beta * C
 | aclblasCgemm | 复数单精度（COMPLEX64）通用矩阵乘法，支持矩阵转置和 alpha/beta 缩放 |
 | aclblasCgemm3mStridedBatched | COMPLEX64 固定步长批量 GEMM，使用三次实数乘积 |
 | aclblasCgemmEx | 扩展复数通用矩阵乘法，A/B/C 可独立指定元素类型（Ascend 950） |
-| aclblasCgemm3m | 复数单精度三乘法通用矩阵乘法（950PR） |
+| aclblasCgemm3m | 复数单精度三乘法通用矩阵乘法（支持 Atlas A2 / A3、Ascend 950PR） |
 | aclblasHgemm | 半精度（FLOAT16）通用矩阵乘法，支持矩阵转置和 alpha/beta 缩放，FLOAT32 累加 |
 
 Atlas A2/A3 的 `aclblasSgemm`、`aclblasCgemm` 和 `aclblasHgemm` 用例及运行方法见[自测说明](../../test/gemm/arch22/README.md)。
@@ -943,7 +943,17 @@ int main()
 
 ### aclblasCgemm3m
 
-支持 Atlas 950PR / arch35，要求 CANN 9.1.0 对应开发套件。
+#### 产品支持情况
+
+| 产品 | 是否支持 |
+|------|----------|
+| Atlas 950PR（arch35） | 支持 |
+| Atlas A2 训练系列产品 / Atlas A2 推理系列产品（arch22） | 支持 |
+| Atlas A3 训练系列产品 / Atlas A3 推理系列产品（arch22） | 支持 |
+| 其他产品 | 不支持 |
+
+arch35 要求 CANN 9.1.0 对应开发套件；Atlas A2/A3（arch22）的平台说明与自验口径见
+[Atlas A2/A3 自验说明](../../test/gemm3m/cgemm3m/arch22/README.md)。
 
 ```cpp
 aclblasStatus_t aclblasCgemm3m(
@@ -965,7 +975,8 @@ alpha/beta 位于 Host；A/B/C 位于 Device。前导维约束同 Cgemm。
 两条路径随后都应用复数 alpha/beta。`fusedTile` 由形状和 UB 容量选择；两种分解代数等价，
 但中间项的 FP32 舍入不同，因此不能把一种路径的误差分析套到另一种路径。
 
-空 handle 返回 HANDLE_IS_NULLPTR；非法枚举、负维度、非法前导维、空标量指针返回 INVALID_VALUE。
+空 handle 返回 HANDLE_IS_NULLPTR；非法 transa/transb 枚举返回 INVALID_ENUM；负维度、非法前导维、空标量指针
+返回 INVALID_VALUE。
 参数校验后，m=0/n=0 返回 SUCCESS 且不写 C；k=0/alpha=0 只做 beta*C，允许 A/B 为空。
 m,n>0 时 C 必须非空。beta=0 不读取旧 C，输出 padding 不被修改。
 用户负责 stream 同步及输入输出存储有效性，不支持 C 与 A/B 存储重叠。

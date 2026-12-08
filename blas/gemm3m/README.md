@@ -27,7 +27,24 @@ Atlas A2/A3（arch22）支持 `aclblasCgemm3m`。矩阵 A、B、C 为列主序 C
 `C = alpha * op(A) * op(B) + beta * C`，支持 N/T/C 的九种组合。非法转置枚举返回
 `ACLBLAS_STATUS_INVALID_ENUM`。
 
-函数原型见 [aclblasCgemm3m 接口说明](../gemm/README.md#aclblascgemm3m)，精度与性能自验口径见
+#### 函数原型
+
+```cpp
+aclblasStatus_t aclblasCgemm3m(
+    aclblasHandle_t handle, aclblasOperation_t transa, aclblasOperation_t transb,
+    int m, int n, int k, const aclblasComplex* alpha, const aclblasComplex* A,
+    int lda, const aclblasComplex* B, int ldb, const aclblasComplex* beta,
+    aclblasComplex* C, int ldc);
+```
+
+#### 约束说明
+
+- alpha/beta 位于 Host 且不可为 nullptr；A/B/C 位于 Device，前导维约束同 Cgemm
+- 非法 transa/transb 枚举返回 `ACLBLAS_STATUS_INVALID_ENUM`；负维度、非法前导维、空标量指针返回
+  `ACLBLAS_STATUS_INVALID_VALUE`；空 handle 返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`
+- m=0/n=0 返回 SUCCESS 且不写 C；k=0/alpha=0 只做 beta*C，允许 A/B 为空；m,n>0 时 C 必须非空
+
+完整参数说明与实现路径见 [aclblasCgemm3m 接口说明](../gemm/README.md#aclblascgemm3m)，精度与性能自验口径见
 [Atlas A2/A3 自验说明](../../test/gemm3m/cgemm3m/arch22/README.md)。
 
 ### aclblasSgemm3m

@@ -27,7 +27,7 @@ The following interfaces are available.
 | aclblasCgemm | Single-precision complex (COMPLEX64) general matrix multiplication with transpose options and alpha/beta scaling |
 | aclblasCgemm3mStridedBatched | Strided batched COMPLEX64 GEMM using three real matrix multiplications |
 | aclblasCgemmEx | Extended complex general matrix multiplication with independent element types for A, B, and C (Ascend 950) |
-| aclblasCgemm3m | Single-precision complex general matrix multiplication using three real matrix multiplications (950PR) |
+| aclblasCgemm3m | Single-precision complex general matrix multiplication using three real matrix multiplications (Atlas A2 / A3, Ascend 950PR supported) |
 | aclblasHgemm | Half-precision (FLOAT16) general matrix multiplication with transpose options, alpha/beta scaling, and FLOAT32 accumulation |
 
 For the Atlas A2/A3 test cases and instructions for running `aclblasSgemm`, `aclblasCgemm`, and `aclblasHgemm`, see the [self-test guide](../../test/gemm/arch22/README_en.md).
@@ -943,7 +943,17 @@ For build instructions and accuracy and performance tests, see the [test guide](
 
 ### aclblasCgemm3m
 
-This routine supports Atlas 950PR (arch35) and requires the development kit for CANN 9.1.0.
+#### Supported Products
+
+| Product | Supported |
+|------|----------|
+| Atlas 950PR (arch35) | Yes |
+| Atlas A2 training and inference series products (arch22) | Yes |
+| Atlas A3 training and inference series products (arch22) | Yes |
+| Other products | No |
+
+arch35 requires the development kit for CANN 9.1.0. For the Atlas A2/A3 (arch22) platform description and
+self-test criteria, see the [Atlas A2/A3 self-test guide](../../test/gemm3m/cgemm3m/arch22/README.md).
 
 ```cpp
 aclblasStatus_t aclblasCgemm3m(
@@ -965,7 +975,8 @@ For all nondegenerate scalar cases, the routine uses three real matrix products.
 Both paths then apply the complex scalars alpha and beta. The matrix shape and the unified buffer (UB) capacity determine `fusedTile`.
 The decompositions are algebraically equivalent, but their intermediate values round differently in FP32. Each path therefore requires its own error analysis.
 
-A null handle returns `HANDLE_IS_NULLPTR`. An invalid enum, a negative dimension, an invalid leading dimension, or a null scalar pointer returns `INVALID_VALUE`.
+A null handle returns `HANDLE_IS_NULLPTR`. Invalid transa/transb enums return `INVALID_ENUM`; a negative dimension,
+an invalid leading dimension, or a null scalar pointer returns `INVALID_VALUE`.
 After validation, if `m=0` or `n=0`, the routine returns `SUCCESS` without writing C. If `k=0` or `alpha=0`, it computes only `beta*C`, and A and B may be null.
 C must be non-null when both m and n are positive. If `beta=0`, the routine does not read the previous contents of C. Output padding is preserved.
 The caller must synchronize the stream and provide valid input and output storage. C must occupy separate storage from A and B.
