@@ -55,6 +55,19 @@ static aclblasStatus_t ValidateGetrfBatchedParams(
         OP_LOGE("aclblasSgetrfBatched", "infoArray must not be nullptr when PivotArray is provided");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
+    // issue #1811: kernel offsets are computed in the uint32 domain
+    // (A[row + col * lda] and pivotArray + batchIdx * n); n*lda or batchSize*n
+    // beyond UINT32_MAX wraps and silently reads/writes wrong elements.
+    // Aligned with the arch35 strsv extent guard: reject oversized shapes
+    // explicitly instead of relying on allocation failures downstream.
+    const uint64_t aExtent = static_cast<uint64_t>(n) * static_cast<uint64_t>(lda);
+    const uint64_t pivotExtent = static_cast<uint64_t>(batchSize) * static_cast<uint64_t>(n);
+    if (aExtent > UINT32_MAX || pivotExtent > UINT32_MAX) {
+        OP_LOGE(
+            "aclblasSgetrfBatched", "n*lda or batchSize*n exceeds uint32 range: n=%d lda=%d batchSize=%d", n, lda,
+            batchSize);
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
