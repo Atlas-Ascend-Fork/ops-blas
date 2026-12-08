@@ -13,6 +13,7 @@
  * \brief CSV-driven GTest for aclblasCgemvBatched on arch35 (Ascend 950PR).
  */
 
+#include <cstdio>
 #include <cstring>
 #include <vector>
 #include <climits>
@@ -128,7 +129,9 @@ aclblasStatus_t LaunchBatched(
 }
 
 // Warm up the operator so the timed samples run on a hot pipeline.
-void RunWarmup(
+// Returns false when a warmup launch fails to synchronize; the caller must
+// not proceed to timing with a cold or broken pipeline.
+bool RunWarmup(
     aclblasHandle_t handle, aclrtStream stream, aclblasOperation_t trans, int m, int n, const aclblasComplex* alpha,
     int lda, const aclblasComplex* beta, int incx, int incy, int batchCount, const DeviceBuffer* dAPtrArr,
     const DeviceBuffer* dXPtrArr, const DeviceBuffer* dYPtrArr, int warmupCount)
@@ -140,6 +143,7 @@ void RunWarmup(
             return;
         }
     }
+    return true;
 }
 
 // Task-book semantics: after warmup, the operator is executed sampleCount times
@@ -188,10 +192,12 @@ PerfResult MeasureCgemvBatchedPerf(
 {
     PerfResult result;
     BatchedDeviceInputs in = UploadBatchedInputs(a, x, y, m, n, lda, incx, incy, trans, batchCount);
-
-    RunWarmup(
+    const bool warmed = RunWarmup(
         handle, stream, trans, m, n, alpha, lda, beta, incx, incy, batchCount, in.aPtrArr.get(), in.xPtrArr.get(),
         in.yPtrArr.get(), warmupCount);
+    if (!warmed) {
+        return result;
+    }
 
     int validSamples = 0;
     double avgUs = TimeBatchedLaunches(
@@ -518,13 +524,29 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::ValuesIn(LoadCgemvBatchedCasesWithAssert(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<CgemvBatchedParam>);
 
-TEST_P(CgemvBatchedTest, CsvDriven)
+namespace {
+
+// Case-specific host buffers and scalar pointers prepared from the CSV param.
+struct CsvCaseData {
+    aclblasComplex alpha{};
+    aclblasComplex beta{};
+    aclblasComplex* alphaPtr = nullptr;
+    aclblasComplex* betaPtr = nullptr;
+    std::vector<aclblasComplex> aHost;
+    std::vector<aclblasComplex> xHost;
+    std::vector<aclblasComplex> yHost;
+    const aclblasComplex* aPtr = nullptr;
+    const aclblasComplex* xPtr = nullptr;
+    aclblasComplex* yErrPtr = nullptr;
+    int yCount = 0;
+    size_t yStride = 0;
+};
+
+// Build host-side inputs and scalar pointers for one CSV case, using safe
+// dimensions (negative dims would overflow) and safe abs for increments.
+CsvCaseData PrepareCsvCaseData(const CgemvBatchedParam& p)
 {
-    using namespace cgemv_batched_test;
-
-    const auto& p = GetParam();
-
-    // Use safe dimensions for data generation (negative dims would overflow).
+    CsvCaseData d;
     int safeM = std::max(1, std::abs(p.m));
     int safeN = std::max(1, std::abs(p.n));
     int safeBatchCount = std::max(1, p.batchCount);
@@ -532,39 +554,51 @@ TEST_P(CgemvBatchedTest, CsvDriven)
 
     const bool isTransN = (p.trans == ACLBLAS_OP_N);
     const int xCount = isTransN ? safeN : safeM;
-    const int yCount = isTransN ? safeM : safeN;
+    d.yCount = isTransN ? safeM : safeN;
     // Safe abs: std::abs(INT_MIN) overflows; clamp to 1 for negative-test allocation.
     auto safeAbsInc = [](int inc) -> int { return (inc == INT_MIN) ? 1 : std::abs(inc); };
     const size_t xStride = static_cast<size_t>((xCount - 1) * safeAbsInc(p.incx) + 1);
-    const size_t yStride = static_cast<size_t>((yCount - 1) * safeAbsInc(p.incy) + 1);
+    d.yStride = static_cast<size_t>((d.yCount - 1) * safeAbsInc(p.incy) + 1);
 
     // Generate complex data using safe dimensions.
-    auto aHost = makeComplexArray(static_cast<int64_t>(safeBatchCount) * safeLda * safeN, p.aFill, p.randomSeed);
+    d.aHost = cgemv_batched_test::makeComplexArray(
+        static_cast<int64_t>(safeBatchCount) * safeLda * safeN, p.aFill, p.randomSeed);
+    d.xHost.resize(safeBatchCount * xStride);
+    d.yHost.resize(safeBatchCount * d.yStride);
+    cgemv_batched_test::FillBatchVectors(
+        p, xCount, d.yCount, static_cast<int>(xStride), static_cast<int>(d.yStride), d.xHost, d.yHost);
 
-    std::vector<aclblasComplex> xHost(safeBatchCount * xStride);
-    std::vector<aclblasComplex> yHost(safeBatchCount * yStride);
-    FillBatchVectors(p, xCount, yCount, static_cast<int>(xStride), static_cast<int>(yStride), xHost, yHost);
+    d.alpha = {p.alphaReal, p.alphaImag};
+    d.beta = {p.betaReal, p.betaImag};
+    d.alphaPtr = p.alphaIsNull ? nullptr : &d.alpha;
+    d.betaPtr = p.betaIsNull ? nullptr : &d.beta;
+    d.aPtr = p.aIsNull ? nullptr : d.aHost.data();
+    d.xPtr = p.xIsNull ? nullptr : d.xHost.data();
+    d.yErrPtr = p.yIsNull ? nullptr : d.yHost.data();
+    return d;
+}
 
-    aclblasComplex alpha{p.alphaReal, p.alphaImag};
-    aclblasComplex beta{p.betaReal, p.betaImag};
-    const aclblasComplex* alphaPtr = p.alphaIsNull ? nullptr : &alpha;
-    const aclblasComplex* betaPtr = p.betaIsNull ? nullptr : &beta;
-    const aclblasComplex* aPtr = p.aIsNull ? nullptr : aHost.data();
-    const aclblasComplex* xPtr = p.xIsNull ? nullptr : xHost.data();
-    aclblasComplex* yErrPtr = p.yIsNull ? nullptr : yHost.data();
+} // namespace
+
+TEST_P(CgemvBatchedTest, CsvDriven)
+{
+    using namespace cgemv_batched_test;
+
+    const auto& p = GetParam();
+    const CsvCaseData d = PrepareCsvCaseData(p);
 
     // Performance test cases: 5 warmup + 10 samples with aclrtEvent timing.
     if (p.caseName.compare(0, 5, "TC_PF") == 0 && p.expectResult == ACLBLAS_STATUS_SUCCESS) {
-        RunPerfCase(handle_, stream_, p, alpha, beta, aHost, xHost, yHost);
+        RunPerfCase(handle_, stream_, p, d.alpha, d.beta, d.aHost, d.xHost, d.yHost);
         return;
     }
 
     // Error / early-return cases: only check the status code.
     if (p.expectResult != ACLBLAS_STATUS_SUCCESS) {
-        RunErrorCase(handle_, stream_, p, alphaPtr, betaPtr, aPtr, xPtr, yErrPtr);
+        RunErrorCase(handle_, stream_, p, d.alphaPtr, d.betaPtr, d.aPtr, d.xPtr, d.yErrPtr);
         return;
     }
 
     // Normal case: run NPU and CPU golden, then compare.
-    RunNormalCase(handle_, stream_, p, alphaPtr, betaPtr, aHost, xHost, yHost, yCount, yStride);
+    RunNormalCase(handle_, stream_, p, d.alphaPtr, d.betaPtr, d.aHost, d.xHost, d.yHost, d.yCount, d.yStride);
 }
