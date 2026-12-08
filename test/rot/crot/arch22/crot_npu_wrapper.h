@@ -23,7 +23,7 @@ public:
     CrotNpuWrapper& operator=(const CrotNpuWrapper&) = delete;
     ~CrotNpuWrapper()
     {
-        aclrtSynchronizeStream(stream_);
+        (void)aclrtSynchronizeStream(stream_);
         for (void* pointer : allocations_) {
             aclrtFree(pointer);
         }
