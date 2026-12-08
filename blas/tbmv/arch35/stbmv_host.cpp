@@ -158,9 +158,16 @@ aclblasStatus_t aclblasStbmv(
     size_t workspaceSize = (k > 0) ? static_cast<size_t>(n) * sizeof(float) : 0;
     uint8_t* workspaceDevice = nullptr;
     if (k > 0) {
-        CHECK_RET(workspaceSize <= GetEffectiveWorkspaceSize(h),
-                  OP_LOGE("aclblasStbmv", "workspace %zu > handle %zu", workspaceSize, GetEffectiveWorkspaceSize(h));
-                  return ACLBLAS_STATUS_EXECUTION_FAILED);
+        // Issue #1803: fall back to EnsureDefaultWorkspace instead of failing
+        // outright, so a library-owned workspace can grow on demand. User-owned
+        // workspace that is still too small fails with ALLOC_FAILED.
+        const aclblasStatus_t ensureStatus = EnsureDefaultWorkspace(h, workspaceSize);
+        if (ensureStatus != ACLBLAS_STATUS_SUCCESS) {
+            OP_LOGE(
+                "aclblasStbmv", "workspace is null or insufficient: required=%zu available=%zu", workspaceSize,
+                GetEffectiveWorkspaceSize(h));
+            return ensureStatus;
+        }
         workspaceDevice = reinterpret_cast<uint8_t*>(GetEffectiveWorkspace(h));
     }
     return LaunchStbmvKernel(
