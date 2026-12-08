@@ -494,12 +494,17 @@ if [ "${RUN_TEST}" == "ON" ]; then
 
     # ------------------------------------------------------------
     # 冒烟抽样（issue #457·方案2）：BLAS_SMOKE=ON 时按 CSV 分级抽样生成
-    # BLAS_TEST_CASES，负例与边界全保，groups 内等距取样。未生成条目的算子
-    # （无 CSV/解析失败）保持该算子全量。
+    # BLAS_TEST_CASES，与显式 CSV 增量名单取并集。负例与边界全保，groups 内等距取样。
+    # 未生成条目的算子（无 CSV/解析失败）保持该算子全量。
     # ------------------------------------------------------------
     if [ "${BLAS_SMOKE}" == "ON" ] && [ "${#RUNNABLE_OPS[@]}" -gt 0 ]; then
-        sampled=$(python3 "${BASE_PATH}/scripts/ci/smoke_sample.py" "${SOC_ARCH_DIRS[0]}" "${RUNNABLE_OPS[@]}" 2>/dev/null || true)
+        sampled=$(python3 "${BASE_PATH}/scripts/ci/smoke_sample.py" "${SOC_ARCH_DIRS[0]}" "${RUNNABLE_OPS[@]}") || exit 1
         if [ -n "${sampled}" ]; then
+            # test_main.cpp merges repeated operator entries; keep every changed
+            # CSV case even when it is outside the normal smoke sample.
+            if [ -n "${BLAS_TEST_CASES:-}" ]; then
+                sampled="${BLAS_TEST_CASES%;};${sampled}"
+            fi
             export BLAS_TEST_CASES="${sampled}"
             echo "Smoke sampling enabled: BLAS_TEST_CASES set (see scripts/ci/smoke_sample.py)."
         else

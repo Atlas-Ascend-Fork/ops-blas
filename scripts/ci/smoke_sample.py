@@ -81,6 +81,11 @@ def sample_group(names):
 
 
 def find_csv(op, soc_arch):
+    # Match test/CMakeLists.txt: arch22 builds lt_matmul, arch35 builds blasLtMatmul.
+    if op == "blasLtMatmul" and soc_arch in ("arch22", "arch35"):
+        suite = "lt_matmul" if soc_arch == "arch22" else "blasLtMatmul"
+        path = os.path.join("test", suite, soc_arch, f"{op}_test.csv")
+        return path if os.path.isfile(path) else None
     # 优先当前 SOC 的 arch 子目录 CSV；退化到任意 arch/根 CSV
     patterns = [
         os.path.join("test", "**", soc_arch, f"{op}_test.csv"),
@@ -116,6 +121,9 @@ def sample_op(op, soc_arch):
         name = (row.get("case_name") or "").strip()
         if not name:
             continue
+        # The arch22 TC_PF family is for full runs or explicitly requested CSV deltas.
+        if op == "blasLtMatmul" and soc_arch == "arch22" and name.startswith("TC_PF_"):
+            continue
         if is_negative(row):
             negatives.append(name)
         else:
@@ -138,6 +146,9 @@ def main():
     os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
     ops = sys.argv[2:]
     samples = [sample_op(op, soc_arch) for op in ops]
+    if soc_arch == "arch22" and "blasLtMatmul" in ops and not samples[ops.index("blasLtMatmul")]:
+        print("No eligible arch22 blasLtMatmul smoke cases in test/lt_matmul/arch22", file=sys.stderr)
+        return 1
     if any(samples):
         sys.stdout.write("".join(sample or f"{op}:ALL;" for op, sample in zip(ops, samples)))
     return 0
