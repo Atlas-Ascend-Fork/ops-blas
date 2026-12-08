@@ -81,3 +81,7 @@ aclError csyrk_ex_combine_simd_kernel_do(
 // Contiguous 3-plane pack (R, I, R+I) for on-chip MIX kernel when k > 16.
 aclError csyrk_ex_pack_onchip_kernel_do(
     GM_ADDR a, GM_ADDR packed, uint32_t total, uint32_t plane, uint32_t numBlocks, void* stream);
+
+// MicroAPI 64-lane SIMD direct path for small complex64 OP_N shapes (n <= 64, k <= 128).
+aclError csyrk_ex_small_simd_kernel_do(
+    GM_ADDR a, GM_ADDR c, const CsyrkExDirectTilingData& tiling, uint32_t numBlocks, void* stream);

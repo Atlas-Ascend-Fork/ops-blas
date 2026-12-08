@@ -245,10 +245,6 @@ aclblasStatus_t LaunchCsyrkExDirect(
     _aclblas_handle* h, uint32_t n, uint32_t k, uint32_t lda, uint32_t ldc, bool isTransN, bool isUpper, bool isInt8,
     const aclblasComplex& hAlpha, const aclblasComplex& hBeta, const void* A, aclblasComplex* C, uint32_t aivCoreNum)
 {
-    const uint32_t rowLanes = (isTransN && n >= 32U) ? 4U : 1U;
-    const uint32_t G = CeilDiv<uint32_t>(n, rowLanes);
-    const uint32_t totalWarps = (G * (G + 1U) / 2U) * rowLanes;
-    const uint32_t blocks = std::max<uint32_t>(std::min<uint32_t>(CeilDiv<uint32_t>(totalWarps, 16U), aivCoreNum), 1U);
     CsyrkExDirectTilingData directTiling{};
     directTiling.n = n;
     directTiling.k = k;
@@ -261,6 +257,21 @@ aclblasStatus_t LaunchCsyrkExDirect(
     directTiling.alphaImag = hAlpha.imag;
     directTiling.betaReal = hBeta.real;
     directTiling.betaImag = hBeta.imag;
+    if (!isInt8 && isTransN && n <= 64U && k <= 128U && lda <= 65536U && ldc <= 65536U) {
+        const uint32_t simdBlocks = std::max<uint32_t>(std::min<uint32_t>(n, aivCoreNum), 1U);
+        const aclError launchErr = csyrk_ex_small_simd_kernel_do(
+            reinterpret_cast<GM_ADDR>(const_cast<void*>(A)), reinterpret_cast<GM_ADDR>(C), directTiling, simdBlocks,
+            h->stream);
+        if (launchErr != ACL_SUCCESS) {
+            OP_LOGE(OP_TAG, "csyrk_ex_small_simd_kernel_do launch failed: %d", static_cast<int>(launchErr));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
+        return ACLBLAS_STATUS_SUCCESS;
+    }
+    constexpr uint32_t kDirectTile = 16U;
+    const uint32_t G = CeilDiv<uint32_t>(n, kDirectTile);
+    const uint32_t totalTiles = G * (G + 1U) / 2U;
+    const uint32_t blocks = std::max<uint32_t>(std::min<uint32_t>(totalTiles, aivCoreNum), 1U);
     const aclError launchErr = csyrk_ex_direct_kernel_do(
         reinterpret_cast<GM_ADDR>(const_cast<void*>(A)), reinterpret_cast<GM_ADDR>(C), directTiling, blocks, h->stream);
     if (launchErr != ACL_SUCCESS) {
