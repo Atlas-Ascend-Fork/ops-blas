@@ -103,8 +103,10 @@ aclblasStatus_t aclblasStrmv(
               return ACLBLAS_STATUS_EXECUTION_FAILED);
     uint8_t* workspaceDevice = reinterpret_cast<uint8_t*>(GetEffectiveWorkspace(h));
 
-    strmv_arch35_kernel_do(A, x, workspaceDevice, tilingData, useNumBlocks, useStream);
-    if (aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL) != ACL_SUCCESS) {
+    // issue #1802: 改判 kernel_do 返回的本次发射状态，不再用 PeekAtLastError
+    // （不消费、会读到历史残留导致误报/漏报；对齐 sgeam_host.cpp 口径）
+    const aclError launchErr = strmv_arch35_kernel_do(A, x, workspaceDevice, tilingData, useNumBlocks, useStream);
+    if (launchErr != ACL_SUCCESS) {
         OP_LOGE("aclblasStrmv", "kernel launch failed");
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }

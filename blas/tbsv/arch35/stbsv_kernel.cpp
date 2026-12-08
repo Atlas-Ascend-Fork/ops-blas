@@ -13,6 +13,7 @@
 #include "kernel_operator.h"
 #include "stbsv_tiling_data.h"
 #include "common/helper/kernel_constant.h"
+#include "acl/acl_rt.h"
 
 using namespace AscendC;
 
@@ -22,14 +23,14 @@ enum class TbsvDiag { UNIT, NON_UNIT };
 
 __aicore__ inline int64_t TbsvBandIdxUpper(uint32_t row, uint32_t col, uint32_t k, uint32_t lda)
 {
-    return static_cast<int64_t>(k) + static_cast<int64_t>(row) - static_cast<int64_t>(col)
-           + static_cast<int64_t>(col) * static_cast<int64_t>(lda);
+    return static_cast<int64_t>(k) + static_cast<int64_t>(row) - static_cast<int64_t>(col) +
+           static_cast<int64_t>(col) * static_cast<int64_t>(lda);
 }
 
 __aicore__ inline int64_t TbsvBandIdxLower(uint32_t row, uint32_t col, uint32_t lda)
 {
-    return static_cast<int64_t>(row) - static_cast<int64_t>(col)
-           + static_cast<int64_t>(col) * static_cast<int64_t>(lda);
+    return static_cast<int64_t>(row) - static_cast<int64_t>(col) +
+           static_cast<int64_t>(col) * static_cast<int64_t>(lda);
 }
 
 template <TbsvUplo UPLO, TbsvTrans TRANS>
@@ -76,9 +77,8 @@ private:
     GlobalTensor<float> aGM;
     GlobalTensor<float> xGM;
 
-    static constexpr bool kForward =
-        (UPLO == TbsvUplo::LOWER && TRANS == TbsvTrans::NO_TRANS) ||
-        (UPLO == TbsvUplo::UPPER && TRANS == TbsvTrans::TRANS);
+    static constexpr bool kForward = (UPLO == TbsvUplo::LOWER && TRANS == TbsvTrans::NO_TRANS) ||
+                                     (UPLO == TbsvUplo::UPPER && TRANS == TbsvTrans::TRANS);
 
     uint32_t n;
     uint32_t k;
@@ -159,7 +159,7 @@ __aicore__ inline void StbsvKernel<UPLO, TRANS, DIAG>::ProcessRows(TPipe& pipe)
             ComputeRow(i, xUb);
         }
     } else {
-        for (uint32_t i = n; i-- > 0; ) {
+        for (uint32_t i = n; i-- > 0;) {
             ComputeRow(i, xUb);
         }
     }
@@ -171,14 +171,14 @@ __aicore__ inline void StbsvKernel<UPLO, TRANS, DIAG>::Process(TPipe& pipe)
     ProcessRows(pipe);
 }
 
-#define DEFINE_TBSV_KERNEL(uplo, trans, diag, name)                                         \
-    __global__ __aicore__ void name(StbsvTilingData tiling)                                \
-    {                                                                                       \
-        KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);                                     \
-        TPipe pipe;                                                                         \
-        StbsvKernel<TbsvUplo::uplo, TbsvTrans::trans, TbsvDiag::diag> op;                  \
-        op.Init(tiling);                                                                    \
-        op.Process(pipe);                                                                   \
+#define DEFINE_TBSV_KERNEL(uplo, trans, diag, name)                       \
+    __global__ __aicore__ void name(StbsvTilingData tiling)               \
+    {                                                                     \
+        KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);                   \
+        TPipe pipe;                                                       \
+        StbsvKernel<TbsvUplo::uplo, TbsvTrans::trans, TbsvDiag::diag> op; \
+        op.Init(tiling);                                                  \
+        op.Process(pipe);                                                 \
     }
 
 DEFINE_TBSV_KERNEL(LOWER, NO_TRANS, NON_UNIT, stbsv_kernel_lower_no_trans_non_unit)
@@ -192,13 +192,16 @@ DEFINE_TBSV_KERNEL(UPPER, TRANS, UNIT, stbsv_kernel_upper_trans_unit)
 
 #undef DEFINE_TBSV_KERNEL
 
-void stbsv_simt_kernel_do(const StbsvTilingData &tiling, void* stream);
+void stbsv_simt_kernel_do(const StbsvTilingData& tiling, void* stream);
 
-void stbsv_kernel_do(const StbsvTilingData &tiling, void* stream)
+aclError stbsv_kernel_do(const StbsvTilingData& tiling, void* stream)
 {
+    // issue #1802: 预清线程残留错误并返回本次发射状态，host 据此判定发射成败。
+    // 预清会连带清掉本线程中用户先前其他 ACL 调用未自查的错误（防误归属 vs 吞外部错误的权衡）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (tiling.numThreads > 0) {
         stbsv_simt_kernel_do(tiling, stream);
-        return;
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
 
     if (tiling.uplo == ACLBLAS_LOWER) {
@@ -230,4 +233,5 @@ void stbsv_kernel_do(const StbsvTilingData &tiling, void* stream)
             }
         }
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

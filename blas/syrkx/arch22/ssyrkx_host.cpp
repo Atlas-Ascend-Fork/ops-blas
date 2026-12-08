@@ -98,11 +98,17 @@ aclblasStatus_t LaunchSsyrkxGemm(
     const bool isTrans = (trans != ACLBLAS_OP_N);
     uint8_t* aPtr = reinterpret_cast<uint8_t*>(const_cast<float*>(A));
     uint8_t* bPtr = reinterpret_cast<uint8_t*>(const_cast<float*>(B));
+    // issue #1804: 逐块检查发射状态，任一分块失败立即返回，不下发 combine，
+    // 避免 combine 把垃圾 temp 合并写入 C 污染结果（失败不改写输出契约）
     for (uint32_t kBase = 0U; kBase < kU; kBase += SYRKX_SINGLE_K) {
         tiling.kBase = kBase;
         tiling.kCount = std::min(SYRKX_SINGLE_K, kU - kBase);
         tiling.enAtomic = (kBase == 0U) ? 0U : 1U;
-        ssyrkx_gemm_launch(aicCount, h->stream, aPtr, bPtr, tempBuf, tiling, isTrans);
+        const aclError launchErr = ssyrkx_gemm_launch(aicCount, h->stream, aPtr, bPtr, tempBuf, tiling, isTrans);
+        if (launchErr != ACL_SUCCESS) {
+            OP_LOGE(SSYRKX_TAG, "gemm launch failed at kBase=%u, ACL error %d.", kBase, static_cast<int>(launchErr));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
     }
     return ACLBLAS_STATUS_SUCCESS;
 }
@@ -166,10 +172,10 @@ aclblasStatus_t RunSsyrkxNpu(
     combineTiling.alpha = alphaVal;
     combineTiling.beta = betaVal;
 
-    ssyrkx_combine_launch(combineCores, h->stream, tempBuf, reinterpret_cast<uint8_t*>(C), combineTiling);
-    aclError err = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
-    if (err != ACL_SUCCESS) {
-        OP_LOGE(SSYRKX_TAG, "kernel launch failed, err=%d", static_cast<int>(err));
+    const aclError combineRet =
+        ssyrkx_combine_launch(combineCores, h->stream, tempBuf, reinterpret_cast<uint8_t*>(C), combineTiling);
+    if (combineRet != ACL_SUCCESS) {
+        OP_LOGE(SSYRKX_TAG, "combine kernel launch failed, err=%d", static_cast<int>(combineRet));
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
     return ACLBLAS_STATUS_SUCCESS;

@@ -25,7 +25,7 @@
 
 struct StrsvTilingData;
 
-void strsv_kernel_do(uint8_t* gmAddrA, uint8_t* gmAddrX, const StrsvTilingData& tiling, void* stream);
+aclError strsv_kernel_do(uint8_t* gmAddrA, uint8_t* gmAddrX, const StrsvTilingData& tiling, void* stream);
 
 static constexpr uint32_t SIMT_OPTIMAL_THREADS = 128;
 
@@ -100,9 +100,11 @@ aclblasStatus_t aclblasStrsv(
         tiling.trans, tiling.diag, tiling.incx, tiling.lda, tiling.numThreads);
     OP_LOGI("aclblasStrsv", "launching kernel");
 
-    strsv_kernel_do(
+    // issue #1802: 改判 kernel_do 返回的本次发射状态，不再用 PeekAtLastError
+    // （不消费、会读到历史残留导致误报/漏报；对齐 sgeam_host.cpp 口径）
+    const aclError launchErr = strsv_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<float*>(A)), reinterpret_cast<uint8_t*>(x), tiling, h->stream);
-    if (aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL) != ACL_SUCCESS) {
+    if (launchErr != ACL_SUCCESS) {
         OP_LOGE("aclblasStrsv", "kernel launch failed");
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }

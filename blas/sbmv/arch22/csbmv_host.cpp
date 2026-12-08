@@ -150,13 +150,14 @@ static aclblasStatus_t LaunchCsbmv(
     OP_LOGI(
         "aclblasCsbmv", "launching: uplo=%d n=%d k=%d lda=%d incx=%d incy=%d blocks=%u", static_cast<int>(uplo), n, k,
         lda, incx, incy, useBlocks);
-    csbmv_kernel_do(
+    // issue #1802: 改判 kernel_do 返回的本次发射状态，不再用 PeekAtLastError
+    // （不消费、会读到历史残留导致误报/漏报；对齐同族 ssbmv/chbmv 口径）
+    const aclError launchErr = csbmv_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(a)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(y), tiling, useBlocks,
         stream);
-    const aclError launchStatus = aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL);
-    if (launchStatus != ACL_SUCCESS) {
-        OP_LOGE("aclblasCsbmv", "kernel launch failed: aclError=%d", static_cast<int>(launchStatus));
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCsbmv", "kernel launch failed: aclError=%d", static_cast<int>(launchErr));
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
     return ACLBLAS_STATUS_SUCCESS;

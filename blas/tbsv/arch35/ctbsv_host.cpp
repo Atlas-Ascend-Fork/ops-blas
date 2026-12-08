@@ -20,7 +20,7 @@
 #include "common/helper/kernel_constant.h"
 #include "common/helper/host_utils.h"
 
-void ctbsv_kernel_do(const CtbsvTilingData &tiling, void *stream);
+aclError ctbsv_kernel_do(const CtbsvTilingData& tiling, void* stream);
 
 static constexpr uint32_t CTBSV_SIMT_THRESHOLD = SIMT_MIN_THREAD_NUM;
 static constexpr uint32_t CTBSV_SIMT_MIN_BAND_TRANS = 16;
@@ -31,36 +31,28 @@ static constexpr uint32_t CTBSV_SIMT_MIN_BAND_NOTRANS = 24;
 static constexpr uint32_t CTBSV_SIMT_TRANS_THREADS = 32;
 
 static aclblasStatus_t ValidateCtbsvParams(
-    aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag,
-    int n, int k, int lda, int incx, const aclblasComplex* A, const aclblasComplex* x)
+    aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag, int n, int k,
+    int lda, int incx, const aclblasComplex* A, const aclblasComplex* x)
 {
-    CHECK_RET(
-        handle != nullptr, OP_LOGE("aclblasCtbsv", "handle is nullptr");
-        return ACLBLAS_STATUS_HANDLE_IS_NULLPTR);
+    CHECK_RET(handle != nullptr, OP_LOGE("aclblasCtbsv", "handle is nullptr"); return ACLBLAS_STATUS_HANDLE_IS_NULLPTR);
 
-    CHECK_RET(
-        uplo == ACLBLAS_UPPER || uplo == ACLBLAS_LOWER,
-        OP_LOGE("aclblasCtbsv", "invalid uplo=%d", static_cast<int>(uplo));
-        return ACLBLAS_STATUS_INVALID_ENUM);
-    CHECK_RET(
-        trans == ACLBLAS_OP_N || trans == ACLBLAS_OP_T || trans == ACLBLAS_OP_C,
-        OP_LOGE("aclblasCtbsv", "invalid trans=%d", static_cast<int>(trans));
-        return ACLBLAS_STATUS_INVALID_ENUM);
-    CHECK_RET(
-        diag == ACLBLAS_NON_UNIT || diag == ACLBLAS_UNIT,
-        OP_LOGE("aclblasCtbsv", "invalid diag=%d", static_cast<int>(diag));
-        return ACLBLAS_STATUS_INVALID_ENUM);
+    CHECK_RET(uplo == ACLBLAS_UPPER || uplo == ACLBLAS_LOWER,
+              OP_LOGE("aclblasCtbsv", "invalid uplo=%d", static_cast<int>(uplo));
+              return ACLBLAS_STATUS_INVALID_ENUM);
+    CHECK_RET(trans == ACLBLAS_OP_N || trans == ACLBLAS_OP_T || trans == ACLBLAS_OP_C,
+              OP_LOGE("aclblasCtbsv", "invalid trans=%d", static_cast<int>(trans));
+              return ACLBLAS_STATUS_INVALID_ENUM);
+    CHECK_RET(diag == ACLBLAS_NON_UNIT || diag == ACLBLAS_UNIT,
+              OP_LOGE("aclblasCtbsv", "invalid diag=%d", static_cast<int>(diag));
+              return ACLBLAS_STATUS_INVALID_ENUM);
 
     CHECK_RET(n >= 0, OP_LOGE("aclblasCtbsv", "invalid n=%d", n); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(k >= 0, OP_LOGE("aclblasCtbsv", "invalid k=%d", k); return ACLBLAS_STATUS_INVALID_VALUE);
     // Banded A is (k+1) by n: lda >= k+1. Do not compare lda with n.
-    CHECK_RET(
-        lda > k, OP_LOGE("aclblasCtbsv", "invalid lda=%d, k=%d", lda, k);
-        return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(lda > k, OP_LOGE("aclblasCtbsv", "invalid lda=%d, k=%d", lda, k); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(incx != 0, OP_LOGE("aclblasCtbsv", "incx must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        incx != INT_MIN, OP_LOGE("aclblasCtbsv", "incx must not be INT_MIN");
-        return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(incx != INT_MIN, OP_LOGE("aclblasCtbsv", "incx must not be INT_MIN");
+              return ACLBLAS_STATUS_INVALID_VALUE);
     if (n == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
@@ -87,15 +79,13 @@ static uint32_t ChooseCtbsvNumThreads(aclblasOperation_t trans, uint32_t nU32, u
         }
         return 0;
     }
-    const uint32_t threadsForBand =
-        CeilAlign<uint32_t>(std::max(maxBand, SIMT_MIN_THREAD_NUM), SIMT_MIN_THREAD_NUM);
+    const uint32_t threadsForBand = CeilAlign<uint32_t>(std::max(maxBand, SIMT_MIN_THREAD_NUM), SIMT_MIN_THREAD_NUM);
     return std::min({nU32, SIMT_MAX_THREAD_NUM, threadsForBand});
 }
 
 static void FillCtbsvTiling(
-    const aclblasComplex* A, aclblasComplex* x, int n, int k, aclblasFillMode_t uplo,
-    aclblasOperation_t trans, aclblasDiagType_t diag, int lda, int incx, uint32_t numThreads,
-    CtbsvTilingData& tiling)
+    const aclblasComplex* A, aclblasComplex* x, int n, int k, aclblasFillMode_t uplo, aclblasOperation_t trans,
+    aclblasDiagType_t diag, int lda, int incx, uint32_t numThreads, CtbsvTilingData& tiling)
 {
     tiling.a = reinterpret_cast<uint64_t>(A);
     tiling.x = reinterpret_cast<uint64_t>(x);
@@ -110,8 +100,8 @@ static void FillCtbsvTiling(
 }
 
 aclblasStatus_t aclblasCtbsv(
-    aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag,
-    int n, int k, const aclblasComplex* A, int lda, aclblasComplex* x, int incx)
+    aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag, int n, int k,
+    const aclblasComplex* A, int lda, aclblasComplex* x, int incx)
 {
     const aclblasStatus_t st = ValidateCtbsvParams(handle, uplo, trans, diag, n, k, lda, incx, A, x);
     if (st != ACLBLAS_STATUS_SUCCESS) {
@@ -126,11 +116,13 @@ aclblasStatus_t aclblasCtbsv(
         A, x, n, k, uplo, trans, diag, lda, incx,
         ChooseCtbsvNumThreads(trans, static_cast<uint32_t>(n), static_cast<uint32_t>(k)), tiling);
     OP_LOGD(
-        "aclblasCtbsv", "tiling: n=%u k=%u uplo=%u trans=%u diag=%u incx=%d lda=%u numThreads=%u",
-        tiling.n, tiling.k, tiling.uplo, tiling.trans, tiling.diag, tiling.incx, tiling.lda, tiling.numThreads);
+        "aclblasCtbsv", "tiling: n=%u k=%u uplo=%u trans=%u diag=%u incx=%d lda=%u numThreads=%u", tiling.n, tiling.k,
+        tiling.uplo, tiling.trans, tiling.diag, tiling.incx, tiling.lda, tiling.numThreads);
     OP_LOGI("aclblasCtbsv", "launching kernel");
-    ctbsv_kernel_do(tiling, handle->stream);
-    if (aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL) != ACL_SUCCESS) {
+    // issue #1802: 改判 kernel_do 返回的本次发射状态，不再用 PeekAtLastError
+    // （不消费、会读到历史残留导致误报/漏报；对齐 sgeam_host.cpp 口径）
+    const aclError launchErr = ctbsv_kernel_do(tiling, handle->stream);
+    if (launchErr != ACL_SUCCESS) {
         OP_LOGE("aclblasCtbsv", "kernel launch failed");
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }

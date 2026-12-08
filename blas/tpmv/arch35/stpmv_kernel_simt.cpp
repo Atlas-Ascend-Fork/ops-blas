@@ -19,6 +19,7 @@
 #include "simt_api/asc_simt.h"
 #include "stpmv_tiling_data.h"
 #include "common/helper/kernel_constant.h"
+#include "acl/acl_rt.h"
 
 using namespace AscendC;
 
@@ -205,10 +206,14 @@ __global__ __aicore__ void stpmv_scatter_kernel(GM_ADDR dst, GM_ADDR src, StpmvT
 //  SIMT kernel launch wrapper — called from host
 // ==========================================================================
 
-void stpmv_arch35_kernel_do(
+aclError stpmv_arch35_kernel_do(
     GM_ADDR aP, GM_ADDR x, GM_ADDR y, const StpmvTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // issue #1802: 预清线程残留错误并返回本次发射状态，host 据此判定发射成败。
+    // 预清会连带清掉本线程中用户先前其他 ACL 调用未自查的错误（防误归属 vs 吞外部错误的权衡）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     stpmv_simt_kernel<<<numBlocks, nullptr, stream>>>(aP, x, y, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
 void stpmv_arch35_scatter_do(GM_ADDR dst, GM_ADDR src, const StpmvTilingData& tiling, uint32_t numBlocks, void* stream)

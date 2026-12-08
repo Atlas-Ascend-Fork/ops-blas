@@ -58,9 +58,12 @@ uint64_t VectorWork(const CtrsmBatchedTilingData& t)
 
 // Returns EXECUTION_FAILED when the launch that just completed reported a
 // thread-level error; ACLBLAS_STATUS_SUCCESS otherwise (issue #1181).
+// issue #1802: consume the thread error (GetLastError instead of
+// PeekAtLastError) so a failed launch cannot poison later calls; each launch
+// site already drains stale errors before launching.
 static aclblasStatus_t CheckCtrsmLaunchStatus(const char* what)
 {
-    if (aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL) != ACL_SUCCESS) {
+    if (aclrtGetLastError(ACL_RT_THREAD_LEVEL) != ACL_SUCCESS) {
         OP_LOGE("aclblasCtrsmBatched", "%s launch failed", what);
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }

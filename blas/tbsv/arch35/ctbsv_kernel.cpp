@@ -14,6 +14,7 @@
 #include "ctbsv_tiling_data.h"
 #include "common/helper/kernel_constant.h"
 #include "ctbsv_complex_arith.h"
+#include "acl/acl_rt.h"
 
 using namespace AscendC;
 
@@ -77,10 +78,7 @@ __aicore__ inline int64_t CtbsvXOffset(uint32_t idx, uint32_t n, int32_t incx)
     }
 }
 
-__aicore__ inline int64_t CtbsvComplexFloatIdx(int64_t complexIdx)
-{
-    return complexIdx * 2;
-}
+__aicore__ inline int64_t CtbsvComplexFloatIdx(int64_t complexIdx) { return complexIdx * 2; }
 
 template <CtbsvUplo UPLO, CtbsvTrans TRANS, CtbsvDiag DIAG>
 class CtbsvKernel {
@@ -96,25 +94,18 @@ private:
     __aicore__ inline void GetDiag(uint32_t row, float& diagRe, float& diagIm) const;
     __aicore__ inline void DivByDiag(uint32_t j, float& tRe, float& tIm) const;
     __aicore__ inline bool ScaleNoTransCol(
-        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm,
-        uint32_t j, float& tRe, float& tIm);
+        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm, uint32_t j, float& tRe, float& tIm);
     __aicore__ inline void ScatterCol(
-        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm,
-        uint32_t i, uint32_t j, float tRe, float tIm);
+        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm, uint32_t i, uint32_t j, float tRe, float tIm);
     __aicore__ inline void GatherTransTerm(
-        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm,
-        uint32_t i, uint32_t j, float& tRe, float& tIm);
+        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm, uint32_t i, uint32_t j, float& tRe,
+        float& tIm);
     __aicore__ inline void StoreTransCol(
-        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm,
-        uint32_t j, float tRe, float tIm);
-    __aicore__ inline void ProcessNoTransUpper(
-        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm);
-    __aicore__ inline void ProcessNoTransLower(
-        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm);
-    __aicore__ inline void ProcessTransUpper(
-        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm);
-    __aicore__ inline void ProcessTransLower(
-        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm);
+        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm, uint32_t j, float tRe, float tIm);
+    __aicore__ inline void ProcessNoTransUpper(const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm);
+    __aicore__ inline void ProcessNoTransLower(const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm);
+    __aicore__ inline void ProcessTransUpper(const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm);
+    __aicore__ inline void ProcessTransLower(const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm);
     __aicore__ inline int64_t XOffset(uint32_t idx) const;
     __aicore__ inline void IssueACol(const LocalTensor<float>& dst, uint32_t j, bool ping);
     __aicore__ inline void WaitACol(bool ping);
@@ -124,8 +115,8 @@ private:
     __aicore__ inline void PrefetchACol(uint32_t j, bool usePing);
     __aicore__ inline void GetAFromCol(uint32_t row, uint32_t col, float& aRe, float& aIm) const;
     __aicore__ inline void GatherTransVec(
-        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm,
-        uint32_t iStart, uint32_t iEnd, uint32_t j, float& tRe, float& tIm);
+        const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm, uint32_t iStart, uint32_t iEnd, uint32_t j,
+        float& tRe, float& tIm);
 
     GlobalTensor<float> aGM;
     GlobalTensor<float> xGM;
@@ -171,8 +162,7 @@ __aicore__ inline void CtbsvKernel<UPLO, TRANS, DIAG>::Init(const CtbsvTilingDat
 }
 
 template <CtbsvUplo UPLO, CtbsvTrans TRANS, CtbsvDiag DIAG>
-__aicore__ inline void CtbsvKernel<UPLO, TRANS, DIAG>::IssueACol(
-    const LocalTensor<float>& dst, uint32_t j, bool ping)
+__aicore__ inline void CtbsvKernel<UPLO, TRANS, DIAG>::IssueACol(const LocalTensor<float>& dst, uint32_t j, bool ping)
 {
     const int64_t gmOff = static_cast<int64_t>(j) * static_cast<int64_t>(lda) * 2;
     CtbsvCopyGm2UbIssue(dst, aGM, gmOff, (k + 1U) * 2U);
@@ -231,8 +221,8 @@ __aicore__ inline void CtbsvKernel<UPLO, TRANS, DIAG>::PrefetchACol(uint32_t j, 
 
 template <CtbsvUplo UPLO, CtbsvTrans TRANS, CtbsvDiag DIAG>
 __aicore__ inline void CtbsvKernel<UPLO, TRANS, DIAG>::GatherTransVec(
-    const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm,
-    uint32_t iStart, uint32_t iEnd, uint32_t j, float& tRe, float& tIm)
+    const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm, uint32_t iStart, uint32_t iEnd, uint32_t j,
+    float& tRe, float& tIm)
 {
     const uint32_t count = iEnd - iStart;
     if (count == 0U) {
@@ -306,8 +296,7 @@ __aicore__ inline void CtbsvKernel<UPLO, TRANS, DIAG>::DivByDiag(uint32_t j, flo
 
 template <CtbsvUplo UPLO, CtbsvTrans TRANS, CtbsvDiag DIAG>
 __aicore__ inline bool CtbsvKernel<UPLO, TRANS, DIAG>::ScaleNoTransCol(
-    const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm,
-    uint32_t j, float& tRe, float& tIm)
+    const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm, uint32_t j, float& tRe, float& tIm)
 {
     tRe = xUbRe.GetValue(j);
     tIm = xUbIm.GetValue(j);
@@ -324,8 +313,7 @@ __aicore__ inline bool CtbsvKernel<UPLO, TRANS, DIAG>::ScaleNoTransCol(
 
 template <CtbsvUplo UPLO, CtbsvTrans TRANS, CtbsvDiag DIAG>
 __aicore__ inline void CtbsvKernel<UPLO, TRANS, DIAG>::ScatterCol(
-    const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm,
-    uint32_t i, uint32_t j, float tRe, float tIm)
+    const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm, uint32_t i, uint32_t j, float tRe, float tIm)
 {
     float aRe = 0.0f;
     float aIm = 0.0f;
@@ -339,8 +327,7 @@ __aicore__ inline void CtbsvKernel<UPLO, TRANS, DIAG>::ScatterCol(
 
 template <CtbsvUplo UPLO, CtbsvTrans TRANS, CtbsvDiag DIAG>
 __aicore__ inline void CtbsvKernel<UPLO, TRANS, DIAG>::GatherTransTerm(
-    const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm,
-    uint32_t i, uint32_t j, float& tRe, float& tIm)
+    const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm, uint32_t i, uint32_t j, float& tRe, float& tIm)
 {
     float aRe = 0.0f;
     float aIm = 0.0f;
@@ -357,8 +344,7 @@ __aicore__ inline void CtbsvKernel<UPLO, TRANS, DIAG>::GatherTransTerm(
 
 template <CtbsvUplo UPLO, CtbsvTrans TRANS, CtbsvDiag DIAG>
 __aicore__ inline void CtbsvKernel<UPLO, TRANS, DIAG>::StoreTransCol(
-    const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm,
-    uint32_t j, float tRe, float tIm)
+    const LocalTensor<float>& xUbRe, const LocalTensor<float>& xUbIm, uint32_t j, float tRe, float tIm)
 {
     if constexpr (DIAG == CtbsvDiag::NON_UNIT) {
         DivByDiag(j, tRe, tIm);
@@ -600,14 +586,14 @@ __aicore__ inline void CtbsvKernel<UPLO, TRANS, DIAG>::Process(TPipe& pipe)
     ProcessRows(pipe);
 }
 
-#define DEFINE_CTBSV_KERNEL(uplo, trans, diag, name)                                        \
-    __global__ __aicore__ void name(CtbsvTilingData tiling)                                 \
-    {                                                                                       \
-        KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);                                     \
-        TPipe pipe;                                                                         \
-        CtbsvKernel<CtbsvUplo::uplo, CtbsvTrans::trans, CtbsvDiag::diag> op;                \
-        op.Init(tiling);                                                                    \
-        op.Process(pipe);                                                                   \
+#define DEFINE_CTBSV_KERNEL(uplo, trans, diag, name)                         \
+    __global__ __aicore__ void name(CtbsvTilingData tiling)                  \
+    {                                                                        \
+        KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);                      \
+        TPipe pipe;                                                          \
+        CtbsvKernel<CtbsvUplo::uplo, CtbsvTrans::trans, CtbsvDiag::diag> op; \
+        op.Init(tiling);                                                     \
+        op.Process(pipe);                                                    \
     }
 
 DEFINE_CTBSV_KERNEL(LOWER, NO_TRANS, NON_UNIT, ctbsv_kernel_lower_no_trans_non_unit)
@@ -625,10 +611,10 @@ DEFINE_CTBSV_KERNEL(UPPER, CONJ, UNIT, ctbsv_kernel_upper_conj_unit)
 
 #undef DEFINE_CTBSV_KERNEL
 
-void ctbsv_simt_kernel_do(const CtbsvTilingData &tiling, void* stream);
+aclError ctbsv_simt_kernel_do(const CtbsvTilingData& tiling, void* stream);
 
 namespace {
-void CtbsvLaunchLowerNoTrans(const CtbsvTilingData &tiling, void* stream)
+void CtbsvLaunchLowerNoTrans(const CtbsvTilingData& tiling, void* stream)
 {
     if (tiling.diag == ACLBLAS_NON_UNIT) {
         ctbsv_kernel_lower_no_trans_non_unit<<<1, nullptr, stream>>>(tiling);
@@ -637,7 +623,7 @@ void CtbsvLaunchLowerNoTrans(const CtbsvTilingData &tiling, void* stream)
     }
 }
 
-void CtbsvLaunchLowerTrans(const CtbsvTilingData &tiling, void* stream)
+void CtbsvLaunchLowerTrans(const CtbsvTilingData& tiling, void* stream)
 {
     if (tiling.diag == ACLBLAS_NON_UNIT) {
         ctbsv_kernel_lower_trans_non_unit<<<1, nullptr, stream>>>(tiling);
@@ -646,7 +632,7 @@ void CtbsvLaunchLowerTrans(const CtbsvTilingData &tiling, void* stream)
     }
 }
 
-void CtbsvLaunchLowerConj(const CtbsvTilingData &tiling, void* stream)
+void CtbsvLaunchLowerConj(const CtbsvTilingData& tiling, void* stream)
 {
     if (tiling.diag == ACLBLAS_NON_UNIT) {
         ctbsv_kernel_lower_conj_non_unit<<<1, nullptr, stream>>>(tiling);
@@ -655,7 +641,7 @@ void CtbsvLaunchLowerConj(const CtbsvTilingData &tiling, void* stream)
     }
 }
 
-void CtbsvLaunchUpperNoTrans(const CtbsvTilingData &tiling, void* stream)
+void CtbsvLaunchUpperNoTrans(const CtbsvTilingData& tiling, void* stream)
 {
     if (tiling.diag == ACLBLAS_NON_UNIT) {
         ctbsv_kernel_upper_no_trans_non_unit<<<1, nullptr, stream>>>(tiling);
@@ -664,7 +650,7 @@ void CtbsvLaunchUpperNoTrans(const CtbsvTilingData &tiling, void* stream)
     }
 }
 
-void CtbsvLaunchUpperTrans(const CtbsvTilingData &tiling, void* stream)
+void CtbsvLaunchUpperTrans(const CtbsvTilingData& tiling, void* stream)
 {
     if (tiling.diag == ACLBLAS_NON_UNIT) {
         ctbsv_kernel_upper_trans_non_unit<<<1, nullptr, stream>>>(tiling);
@@ -673,7 +659,7 @@ void CtbsvLaunchUpperTrans(const CtbsvTilingData &tiling, void* stream)
     }
 }
 
-void CtbsvLaunchUpperConj(const CtbsvTilingData &tiling, void* stream)
+void CtbsvLaunchUpperConj(const CtbsvTilingData& tiling, void* stream)
 {
     if (tiling.diag == ACLBLAS_NON_UNIT) {
         ctbsv_kernel_upper_conj_non_unit<<<1, nullptr, stream>>>(tiling);
@@ -682,7 +668,7 @@ void CtbsvLaunchUpperConj(const CtbsvTilingData &tiling, void* stream)
     }
 }
 
-void CtbsvLaunchLower(const CtbsvTilingData &tiling, void* stream)
+void CtbsvLaunchLower(const CtbsvTilingData& tiling, void* stream)
 {
     if (tiling.trans == ACLBLAS_OP_N) {
         CtbsvLaunchLowerNoTrans(tiling, stream);
@@ -693,7 +679,7 @@ void CtbsvLaunchLower(const CtbsvTilingData &tiling, void* stream)
     }
 }
 
-void CtbsvLaunchUpper(const CtbsvTilingData &tiling, void* stream)
+void CtbsvLaunchUpper(const CtbsvTilingData& tiling, void* stream)
 {
     if (tiling.trans == ACLBLAS_OP_N) {
         CtbsvLaunchUpperNoTrans(tiling, stream);
@@ -703,17 +689,20 @@ void CtbsvLaunchUpper(const CtbsvTilingData &tiling, void* stream)
         CtbsvLaunchUpperConj(tiling, stream);
     }
 }
-}  // namespace
+} // namespace
 
-void ctbsv_kernel_do(const CtbsvTilingData &tiling, void* stream)
+aclError ctbsv_kernel_do(const CtbsvTilingData& tiling, void* stream)
 {
+    // issue #1802: 预清线程残留错误并返回本次发射状态，host 据此判定发射成败。
+    // 预清会连带清掉本线程中用户先前其他 ACL 调用未自查的错误（防误归属 vs 吞外部错误的权衡）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (tiling.numThreads > 0) {
-        ctbsv_simt_kernel_do(tiling, stream);
-        return;
+        return ctbsv_simt_kernel_do(tiling, stream);
     }
     if (tiling.uplo == ACLBLAS_LOWER) {
         CtbsvLaunchLower(tiling, stream);
     } else {
         CtbsvLaunchUpper(tiling, stream);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

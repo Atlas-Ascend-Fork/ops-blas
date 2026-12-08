@@ -14,6 +14,7 @@
 #include "simt_api/asc_simt.h"
 #include "ctbsv_tiling_data.h"
 #include "common/helper/kernel_constant.h"
+#include "acl/acl_rt.h"
 
 #define CTBSV_ARITH_ATTR __simt_callee__ inline
 #include "ctbsv_complex_arith.h"
@@ -42,8 +43,7 @@ __simt_callee__ inline int64_t CtbsvSimtXOffset(uint32_t idx, uint32_t n, int32_
     return static_cast<int64_t>(n - 1 - idx) * static_cast<int64_t>(-incx);
 }
 
-__simt_callee__ inline void CtbsvSimtLoadX(
-    uint32_t n, int32_t incx, __gm__ aclblasComplex* xGm, __ubuf__ float* xUb)
+__simt_callee__ inline void CtbsvSimtLoadX(uint32_t n, int32_t incx, __gm__ aclblasComplex* xGm, __ubuf__ float* xUb)
 {
     for (uint32_t j = threadIdx.x; j < n; j += blockDim.x) {
         int64_t off = CtbsvSimtXOffset(j, n, incx);
@@ -54,8 +54,7 @@ __simt_callee__ inline void CtbsvSimtLoadX(
     asc_syncthreads();
 }
 
-__simt_callee__ inline void CtbsvSimtStoreX(
-    uint32_t n, int32_t incx, __gm__ aclblasComplex* xGm, __ubuf__ float* xUb)
+__simt_callee__ inline void CtbsvSimtStoreX(uint32_t n, int32_t incx, __gm__ aclblasComplex* xGm, __ubuf__ float* xUb)
 {
     for (uint32_t j = threadIdx.x; j < n; j += blockDim.x) {
         int64_t off = CtbsvSimtXOffset(j, n, incx);
@@ -93,8 +92,7 @@ __simt_callee__ inline void CtbsvSimtReduceComplex(
 
 template <bool TILED>
 __simt_callee__ inline void CtbsvSimtReadX(
-    uint32_t idx, uint32_t n, int32_t incx, __gm__ aclblasComplex* xGm,
-    __ubuf__ float* xUb, float& re, float& im)
+    uint32_t idx, uint32_t n, int32_t incx, __gm__ aclblasComplex* xGm, __ubuf__ float* xUb, float& re, float& im)
 {
     if constexpr (TILED) {
         const int64_t off = CtbsvSimtXOffset(idx, n, incx);
@@ -109,8 +107,7 @@ __simt_callee__ inline void CtbsvSimtReadX(
 
 template <bool TILED>
 __simt_callee__ inline void CtbsvSimtWriteX(
-    uint32_t idx, uint32_t n, int32_t incx, __gm__ aclblasComplex* xGm,
-    __ubuf__ float* xUb, float re, float im)
+    uint32_t idx, uint32_t n, int32_t incx, __gm__ aclblasComplex* xGm, __ubuf__ float* xUb, float re, float im)
 {
     if constexpr (TILED) {
         const int64_t off = CtbsvSimtXOffset(idx, n, incx);
@@ -169,8 +166,7 @@ __simt_callee__ inline bool CtbsvSimtScaleNoTransCol(
 template <bool UPLO_IS_UPPER, bool TILED>
 __simt_callee__ inline void CtbsvSimtScatterRange(
     uint32_t iStart, uint32_t iEnd, uint32_t j, uint32_t n, uint32_t k, uint32_t lda, int32_t incx,
-    __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm,
-    __ubuf__ float* xUb, float tRe, float tIm)
+    __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm, __ubuf__ float* xUb, float tRe, float tIm)
 {
     const int64_t aBase = CtbsvSimtAColBase<UPLO_IS_UPPER>(j, k, lda);
     for (uint32_t i = iStart + threadIdx.x; i < iEnd; i += blockDim.x) {
@@ -190,8 +186,8 @@ __simt_callee__ inline void CtbsvSimtScatterRange(
 
 template <bool UPLO_IS_UPPER, bool DIAG_IS_UNIT, bool TILED>
 __simt_callee__ inline void CtbsvSimtNoTrans(
-    uint32_t n, uint32_t k, uint32_t lda, int32_t incx, __gm__ const aclblasComplex* aGm,
-    __gm__ aclblasComplex* xGm, __ubuf__ float* xUb)
+    uint32_t n, uint32_t k, uint32_t lda, int32_t incx, __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm,
+    __ubuf__ float* xUb)
 {
     __ubuf__ float tBuf[2];
     __ubuf__ uint32_t skipBuf[1];
@@ -202,8 +198,7 @@ __simt_callee__ inline void CtbsvSimtNoTrans(
                 continue;
             }
             const uint32_t iStart = (j >= k) ? (j - k) : 0;
-            CtbsvSimtScatterRange<UPLO_IS_UPPER, TILED>(
-                iStart, j, j, n, k, lda, incx, aGm, xGm, xUb, tBuf[0], tBuf[1]);
+            CtbsvSimtScatterRange<UPLO_IS_UPPER, TILED>(iStart, j, j, n, k, lda, incx, aGm, xGm, xUb, tBuf[0], tBuf[1]);
         }
     } else {
         for (uint32_t j = 0; j < n; ++j) {
@@ -220,9 +215,8 @@ __simt_callee__ inline void CtbsvSimtNoTrans(
 
 template <bool CONJ_ELEM, bool TILED>
 __simt_callee__ inline void CtbsvSimtTransMulPair(
-    uint32_t i, uint32_t step, uint32_t n, int32_t incx, int64_t aBase,
-    __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm, __ubuf__ float* xUb,
-    float& pRe, float& pIm)
+    uint32_t i, uint32_t step, uint32_t n, int32_t incx, int64_t aBase, __gm__ const aclblasComplex* aGm,
+    __gm__ aclblasComplex* xGm, __ubuf__ float* xUb, float& pRe, float& pIm)
 {
     const int64_t aIdx0 = aBase + static_cast<int64_t>(i);
     const int64_t aIdx1 = aBase + static_cast<int64_t>(i + step);
@@ -252,9 +246,8 @@ __simt_callee__ inline void CtbsvSimtTransMulPair(
 
 template <bool CONJ_ELEM, bool TILED>
 __simt_callee__ inline void CtbsvSimtTransMulOne(
-    uint32_t i, uint32_t n, int32_t incx, int64_t aBase,
-    __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm, __ubuf__ float* xUb,
-    float& pRe, float& pIm)
+    uint32_t i, uint32_t n, int32_t incx, int64_t aBase, __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm,
+    __ubuf__ float* xUb, float& pRe, float& pIm)
 {
     const int64_t aIdx = aBase + static_cast<int64_t>(i);
     float aRe = aGm[aIdx].real;
@@ -274,9 +267,8 @@ __simt_callee__ inline void CtbsvSimtTransMulOne(
 
 template <bool UPLO_IS_UPPER, bool DIAG_IS_UNIT, bool CONJ_ELEM, bool TILED>
 __simt_callee__ inline void CtbsvSimtTransScaleCol(
-    uint32_t j, uint32_t n, uint32_t k, uint32_t lda, int32_t incx,
-    __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm,
-    __ubuf__ float* xUb, float subRe, float subIm)
+    uint32_t j, uint32_t n, uint32_t k, uint32_t lda, int32_t incx, __gm__ const aclblasComplex* aGm,
+    __gm__ aclblasComplex* xGm, __ubuf__ float* xUb, float subRe, float subIm)
 {
     if (threadIdx.x == 0) {
         float tRe = 0.0f;
@@ -293,8 +285,8 @@ __simt_callee__ inline void CtbsvSimtTransScaleCol(
 template <bool UPLO_IS_UPPER, bool DIAG_IS_UNIT, bool CONJ_ELEM, bool TILED>
 __simt_callee__ inline void CtbsvSimtTransCol(
     uint32_t j, uint32_t iStart, uint32_t iEnd, uint32_t n, uint32_t k, uint32_t lda, int32_t incx,
-    __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm,
-    __ubuf__ float* xUb, __ubuf__ float* partRe, __ubuf__ float* partIm)
+    __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm, __ubuf__ float* xUb, __ubuf__ float* partRe,
+    __ubuf__ float* partIm)
 {
     if (iStart >= iEnd) {
         CtbsvSimtTransScaleCol<UPLO_IS_UPPER, DIAG_IS_UNIT, CONJ_ELEM, TILED>(
@@ -334,8 +326,8 @@ __simt_callee__ inline void CtbsvSimtTransCol(
 
 template <bool UPLO_IS_UPPER, bool DIAG_IS_UNIT, bool CONJ_ELEM, bool TILED>
 __simt_callee__ inline void CtbsvSimtTrans(
-    uint32_t n, uint32_t k, uint32_t lda, int32_t incx, __gm__ const aclblasComplex* aGm,
-    __gm__ aclblasComplex* xGm, __ubuf__ float* xUb, __ubuf__ float* partRe, __ubuf__ float* partIm)
+    uint32_t n, uint32_t k, uint32_t lda, int32_t incx, __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm,
+    __ubuf__ float* xUb, __ubuf__ float* partRe, __ubuf__ float* partIm)
 {
     if constexpr (UPLO_IS_UPPER) {
         for (uint32_t j = 0; j < n; ++j) {
@@ -354,8 +346,8 @@ __simt_callee__ inline void CtbsvSimtTrans(
 
 template <bool UPLO_IS_UPPER, bool DIAG_IS_UNIT, bool TRANSPOSED, bool CONJ_ELEM, bool TILED>
 __simt_callee__ inline void CtbsvSimtProcess(
-    uint32_t n, uint32_t k, uint32_t lda, int32_t incx, __gm__ const aclblasComplex* aGm,
-    __gm__ aclblasComplex* xGm, __ubuf__ float* xUb, __ubuf__ float* partRe, __ubuf__ float* partIm)
+    uint32_t n, uint32_t k, uint32_t lda, int32_t incx, __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm,
+    __ubuf__ float* xUb, __ubuf__ float* partRe, __ubuf__ float* partIm)
 {
     if constexpr (!TILED) {
         CtbsvSimtLoadX(n, incx, xGm, xUb);
@@ -363,8 +355,7 @@ __simt_callee__ inline void CtbsvSimtProcess(
     if constexpr (!TRANSPOSED) {
         CtbsvSimtNoTrans<UPLO_IS_UPPER, DIAG_IS_UNIT, TILED>(n, k, lda, incx, aGm, xGm, xUb);
     } else {
-        CtbsvSimtTrans<UPLO_IS_UPPER, DIAG_IS_UNIT, CONJ_ELEM, TILED>(
-            n, k, lda, incx, aGm, xGm, xUb, partRe, partIm);
+        CtbsvSimtTrans<UPLO_IS_UPPER, DIAG_IS_UNIT, CONJ_ELEM, TILED>(n, k, lda, incx, aGm, xGm, xUb, partRe, partIm);
     }
     if constexpr (!TILED) {
         CtbsvSimtStoreX(n, incx, xGm, xUb);
@@ -373,8 +364,7 @@ __simt_callee__ inline void CtbsvSimtProcess(
 
 template <bool UPLO_IS_UPPER, bool DIAG_IS_UNIT, bool TRANSPOSED, bool CONJ_ELEM>
 __simt_callee__ inline void CtbsvSimtTiled(
-    uint32_t n, uint32_t k, uint32_t lda, int32_t incx, __gm__ const aclblasComplex* aGm,
-    __gm__ aclblasComplex* xGm)
+    uint32_t n, uint32_t k, uint32_t lda, int32_t incx, __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm)
 {
     __ubuf__ float dummyXUb[2];
     __ubuf__ float partRe[CTBSV_UB_PARTIALS];
@@ -385,8 +375,7 @@ __simt_callee__ inline void CtbsvSimtTiled(
 
 template <bool UPLO_IS_UPPER, bool DIAG_IS_UNIT, bool TRANSPOSED, bool CONJ_ELEM>
 __simt_callee__ inline void CtbsvSimtUb(
-    uint32_t n, uint32_t k, uint32_t lda, int32_t incx, __gm__ const aclblasComplex* aGm,
-    __gm__ aclblasComplex* xGm)
+    uint32_t n, uint32_t k, uint32_t lda, int32_t incx, __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm)
 {
     __ubuf__ float xUb[CTBSV_UB_X_COMPLEX * 2U];
     __ubuf__ float partRe[CTBSV_UB_PARTIALS];
@@ -397,8 +386,7 @@ __simt_callee__ inline void CtbsvSimtUb(
 
 template <bool UPLO_IS_UPPER, bool TRANSPOSED, bool CONJ_ELEM, bool DIAG_IS_UNIT>
 __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void CtbsvSimt(
-    uint32_t n, uint32_t k, uint32_t lda, int32_t incx, __gm__ const aclblasComplex* aGm,
-    __gm__ aclblasComplex* xGm)
+    uint32_t n, uint32_t k, uint32_t lda, int32_t incx, __gm__ const aclblasComplex* aGm, __gm__ aclblasComplex* xGm)
 {
     if (n <= CTBSV_UB_X_COMPLEX) {
         CtbsvSimtUb<UPLO_IS_UPPER, DIAG_IS_UNIT, TRANSPOSED, CONJ_ELEM>(n, k, lda, incx, aGm, xGm);
@@ -447,7 +435,11 @@ __global__ __aicore__ void ctbsv_kernel_simt(CtbsvTilingData tiling)
     }
 }
 
-void ctbsv_simt_kernel_do(const CtbsvTilingData& tiling, void* stream)
+aclError ctbsv_simt_kernel_do(const CtbsvTilingData& tiling, void* stream)
 {
+    // issue #1802: 预清线程残留错误并返回本次发射状态（SIMT 子路径口径与 vector 路径一致）。
+    // 预清会连带清掉本线程中用户先前其他 ACL 调用未自查的错误（防误归属 vs 吞外部错误的权衡）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     ctbsv_kernel_simt<<<1, nullptr, stream>>>(tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

@@ -258,8 +258,13 @@ __global__ __aicore__ void csbmv_kernel(GM_ADDR a, GM_ADDR x, GM_ADDR y, GM_ADDR
     op.Process();
 }
 
-void csbmv_kernel_do(
+aclError csbmv_kernel_do(
     uint8_t* a, uint8_t* x, uint8_t* y, const CsbmvTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // issue #1802: 预清线程残留错误并返回本次发射状态，host 据此判定发射成败。
+    // 预清会连带清掉本线程中用户先前其他 ACL 调用未自查的错误（防误归属 vs 吞外部错误的权衡）。
+    // （对齐同族 ssbmv/chbmv kernel_do 返回 aclError 口径）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csbmv_kernel<<<numBlocks, nullptr, stream>>>(a, x, y, nullptr, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

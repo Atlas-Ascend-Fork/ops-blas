@@ -12,7 +12,8 @@
 
 #include <cstdint>
 
+#include "acl/acl_rt.h"
 #include "csbmv_tiling_data.h"
 
-void csbmv_kernel_do(
+aclError csbmv_kernel_do(
     uint8_t* a, uint8_t* x, uint8_t* y, const CsbmvTilingData& tiling, uint32_t numBlocks, void* stream);

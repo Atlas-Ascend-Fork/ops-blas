@@ -232,19 +232,26 @@ extern "C" __global__ __aicore__ void ssyrkx_combine(GM_ADDR tempAddr, GM_ADDR c
     RunSsyrkxCombineBody(tempAddr, cAddr, tiling);
 }
 
-void ssyrkx_gemm_launch(
+aclError ssyrkx_gemm_launch(
     uint32_t blockDim, void* stream, uint8_t* a, uint8_t* b, uint8_t* temp, const SsyrkxGemmTilingData& tiling,
     bool isTrans)
 {
+    // issue #1804: 预清线程残留错误并返回本次发射状态，host 逐块检查，失败立即返回
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (isTrans) {
         ssyrkx_gemm_trans_right<<<blockDim, nullptr, stream>>>(a, b, temp, tiling);
     } else {
         ssyrkx_gemm_trans_left<<<blockDim, nullptr, stream>>>(a, b, temp, tiling);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void ssyrkx_combine_launch(
+aclError ssyrkx_combine_launch(
     uint32_t blockDim, void* stream, uint8_t* temp, uint8_t* c, const SsyrkxCombineTilingData& tiling)
 {
+    // issue #1804: 预清线程残留错误并返回本次发射状态，host 据此判定发射成败。
+    // 预清会连带清掉本线程中用户先前其他 ACL 调用未自查的错误（防误归属 vs 吞外部错误的权衡）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     ssyrkx_combine<<<blockDim, nullptr, stream>>>(temp, c, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

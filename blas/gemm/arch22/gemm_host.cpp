@@ -35,6 +35,8 @@ constexpr int32_t kWholeGridMaxDim = 8192;
 
 aclblasStatus_t LastLaunchStatus()
 {
+    // issue #1802: 消费式读取（GetLastError 而非 Peek）：取走并清空线程错误，防止失败发射
+    // 泄漏到后续调用被误归属。调用纪律：每次发射后恰好读取一次，禁止对同一次发射重复消费。
     return aclrtGetLastError(ACL_RT_THREAD_LEVEL) == ACL_SUCCESS ? ACLBLAS_STATUS_SUCCESS :
                                                                    ACLBLAS_STATUS_EXECUTION_FAILED;
 }

@@ -22,8 +22,9 @@
 #include "cann_ops_blas.h"
 #include "common/helper/aclblas_handle_internal.h"
 #include "common/helper/host_utils.h"
+#include "log/log.h"
 
-void cdot_kernel_do(
+aclError cdot_kernel_do(
     uint8_t* x, uint8_t* y, uint8_t* result, uint8_t* workSpace, uint8_t* tilingGm, uint32_t numBlocks, void* stream);
 
 constexpr uint64_t BYTENUM_PER_FLOAT32_TILING = 4;
@@ -113,10 +114,16 @@ static aclblasStatus_t LaunchCdot(
     CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMemcpy failed. ERROR: %d\n", aclRet);
               return ACLBLAS_STATUS_INTERNAL_ERROR);
 
-    cdot_kernel_do(
+    // issue #1801: kernel_do 返回本次发射状态，host 非 0 时报执行失败，
+    // 不再无条件返回 SUCCESS（对齐 arch35 cdotu_host.cpp 口径）
+    const aclError launchErr = cdot_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(y)), reinterpret_cast<uint8_t*>(result), workspaceDevice,
         tilingDevice, numBlocks, useStream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCdotu", "kernel launch failed, ACL error %d.", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 

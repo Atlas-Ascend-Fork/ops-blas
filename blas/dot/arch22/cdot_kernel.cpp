@@ -12,6 +12,7 @@
 #include "common/helper/kernel_utils.h"
 #include "common/iterator/iterator.h"
 #include "common/compute/simd.h"
+#include "acl/acl_rt.h"
 #ifdef __CCE_KT_TEST__
 #undef __aicore__
 #define __aicore__
@@ -22,9 +23,7 @@
 #endif
 
 __aicore__ __inline__ __attribute__((always_inline)) void copy_vec_gm2ub(
-    AscendC::LocalTensor<float> dst,
-    AscendC::GlobalTensor<float> src,
-    uint32_t len)
+    AscendC::LocalTensor<float> dst, AscendC::GlobalTensor<float> src, uint32_t len)
 {
     uint16_t nBurst = 1;
     uint32_t lenBurst = len * sizeof(float);
@@ -34,14 +33,12 @@ __aicore__ __inline__ __attribute__((always_inline)) void copy_vec_gm2ub(
     uint32_t dstGap = 0;
     gm_to_ub_align<ArchType::ASCEND_V220, float>(
         dst, src,
-        0,  // sid
+        0, // sid
         nBurst, lenBurst, leftPaddingNum, rightPaddingNum, srcGap, dstGap);
 }
 
 __aicore__ __inline__ __attribute__((always_inline)) void copy_vec_ub2gm(
-    AscendC::GlobalTensor<float> dst,
-    AscendC::LocalTensor<float> src,
-    uint32_t len)
+    AscendC::GlobalTensor<float> dst, AscendC::LocalTensor<float> src, uint32_t len)
 {
     uint16_t nBurst = 1;
     uint32_t lenBurst = len * sizeof(float);
@@ -51,7 +48,7 @@ __aicore__ __inline__ __attribute__((always_inline)) void copy_vec_ub2gm(
     uint32_t dstGap = 0;
     ub_to_gm_align<ArchType::ASCEND_V220, float>(
         dst, src,
-        0,  // sid
+        0, // sid
         nBurst, lenBurst, leftPaddingNum, rightPaddingNum, srcGap, dstGap);
 }
 
@@ -62,8 +59,8 @@ __aicore__ __inline__ __attribute__((always_inline)) void cdot_single_iteration_
     AscendC::LocalTensor<float> ub_acc_real, AscendC::LocalTensor<float> ub_acc_imag, uint32_t len, uint32_t event_id,
     uint32_t conj)
 {
-    uint32_t repeatTime = (len + 63) / 64;         // 3
-    uint32_t computeRepeat = (len / 2 + 63) / 64;  // 2
+    uint32_t repeatTime = (len + 63) / 64;        // 3
+    uint32_t computeRepeat = (len / 2 + 63) / 64; // 2
 
     uint32_t realOffset = 0;
     uint32_t imagOffset = computeRepeat * 64;
@@ -89,17 +86,13 @@ __aicore__ __inline__ __attribute__((always_inline)) void cdot_single_iteration_
 
     uint32_t mask = 0;
     uint64_t rsvdCnt = 0;
-    AscendC::GatherMask<float>(ub_x_real, ub_x, 1, false, mask,
-                               {1, static_cast<uint16_t>(repeatTime), 8, 8}, rsvdCnt);
+    AscendC::GatherMask<float>(ub_x_real, ub_x, 1, false, mask, {1, static_cast<uint16_t>(repeatTime), 8, 8}, rsvdCnt);
 
-    AscendC::GatherMask<float>(ub_x_imag, ub_x, 2, false, mask,
-                               {1, static_cast<uint16_t>(repeatTime), 8, 8}, rsvdCnt);
+    AscendC::GatherMask<float>(ub_x_imag, ub_x, 2, false, mask, {1, static_cast<uint16_t>(repeatTime), 8, 8}, rsvdCnt);
 
-    AscendC::GatherMask<float>(ub_y_real, ub_y, 1, false, mask, 
-                               {1, static_cast<uint16_t>(repeatTime), 8, 8}, rsvdCnt);
+    AscendC::GatherMask<float>(ub_y_real, ub_y, 1, false, mask, {1, static_cast<uint16_t>(repeatTime), 8, 8}, rsvdCnt);
 
-    AscendC::GatherMask<float>(ub_y_imag, ub_y, 2, false, mask, 
-                               {1, static_cast<uint16_t>(repeatTime), 8, 8}, rsvdCnt);
+    AscendC::GatherMask<float>(ub_y_imag, ub_y, 2, false, mask, {1, static_cast<uint16_t>(repeatTime), 8, 8}, rsvdCnt);
 
     PIPE_BARRIER(V);
 
@@ -109,11 +102,11 @@ __aicore__ __inline__ __attribute__((always_inline)) void cdot_single_iteration_
     }
 
     uint64_t mul_mask = 64;
-    AscendC::Mul(ub_x, ub_x_real, ub_y_real, mul_mask, computeRepeat, {1, 1, 1, 8, 8, 8});  // x.R * y.R
-    AscendC::Mul(ub_y, ub_x_real, ub_y_imag, mul_mask, computeRepeat, {1, 1, 1, 8, 8, 8});  // x.R * y.I
+    AscendC::Mul(ub_x, ub_x_real, ub_y_real, mul_mask, computeRepeat, {1, 1, 1, 8, 8, 8}); // x.R * y.R
+    AscendC::Mul(ub_y, ub_x_real, ub_y_imag, mul_mask, computeRepeat, {1, 1, 1, 8, 8, 8}); // x.R * y.I
     PIPE_BARRIER(V);
-    mul_v<ArchType::ASCEND_V220, float>(ub_x_real, ub_x_imag, ub_y_imag, computeRepeat, 1, 1, 1, 8, 8, 8);  // x.I * y.I
-    mul_v<ArchType::ASCEND_V220, float>(ub_y_real, ub_x_imag, ub_y_real, computeRepeat, 1, 1, 1, 8, 8, 8);  // x.I * y.R
+    mul_v<ArchType::ASCEND_V220, float>(ub_x_real, ub_x_imag, ub_y_imag, computeRepeat, 1, 1, 1, 8, 8, 8); // x.I * y.I
+    mul_v<ArchType::ASCEND_V220, float>(ub_y_real, ub_x_imag, ub_y_real, computeRepeat, 1, 1, 1, 8, 8, 8); // x.I * y.R
 
     PIPE_BARRIER(V);
     // x.R * y.R - x.I * y.I
@@ -161,11 +154,16 @@ __aicore__ __inline__ __attribute__((always_inline)) void cdot_process_aiv(
     AscendC::LocalTensor<float> ub_y_real_ping = buf.GetBuffer<BufferType::ASCEND_UB, float>((92 + 11.5 * 4) * 1024);
     AscendC::LocalTensor<float> ub_y_real_pong = buf.GetBuffer<BufferType::ASCEND_UB, float>((92 + 11.5 * 5) * 1024);
     AscendC::LocalTensor<float> ub_y_imag_ping = buf.GetBuffer<BufferType::ASCEND_UB, float>((92 + 11.5 * 6) * 1024);
-    AscendC::LocalTensor<float> ub_y_imag_pong = buf.GetBuffer<BufferType::ASCEND_UB, float>((92 + 11.5 * 7) * 1024);        // 172.5kb
-    AscendC::LocalTensor<float> ub_acc_real_ping = buf.GetBuffer<BufferType::ASCEND_UB, float>((92 + 11.5 * 8) * 1024);      //184kb
-    AscendC::LocalTensor<float> ub_acc_imag_ping = buf.GetBuffer<BufferType::ASCEND_UB, float>((92 + 11.5 * 8 + 1) * 1024);  //184kb
-    AscendC::LocalTensor<float> ub_acc_real_pong = buf.GetBuffer<BufferType::ASCEND_UB, float>((92 + 11.5 * 8 + 2) * 1024);  //185kb
-    AscendC::LocalTensor<float> ub_acc_imag_pong = buf.GetBuffer<BufferType::ASCEND_UB, float>((92 + 11.5 * 8 + 3) * 1024);  //185kb
+    AscendC::LocalTensor<float> ub_y_imag_pong =
+        buf.GetBuffer<BufferType::ASCEND_UB, float>((92 + 11.5 * 7) * 1024); // 172.5kb
+    AscendC::LocalTensor<float> ub_acc_real_ping =
+        buf.GetBuffer<BufferType::ASCEND_UB, float>((92 + 11.5 * 8) * 1024); // 184kb
+    AscendC::LocalTensor<float> ub_acc_imag_ping =
+        buf.GetBuffer<BufferType::ASCEND_UB, float>((92 + 11.5 * 8 + 1) * 1024); // 184kb
+    AscendC::LocalTensor<float> ub_acc_real_pong =
+        buf.GetBuffer<BufferType::ASCEND_UB, float>((92 + 11.5 * 8 + 2) * 1024); // 185kb
+    AscendC::LocalTensor<float> ub_acc_imag_pong =
+        buf.GetBuffer<BufferType::ASCEND_UB, float>((92 + 11.5 * 8 + 3) * 1024); // 185kb
 
     AscendC::Duplicate<float, false>(ub_acc_real_ping, (float)0.0, 64, 1, 1, 8);
     AscendC::Duplicate<float, false>(ub_acc_imag_ping, (float)0.0, 64, 1, 1, 8);
@@ -199,9 +197,9 @@ __aicore__ __inline__ __attribute__((always_inline)) void cdot_process_aiv(
 
             WAIT_FLAG(V, MTE2, event_id);
 
-            cdot_single_iteration_aiv(gm_x[curr_offset], gm_y [curr_offset], gm_result, ub_x, ub_y, ub_x_real,
-                                      ub_x_imag, ub_y_real, ub_y_imag, ub_acc_real, ub_acc_imag, maxDataCount, event_id,
-                                      conj);
+            cdot_single_iteration_aiv(
+                gm_x[curr_offset], gm_y[curr_offset], gm_result, ub_x, ub_y, ub_x_real, ub_x_imag, ub_y_real, ub_y_imag,
+                ub_acc_real, ub_acc_imag, maxDataCount, event_id, conj);
 
             curr_offset += maxDataCount;
 
@@ -224,8 +222,9 @@ __aicore__ __inline__ __attribute__((always_inline)) void cdot_process_aiv(
 
         auto event_id = ping_flag ? EVENT_ID0 : EVENT_ID1;
 
-        cdot_single_iteration_aiv(gm_x[curr_offset], gm_y[curr_offset], gm_result, ub_x, ub_y, ub_x_real, ub_x_imag,
-                                  ub_y_real, ub_y_imag, ub_acc_real, ub_acc_imag, remainNum, event_id, conj);
+        cdot_single_iteration_aiv(
+            gm_x[curr_offset], gm_y[curr_offset], gm_result, ub_x, ub_y, ub_x_real, ub_x_imag, ub_y_real, ub_y_imag,
+            ub_acc_real, ub_acc_imag, remainNum, event_id, conj);
     }
     PIPE_BARRIER(ALL);
 
@@ -274,8 +273,7 @@ __aicore__ __inline__ __attribute__((always_inline)) void cdot_process_aiv(
     PIPE_BARRIER(ALL);
 }
 
-__global__ __aicore__ __vector__ void cdot(GM_ADDR x, GM_ADDR y, GM_ADDR result,
-                                GM_ADDR workSpace, GM_ADDR tilingGm)
+__global__ __aicore__ __vector__ void cdot(GM_ADDR x, GM_ADDR y, GM_ADDR result, GM_ADDR workSpace, GM_ADDR tilingGm)
 {
     AscendC::SetMaskNorm();
     SetVectorMask<float>((uint64_t)-1, (uint64_t)-1);
@@ -283,22 +281,22 @@ __global__ __aicore__ __vector__ void cdot(GM_ADDR x, GM_ADDR y, GM_ADDR result,
     SetAtomicnone();
 
     auto core_idx = AscendC::GetBlockIdx();
-    auto tiling_buf = reinterpret_cast<__gm__ uint8_t *>(tilingGm);
+    auto tiling_buf = reinterpret_cast<__gm__ uint8_t*>(tilingGm);
 
-    uint32_t n = (*(__gm__ uint32_t *)((__gm__ uint8_t *)tiling_buf));  // num of float elements
-    uint32_t coreNum = (*(__gm__ uint32_t *)((__gm__ uint8_t *)tiling_buf + 4));
-    uint32_t isConj = (*(__gm__ uint32_t *)((__gm__ uint8_t *)tiling_buf + 8));
-    uint32_t offset = (*(__gm__ uint32_t *)((__gm__ uint8_t *)tiling_buf + 12 + 4 * core_idx));
-    uint32_t cal_num = (*(__gm__ uint32_t *)((__gm__ uint8_t *)tiling_buf + 12 + 40 * 4 + 4 * core_idx));
+    uint32_t n = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tiling_buf)); // num of float elements
+    uint32_t coreNum = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tiling_buf + 4));
+    uint32_t isConj = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tiling_buf + 8));
+    uint32_t offset = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tiling_buf + 12 + 4 * core_idx));
+    uint32_t cal_num = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tiling_buf + 12 + 40 * 4 + 4 * core_idx));
 
     AscendC::GlobalTensor<float> x_tensor;
     AscendC::GlobalTensor<float> y_tensor;
     AscendC::GlobalTensor<float> result_tensor;
     AscendC::GlobalTensor<float> workspace_tensor;
-    x_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(x));
-    y_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(y));
-    result_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(result));
-    workspace_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(workSpace));
+    x_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(x));
+    y_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(y));
+    result_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(result));
+    workspace_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(workSpace));
 
     AsdopsBuffer<ArchType::ASCEND_V220> buf;
     AscendC::LocalTensor<float> ub_clear = buf.GetBuffer<BufferType::ASCEND_UB, float>(0);
@@ -316,8 +314,12 @@ __global__ __aicore__ __vector__ void cdot(GM_ADDR x, GM_ADDR y, GM_ADDR result,
     cdot_process_aiv(x_tensor, y_tensor, result_tensor, workspace_tensor, offset, cal_num, isConj, coreNum);
 }
 
-void cdot_kernel_do(GM_ADDR x, GM_ADDR y, GM_ADDR result, GM_ADDR workSpace, GM_ADDR tilingGm,
-                    uint32_t numBlocks, void *stream)
+aclError cdot_kernel_do(
+    GM_ADDR x, GM_ADDR y, GM_ADDR result, GM_ADDR workSpace, GM_ADDR tilingGm, uint32_t numBlocks, void* stream)
 {
+    // issue #1801: 预清线程残留错误并返回本次发射状态，host 据此判定，不再无条件 SUCCESS。
+    // 预清会连带清掉本线程中用户先前其他 ACL 调用未自查的错误（防误归属 vs 吞外部错误的权衡）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cdot<<<numBlocks, nullptr, stream>>>(x, y, result, workSpace, tilingGm);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

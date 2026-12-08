@@ -20,32 +20,28 @@
 #include "common/helper/kernel_constant.h"
 #include "common/helper/host_utils.h"
 
-void stbsv_kernel_do(const StbsvTilingData &tiling, void *stream);
+aclError stbsv_kernel_do(const StbsvTilingData& tiling, void* stream);
 
 // Profiling 实测 crossover 在 n=128 附近（k>=16 时 SIMT 快 54%~79%，k=8 时标量略优）。
 static constexpr uint32_t SIMT_THRESHOLD = SIMT_MIN_THREAD_NUM;
 
 static aclblasStatus_t ValidateTbsvParams(
-    aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag,
-    int n, int k, int lda, int incx, const float* A, const float* x)
+    aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag, int n, int k, int lda, int incx,
+    const float* A, const float* x)
 {
-    CHECK_RET(
-        uplo == ACLBLAS_UPPER || uplo == ACLBLAS_LOWER,
-        OP_LOGE("aclblasStbsv", "invalid uplo=%d", static_cast<int>(uplo));
-        return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        trans == ACLBLAS_OP_N || trans == ACLBLAS_OP_T || trans == ACLBLAS_OP_C,
-        OP_LOGE("aclblasStbsv", "invalid trans=%d", static_cast<int>(trans));
-        return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        diag == ACLBLAS_NON_UNIT || diag == ACLBLAS_UNIT,
-        OP_LOGE("aclblasStbsv", "invalid diag=%d", static_cast<int>(diag));
-        return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        lda > k, OP_LOGE("aclblasStbsv", "invalid lda=%d, k=%d", lda, k);
-        return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(uplo == ACLBLAS_UPPER || uplo == ACLBLAS_LOWER,
+              OP_LOGE("aclblasStbsv", "invalid uplo=%d", static_cast<int>(uplo));
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(trans == ACLBLAS_OP_N || trans == ACLBLAS_OP_T || trans == ACLBLAS_OP_C,
+              OP_LOGE("aclblasStbsv", "invalid trans=%d", static_cast<int>(trans));
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(diag == ACLBLAS_NON_UNIT || diag == ACLBLAS_UNIT,
+              OP_LOGE("aclblasStbsv", "invalid diag=%d", static_cast<int>(diag));
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(lda > k, OP_LOGE("aclblasStbsv", "invalid lda=%d, k=%d", lda, k); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(incx != 0, OP_LOGE("aclblasStbsv", "incx must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(incx != INT_MIN, OP_LOGE("aclblasStbsv", "incx must not be INT_MIN"); return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(incx != INT_MIN, OP_LOGE("aclblasStbsv", "incx must not be INT_MIN");
+              return ACLBLAS_STATUS_INVALID_VALUE);
     if (n > 0) {
         CHECK_RET(A != nullptr, OP_LOGE("aclblasStbsv", "A must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
         CHECK_RET(x != nullptr, OP_LOGE("aclblasStbsv", "x must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
@@ -54,8 +50,8 @@ static aclblasStatus_t ValidateTbsvParams(
 }
 
 aclblasStatus_t aclblasStbsv(
-    aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag,
-    int n, int k, const float* A, int lda, float* x, int incx)
+    aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag, int n, int k,
+    const float* A, int lda, float* x, int incx)
 {
     auto* h = handle;
     CHECK_RET(h != nullptr, OP_LOGE("aclblasStbsv", "handle is nullptr"); return ACLBLAS_STATUS_HANDLE_IS_NULLPTR);
@@ -94,12 +90,14 @@ aclblasStatus_t aclblasStbsv(
     tiling.numThreads = numThreads;
 
     OP_LOGD(
-        "aclblasStbsv", "tiling: n=%u k=%u uplo=%u trans=%u diag=%u incx=%d lda=%u numThreads=%u",
-        tiling.n, tiling.k, tiling.uplo, tiling.trans, tiling.diag, tiling.incx, tiling.lda, tiling.numThreads);
+        "aclblasStbsv", "tiling: n=%u k=%u uplo=%u trans=%u diag=%u incx=%d lda=%u numThreads=%u", tiling.n, tiling.k,
+        tiling.uplo, tiling.trans, tiling.diag, tiling.incx, tiling.lda, tiling.numThreads);
     OP_LOGI("aclblasStbsv", "launching kernel");
 
-    stbsv_kernel_do(tiling, h->stream);
-    if (aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL) != ACL_SUCCESS) {
+    // issue #1802: 改判 kernel_do 返回的本次发射状态，不再用 PeekAtLastError
+    // （不消费、会读到历史残留导致误报/漏报；对齐 sgeam_host.cpp 口径）
+    const aclError launchErr = stbsv_kernel_do(tiling, h->stream);
+    if (launchErr != ACL_SUCCESS) {
         OP_LOGE("aclblasStbsv", "kernel launch failed");
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }

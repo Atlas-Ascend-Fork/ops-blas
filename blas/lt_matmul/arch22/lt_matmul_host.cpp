@@ -690,10 +690,15 @@ bool PreferH9(const LtMatmul22Tiling& t)
 
 aclblasStatus_t LastLaunchStatus()
 {
-    // This only observes errors already reported by the runtime. Device errors
-    // that occur later still belong to the caller's stream synchronization.
-    return aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL) == ACL_SUCCESS ? ACLBLAS_STATUS_SUCCESS :
-                                                                      ACLBLAS_STATUS_EXECUTION_FAILED;
+    // issue #1802: consume the thread error (GetLastError instead of
+    // PeekAtLastError) so a failed launch cannot leak into later calls and be
+    // misattributed by the next check. Each call site checks immediately after
+    // its own launch, and the entry drains stale errors before the first
+    // launch, so the consumed error always belongs to the launch just made.
+    // Device errors that occur later still belong to the caller's stream
+    // synchronization.
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL) == ACL_SUCCESS ? ACLBLAS_STATUS_SUCCESS :
+                                                                   ACLBLAS_STATUS_EXECUTION_FAILED;
 }
 
 void SelectTallNT(LtMatmul22Tiling& t, uint32_t cores)
@@ -1522,6 +1527,12 @@ aclblasStatus_t LtMatmul22Launch(const MatmulProblem& problem)
         SelectSmallTile(t, hardware.aic);
     }
     const uint32_t vectors = std::min(hardware.aiv, t.m);
+    // issue #1802: drain stale thread-level errors once before the first
+    // launch so every LastLaunchStatus() check below only reports this call's
+    // own launch failures. Note the drain also swallows any unconsumed error
+    // left by the user's earlier ACL calls on this thread (anti-misattribution
+    // vs. swallowing-external-errors trade-off).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (!product)
         return LaunchScale(problem, t, id, vectors);
     if (ordered) {

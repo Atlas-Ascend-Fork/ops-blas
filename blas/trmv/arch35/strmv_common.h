@@ -17,6 +17,8 @@
 
 #include <cstdint>
 
+#include "acl/acl.h"
+
 struct StrmvTilingData {
     uint32_t numThreads;
     uint32_t n;
@@ -27,5 +29,5 @@ struct StrmvTilingData {
     int64_t incx;
 };
 
-void strmv_arch35_kernel_do(
+aclError strmv_arch35_kernel_do(
     const float* a, float* x, uint8_t* workspace, const StrmvTilingData& tilingData, uint32_t numBlocks, void* stream);

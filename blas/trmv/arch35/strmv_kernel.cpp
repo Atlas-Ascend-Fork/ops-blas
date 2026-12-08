@@ -19,6 +19,7 @@
 #include "cann_ops_blas_common.h"
 #include "common/helper/kernel_constant.h"
 #include "strmv_common.h"
+#include "acl/acl_rt.h"
 
 __simt_callee__ __aicore__ __inline__ int64_t StrmvVectorIndex(uint32_t idx, uint32_t n, int64_t incx)
 {
@@ -119,9 +120,13 @@ __global__ __aicore__ void strmv_copy_kernel(
     asc_vf_call<StrmvCopyBack>(dim3{tdata.numThreads, 1, 1}, tdata.n, tdata.incx, midOutGm, xGm);
 }
 
-void strmv_arch35_kernel_do(
+aclError strmv_arch35_kernel_do(
     const float* a, float* x, uint8_t* workspace, const StrmvTilingData& tilingData, uint32_t numBlocks, void* stream)
 {
+    // issue #1802: 预清线程残留错误并返回本次发射状态，host 据此判定发射成败。
+    // 预清会连带清掉本线程中用户先前其他 ACL 调用未自查的错误（防误归属 vs 吞外部错误的权衡）。
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     strmv_compute_kernel<<<numBlocks, nullptr, stream>>>(a, x, workspace, tilingData);
     strmv_copy_kernel<<<numBlocks, nullptr, stream>>>(x, workspace, tilingData);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

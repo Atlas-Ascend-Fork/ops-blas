@@ -12,11 +12,12 @@
 
 #include <cstdint>
 
+#include "acl/acl_rt.h"
 #include "ssyrkx_tiling_data.h"
 
-void ssyrkx_gemm_launch(
+aclError ssyrkx_gemm_launch(
     uint32_t blockDim, void* stream, uint8_t* a, uint8_t* b, uint8_t* temp, const SsyrkxGemmTilingData& tiling,
     bool isTrans);
 
-void ssyrkx_combine_launch(
+aclError ssyrkx_combine_launch(
     uint32_t blockDim, void* stream, uint8_t* temp, uint8_t* c, const SsyrkxCombineTilingData& tiling);

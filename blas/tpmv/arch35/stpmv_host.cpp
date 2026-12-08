@@ -22,7 +22,7 @@
 #include "common/helper/host_utils.h"
 #include "common/helper/kernel_constant.h"
 
-void stpmv_arch35_kernel_do(
+aclError stpmv_arch35_kernel_do(
     uint8_t* aP, uint8_t* x, uint8_t* y, const StpmvTilingData& tiling, uint32_t numBlocks, void* stream);
 
 void stpmv_arch35_scatter_do(
@@ -73,10 +73,12 @@ static aclblasStatus_t AllocateWorkspace(int n, uint8_t** workspaceOut)
 static aclblasStatus_t ExecuteKernel(
     const float* AP, float* x, uint8_t* workspace, const StpmvTilingData& tiling, uint32_t numBlocks, void* stream)
 {
-    stpmv_arch35_kernel_do(
+    // issue #1802: 改判 kernel_do 返回的本次发射状态，不再用 PeekAtLastError
+    // （不消费、会读到历史残留导致误报/漏报；对齐 sgeam_host.cpp 口径）
+    const aclError launchErr = stpmv_arch35_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<float*>(AP)), reinterpret_cast<uint8_t*>(x), workspace, tiling, numBlocks,
         stream);
-    if (aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL) != ACL_SUCCESS) {
+    if (launchErr != ACL_SUCCESS) {
         OP_LOGE("aclblasStpmv", "kernel launch failed");
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }

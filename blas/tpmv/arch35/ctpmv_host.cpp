@@ -30,7 +30,7 @@
 #include "common/helper/host_utils.h"
 #include "common/helper/kernel_constant.h"
 
-void ctpmv_arch35_kernel_do(
+aclError ctpmv_arch35_kernel_do(
     uint8_t* aP, uint8_t* x, uint8_t* y, const CtpmvTilingData& tiling, uint32_t numBlocks, void* stream);
 
 void ctpmv_arch35_scatter_do(
@@ -116,10 +116,12 @@ static aclblasStatus_t ExecuteKernel(
     const aclblasComplex* AP, aclblasComplex* x, uint8_t* workspace, const CtpmvTilingData& tiling, uint32_t numBlocks,
     void* stream)
 {
-    ctpmv_arch35_kernel_do(
+    // issue #1802: 改判 kernel_do 返回的本次发射状态，不再用 PeekAtLastError
+    // （不消费、会读到历史残留导致误报/漏报；对齐 sgeam_host.cpp 口径）
+    const aclError launchErr = ctpmv_arch35_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(AP)), reinterpret_cast<uint8_t*>(x), workspace, tiling,
         numBlocks, stream);
-    if (aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL) != ACL_SUCCESS) {
+    if (launchErr != ACL_SUCCESS) {
         OP_LOGE("aclblasCtpmv", "kernel launch failed");
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
