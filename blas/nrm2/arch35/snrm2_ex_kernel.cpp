@@ -27,6 +27,7 @@ constexpr uint32_t ELEMENTS_PER_BLOCK = UB_BYTENUM_PER_BLOCK / BYTENUM_PER_FLOAT
 // ReduceSum/ReduceMax Level-1 单元：256B repeat = 64 个 FP32 元素。
 constexpr uint32_t REDUCE_REPEAT_BYTES = 256;
 constexpr uint32_t ELEMENTS_PER_REPEAT = REDUCE_REPEAT_BYTES / BYTENUM_PER_FLOAT32; // 64
+constexpr float FLOAT32_MAX_VALUE = 3.402823466e38f;
 
 // ===========================================================================
 // AIV 路径（incx == 1）：SIMD membase 两遍缩放归约。
@@ -150,6 +151,17 @@ __aicore__ inline float Snrm2ExAIV<T_in>::ComputeMax(uint32_t dataCount)
     WaitFlag<HardEvent::V_S>(evt);
     float tileMax = outLocal.GetValue(0);
 
+    if (tileMax == 0.0f || tileMax > FLOAT32_MAX_VALUE) {
+        PipeBarrier<PIPE_V>();
+        ReduceSum(outLocal, absLocal, workLocal, static_cast<int32_t>(dataCount));
+        SetFlag<HardEvent::V_S>(evt);
+        WaitFlag<HardEvent::V_S>(evt);
+        float const sumAbs = outLocal.GetValue(0);
+        if (sumAbs != sumAbs) {
+            tileMax = sumAbs;
+        }
+    }
+
     inQueue_.FreeTensor(inLocal);
     return tileMax;
 }
@@ -218,7 +230,9 @@ __aicore__ float Snrm2ExAIV<T_in>::Pass1ComputeMax()
     for (uint32_t i = 0; i < repeatTimes; i++) {
         CopyIn(currOffset, maxDataCount_);
         float tileMax = ComputeMax(maxDataCount_);
-        if (tileMax > scaleLocal) {
+        if (tileMax != tileMax) {
+            scaleLocal = tileMax;
+        } else if (scaleLocal == scaleLocal && tileMax > scaleLocal) {
             scaleLocal = tileMax;
         }
         currOffset += maxDataCount_;
@@ -227,7 +241,9 @@ __aicore__ float Snrm2ExAIV<T_in>::Pass1ComputeMax()
         if (remainNum >= maxCopyPadNum) {
             CopyIn(currOffset, maxCopyPadNum);
             float tileMax = ComputeMax(maxCopyPadNum);
-            if (tileMax > scaleLocal) {
+            if (tileMax != tileMax) {
+                scaleLocal = tileMax;
+            } else if (scaleLocal == scaleLocal && tileMax > scaleLocal) {
                 scaleLocal = tileMax;
             }
             currOffset += maxCopyPadNum;
@@ -237,7 +253,9 @@ __aicore__ float Snrm2ExAIV<T_in>::Pass1ComputeMax()
             CopyInPad(currOffset, remainNum);
             uint32_t alignedCount = (remainNum + ELEMENTS_PER_BLOCK - 1) / ELEMENTS_PER_BLOCK * ELEMENTS_PER_BLOCK;
             float tileMax = ComputeMax(alignedCount);
-            if (tileMax > scaleLocal) {
+            if (tileMax != tileMax) {
+                scaleLocal = tileMax;
+            } else if (scaleLocal == scaleLocal && tileMax > scaleLocal) {
                 scaleLocal = tileMax;
             }
         }
@@ -251,6 +269,9 @@ __aicore__ float Snrm2ExAIV<T_in>::Pass2ComputeSsq(float scaleLocal)
     constexpr uint32_t maxCopyPadNum = (UINT16_MAX + 1) / sizeof(T_in);
 
     float ssqLocal = 0.0f;
+    if (scaleLocal != scaleLocal || scaleLocal > FLOAT32_MAX_VALUE) {
+        return 1.0f;
+    }
     if (scaleLocal <= 0.0f) {
         return ssqLocal;
     }
@@ -316,6 +337,9 @@ __simt_callee__ inline void Snrm2ExSimtMerge(
             gSsq = q + gSsq * r * r;
             gScale = s;
         }
+    }
+    if (gScale > FLOAT32_MAX_VALUE) {
+        gSsq = 1.0f;
     }
     wsOut[0] = gScale;
     wsOut[1] = gSsq;
@@ -443,13 +467,21 @@ __aicore__ inline void Snrm2ExFinal::ComputeResult()
     float globalScale = 0.0f;
     for (uint32_t i = 0; i < useCoreNum_; i++) {
         float s = inLocal.GetValue(i * 2);
+        if (s != s) {
+            globalScale = s;
+            break;
+        }
         if (s > globalScale) {
             globalScale = s;
         }
     }
 
     float globalSsq = 0.0f;
-    if (globalScale > 0.0f) {
+    if (globalScale != globalScale) {
+        globalSsq = globalScale;
+    } else if (globalScale > FLOAT32_MAX_VALUE) {
+        globalSsq = 1.0f;
+    } else if (globalScale > 0.0f) {
         for (uint32_t i = 0; i < useCoreNum_; i++) {
             float s = inLocal.GetValue(i * 2);
             float q = inLocal.GetValue(i * 2 + 1);
