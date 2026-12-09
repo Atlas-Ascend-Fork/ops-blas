@@ -60,3 +60,36 @@ ICAMAX_FULL_CSV=1 ./build/test/iamax/icamax/icamax_test --gtest_filter='-*TC_PF*
 ./build/test/iamax/icamax/icamax_test --gtest_list_tests
 ICAMAX_FULL_CSV=1 ./build/test/iamax/icamax/icamax_test --gtest_list_tests
 ```
+
+## arch22（Atlas A2 / A3）
+
+`arch22/` 目录是本算子在 Atlas A2（910B）与 Atlas A3（910_93）上的正式测试，随
+`test/iamax/icamax/CMakeLists.txt` 的 arch22 分支注册为 GTest 目标 `icamax_test`。
+
+用例构成：
+
+- `icamax_test.csv`：1200 条随任务用例 + 81 条 `GAUSS_NORM_5_2` 正态补充，共 1281 条；
+  其中 200 条 `TC_PF_*` 为性能用例（均 `incx=1`），精度运行时需排除；
+- `icamax_test.cpp`：CSV 驱动测试 + 6 条手写边界用例（首/中/全 NaN、Inf、FLT_MAX、并列、
+  32 复数分组与 4096 tile 边界）。
+
+依赖：GoogleTest >= 1.10（用到 `SetUpTestSuite` 与 `INSTANTIATE_TEST_SUITE_P`）；CBLAS golden
+必须是 Netlib 实现（本任务用 Netlib CBLAS 3.10.0 编译 `libcblas.a` + Netlib `libblas.a`）。
+OpenBLAS 的 `cblas_icamax` 对全 NaN 向量返回最后一个索引，与任务书要求的 Netlib 语义
+（首元素 NaN 时结果为 1）不一致，不能作为 golden。
+
+构建与运行（A2 用 `ascend910b3`，A3 用 `ascend910_93`）：
+
+```bash
+bash build.sh --soc=ascend910b3 --ops=icamax
+export LD_LIBRARY_PATH="$PWD/build:$LD_LIBRARY_PATH"
+
+# 精度：1081 条 CSV + 6 条手写边界 = 1087 条
+./build/test/iamax/icamax/icamax_test --gtest_filter='-*TC_PF*'
+
+# 性能：200 条 TC_PF，逐条打印 [PERF] case=<name> n=<n> incx=<incx> avg_us=<数值>
+./build/test/iamax/icamax/icamax_test --gtest_filter='*TC_PF*'
+```
+
+预期输出：精度 `[  PASSED  ] 1087 tests.`；性能 `[  PASSED  ] 200 tests.`。
+性能判据为单 case `avg_us <= GPU 标杆 * 1.25`（即 >= 0.8 倍标杆）。
