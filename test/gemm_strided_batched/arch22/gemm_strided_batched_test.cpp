@@ -14,6 +14,7 @@
 #include <cstring>
 #include <limits>
 #include <random>
+#include "parse_env.h"
 
 #ifndef TEST_DEVICE_ID
 #define TEST_DEVICE_ID 0
