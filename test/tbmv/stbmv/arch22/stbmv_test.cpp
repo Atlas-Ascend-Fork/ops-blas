@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <string>
 #include <vector>
@@ -108,6 +109,14 @@ static const std::vector<TestCase> gStbmvTests = {
     {"error: invalid diag", ACLBLAS_LOWER, ACLBLAS_OP_N, static_cast<aclblasDiagType>(0), 10, 1, 10, 1,
      ACLBLAS_STATUS_INVALID_VALUE, 0.0f},
     {"error: n<0", ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, -1, 1, 1, 1, ACLBLAS_STATUS_SUCCESS, 0.0f},
+    // issue #1812: 步长/跨度 uint32 寻址域守卫。用例带非空设备缓冲（allocBuffers=true），
+    // 保证 INVALID_VALUE 来自新增守卫而非既有空指针校验（对齐 #964/#591 用例口径）。
+    {"error: incx=INT64_MIN", ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 10, 1, 10,
+     std::numeric_limits<int64_t>::min(), ACLBLAS_STATUS_INVALID_VALUE, 0.0f, true},
+    {"error: incx beyond uint32", ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 2, 1, 2,
+     static_cast<int64_t>(UINT32_MAX) + 1, ACLBLAS_STATUS_INVALID_VALUE, 0.0f, true},
+    {"error: span beyond uint32", ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 10, 1, 10,
+     static_cast<int64_t>(UINT32_MAX) - 1, ACLBLAS_STATUS_INVALID_VALUE, 0.0f, true},
     {"error: handle is nullptr", ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 10, 1, 10, 1,
      ACLBLAS_STATUS_HANDLE_IS_NULLPTR, 0.0f},
 };
@@ -376,7 +385,11 @@ static int RunStbmvCase(const TestCase& tc, aclblasHandle_t handle, aclrtStream 
     std::vector<float> aHost;
     GenerateBanded(aHost, nU32, kU32, ldaU32, seed, isUpper);
     std::vector<float> xHost;
-    GenerateStrided(xHost, nU32, tc.incx, seed + 1);
+    // issue #1812: 步长守卫用例的 incx 超出常规域时仅用于触发 host 校验，缓冲生成
+    // 按小步长钳制，避免 GenerateStrided 的 (n-1)*|inc| 视图计算回绕产生超大分配；
+    // 守卫用例的内核不会下发，缓冲内容不参与校验。
+    const int64_t genIncx = (tc.incx >= -8 && tc.incx <= 8) ? tc.incx : 1;
+    GenerateStrided(xHost, nU32, genIncx, seed + 1);
 
     void* dA = nullptr;
     void* dX = nullptr;

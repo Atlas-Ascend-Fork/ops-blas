@@ -44,11 +44,17 @@ private:
     __aicore__ inline void LoadXCol(LocalTensor<T>& xLocal, uint32_t col, uint32_t count);
     __aicore__ inline void CopyOutYCol(LocalTensor<T>& yLocal, uint32_t yStart, uint32_t count, uint32_t bandIdx);
 
-    __aicore__ inline uint32_t XPhysicalPos(uint32_t logical)
+    // issue #1812: physical positions and view lengths are computed in 64-bit so the
+    // int64 stride/extent combination from the host stays safe on its own (the host
+    // additionally rejects stride/extent combinations beyond the uint32 domain).
+    __aicore__ inline uint64_t XPhysicalPos(uint32_t logical)
     {
-        return (incx >= 0) ? (logical * absIncx) : ((n - 1U - logical) * absIncx);
+        if (incx >= 0) {
+            return static_cast<uint64_t>(logical) * absIncx;
+        }
+        return static_cast<uint64_t>(n - 1U - logical) * absIncx;
     }
-    __aicore__ inline uint32_t YPhysicalPos(uint32_t logical) { return XPhysicalPos(logical); }
+    __aicore__ inline uint64_t YPhysicalPos(uint32_t logical) { return XPhysicalPos(logical); }
 
     GlobalTensor<T> aGM;
     GlobalTensor<T> xGM;
@@ -66,7 +72,7 @@ private:
     uint32_t maxDataCount = 0;
 
     int64_t incx = 1;
-    uint32_t absIncx = 1;
+    uint64_t absIncx = 1;
     uint32_t uplo = ACLBLAS_LOWER;
     uint32_t trans = ACLBLAS_OP_N;
     uint32_t diag = ACLBLAS_NON_UNIT;
@@ -93,10 +99,10 @@ __aicore__ inline void TbmvAIV<T>::Init(GM_ADDR aBanded, GM_ADDR x, GM_ADDR y, c
         useCoreNum = 1;
     }
 
-    absIncx = (incx >= 0) ? static_cast<uint32_t>(incx) : static_cast<uint32_t>(-incx);
+    absIncx = (incx >= 0) ? static_cast<uint64_t>(incx) : static_cast<uint64_t>(-incx);
 
-    xGM.SetGlobalBuffer((__gm__ T*)x, (n - 1U) * absIncx + 1U);
-    yGM.SetGlobalBuffer((__gm__ T*)y, (n - 1U) * absIncx + 1U);
+    xGM.SetGlobalBuffer((__gm__ T*)x, (static_cast<uint64_t>(n) - 1ULL) * absIncx + 1ULL);
+    yGM.SetGlobalBuffer((__gm__ T*)y, (static_cast<uint64_t>(n) - 1ULL) * absIncx + 1ULL);
     aGM.SetGlobalBuffer((__gm__ T*)aBanded, static_cast<uint64_t>(this->k + 1U) * this->lda);
 
     maxDataCount = 30 * 1024 / BYTENUM_PER_FLOAT32;
@@ -147,7 +153,7 @@ __aicore__ inline void TbmvAIV<T>::CopyOut(uint32_t rowOffset, uint32_t colOffse
         DataCopy(yGM[colOffset + rowOffset], yLocal, dataCount);
     } else {
         for (uint32_t i = 0; i < dataCount; i++) {
-            uint32_t pos = XPhysicalPos(colOffset + rowOffset + i);
+            uint64_t pos = XPhysicalPos(colOffset + rowOffset + i);
             yGM.SetValue(pos, yGM.GetValue(pos) + yLocal.GetValue(i));
         }
     }
@@ -181,7 +187,7 @@ __aicore__ inline void TbmvAIV<T>::CopyOutPad(uint32_t rowOffset, uint32_t colOf
         DataCopyExtParams copyParams{1, dataCount * BYTENUM_PER_FLOAT32, 0, 0, 0};
         DataCopyPadExtParams<T> padParams{true, 0, paddingNum, 0};
         for (uint32_t i = 0; i < dataCount; i++) {
-            uint32_t pos = XPhysicalPos(colOffset + rowOffset + i);
+            uint64_t pos = XPhysicalPos(colOffset + rowOffset + i);
             yGM.SetValue(pos, yGM.GetValue(pos) + yLocal.GetValue(i));
         }
     }
@@ -250,7 +256,7 @@ __aicore__ inline void TbmvAIV<T>::CopyOutYCol(
         DataCopyPad(yGM[yStart], yLocal, copyParams);
     } else {
         for (uint32_t i = 0; i < count; i++) {
-            uint32_t pos = XPhysicalPos(yStart + i);
+            uint64_t pos = XPhysicalPos(yStart + i);
             yGM.SetValue(pos, yGM.GetValue(pos) + yLocal.GetValue(i));
         }
     }

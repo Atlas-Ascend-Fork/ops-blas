@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <algorithm>
+#include <limits>
 #include "cann_ops_blas.h"
 #include "cann_ops_blas_common.h"
 #include "common/helper/aclblas_handle_internal.h"
@@ -48,6 +49,33 @@ static TbmvTilingData CalTbmvTilingData(
     return tilingData;
 }
 
+// issue #1812: n/incx are int64 contract inputs but the kernel addresses x/y in the
+// uint32 domain. Reject combinations that cannot be expressed there:
+// - incx == INT64_MIN makes -incx a signed-overflow UB before the absolute value,
+// - |incx| beyond uint32 would be truncated by the kernel cast,
+// - a span (n-1)*|incx| >= UINT32_MAX wraps the GM view length (span+1).
+// With the span guard holding, n <= UINT32_MAX follows, so the kernel casts stay safe.
+static aclblasStatus_t ValidateStbmvStrideDomain(int64_t n, int64_t incx)
+{
+    if (incx == std::numeric_limits<int64_t>::min()) {
+        OP_LOGE("aclblasStbmv_legacy", "incx must not be INT64_MIN");
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    const int64_t absIncx64 = (incx >= 0) ? incx : -incx;
+    if (absIncx64 > static_cast<int64_t>(UINT32_MAX)) {
+        OP_LOGE("aclblasStbmv_legacy", "incx=%lld exceeds the uint32 addressing domain", static_cast<long long>(incx));
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    const uint64_t span = static_cast<uint64_t>(n - 1) * static_cast<uint64_t>(absIncx64);
+    if (span >= UINT32_MAX) {
+        OP_LOGE(
+            "aclblasStbmv_legacy", "x index span %llu overflows the uint32 view",
+            static_cast<unsigned long long>(span));
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 aclblasStatus_t aclblasStbmv_legacy(
     aclblasHandle_t handle, aclblasFillMode uplo, aclblasOperation trans, aclblasDiagType diag, const float* a,
     const int64_t lda, const float* x, float* y, const int64_t n, const int64_t k, const int64_t incx)
@@ -69,6 +97,10 @@ aclblasStatus_t aclblasStbmv_legacy(
     }
     if (incx == 0) {
         return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    const aclblasStatus_t strideStatus = ValidateStbmvStrideDomain(n, incx);
+    if (strideStatus != ACLBLAS_STATUS_SUCCESS) {
+        return strideStatus;
     }
     // k/lda 与 n/incx 同为 host 侧契约入参：k<0 或超出 uint32_t 表示域时经
     // static_cast<uint32_t>(k) 回绕（如 0xFFFFFFFF），内核以该值驱动带状循环
