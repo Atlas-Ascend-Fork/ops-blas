@@ -1,6 +1,6 @@
 /**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
- * This program is free software; you can redistribute it and/or modify it under the terms and conditions of
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
  * Please refer to the License for details. You may not use this file except in compliance with the License.
  * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
@@ -544,9 +544,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void IcamaxSimtC
     }
 }
 
-
-__simt_callee__ __aicore__ inline float IcamaxLoadScore(
-    __gm__ const uint64_t* x, uint32_t i, uint32_t stride)
+__simt_callee__ __aicore__ inline float IcamaxLoadScore(__gm__ const uint64_t* x, uint32_t i, uint32_t stride)
 {
     PackedComplex v{};
     v.packed = x[static_cast<uint64_t>(i) * stride];
@@ -589,8 +587,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void IcamaxNanRe
 }
 
 __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void IcamaxSimtFinalReduce(
-    uint32_t count, __gm__ const uint32_t* workspace, __gm__ int32_t* result,
-    __gm__ const uint64_t* x, uint32_t n, uint32_t stride)
+    uint32_t count, __gm__ const uint32_t* workspace, __gm__ int32_t* result, __gm__ const uint64_t* x, uint32_t n,
+    uint32_t stride)
 {
     __ubuf__ float partialValues[SIMT_MAX_WARP_NUM];
     __ubuf__ uint32_t partialIndices[SIMT_MAX_WARP_NUM];
@@ -672,8 +670,8 @@ extern "C" __global__ __aicore__ void icamax_aiv_kernel(
         }
         if (bestIndex != INVALID_INDEX && (bestIndex & NAN_PRESENT_FLAG) != 0U) {
             asc_vf_call<IcamaxNanResultVf>(
-                dim3{SIMT_MIN_THREAD_NUM, 1, 1}, reinterpret_cast<__gm__ const uint64_t*>(x),
-                tiling.totalN, tiling.incx, reinterpret_cast<__gm__ int32_t*>(result));
+                dim3{SIMT_MIN_THREAD_NUM, 1, 1}, reinterpret_cast<__gm__ const uint64_t*>(x), tiling.totalN,
+                tiling.incx, reinterpret_cast<__gm__ int32_t*>(result));
             return;
         }
         reinterpret_cast<__gm__ int32_t*>(result)[0] =
@@ -687,8 +685,8 @@ extern "C" __global__ __aicore__ void icamax_reduce_kernel(
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     asc_vf_call<IcamaxSimtFinalReduce>(
         dim3{SIMT_MIN_THREAD_NUM, 1, 1}, tiling.useCoreNum, reinterpret_cast<__gm__ const uint32_t*>(workspace),
-        reinterpret_cast<__gm__ int32_t*>(result), reinterpret_cast<__gm__ const uint64_t*>(x),
-        tiling.totalN, tiling.incx);
+        reinterpret_cast<__gm__ int32_t*>(result), reinterpret_cast<__gm__ const uint64_t*>(x), tiling.totalN,
+        tiling.incx);
 }
 
 void icamax_kernel_do(
