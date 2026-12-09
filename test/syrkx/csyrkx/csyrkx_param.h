@@ -32,6 +32,7 @@ struct Param {
     int n = 7, k = 5, lda = 11, ldb = 13, ldc = 12;
     aclblasComplex alpha{0.5f, -0.75f}, beta{0.25f, 0.5f};
     bool alphaNull = false, betaNull = false;
+    bool aNull = false, bNull = false, cNull = false;
     std::string aFill = "RANDOM_NORM_5_5", bFill = "RANDOM_NORM_5_5", cFill = "RANDOM_NORM_5_5";
     aclblasStatus_t expectResult = ACLBLAS_STATUS_SUCCESS;
     uint32_t randomSeed = 20261028U;
@@ -41,9 +42,9 @@ struct Param {
     Param() = default;
     void SetUplo(const std::string& u)
     {
-        if (u == "ACLBLAS_UPPER")
+        if (u == "ACLBLAS_UPPER" || u == "UPPER" || u == "U")
             uplo = ACLBLAS_UPPER;
-        else if (u == "ACLBLAS_LOWER")
+        else if (u == "ACLBLAS_LOWER" || u == "LOWER" || u == "L")
             uplo = ACLBLAS_LOWER;
         else if (u == "999")
             uplo = static_cast<aclblasFillMode_t>(999);
@@ -51,53 +52,102 @@ struct Param {
             throw std::runtime_error("unsupported uplo token: " + u);
     }
 
+    static std::string RequiredField(const csv_map& row, const char* key)
+    {
+        auto it = row.find(key);
+        if (it == row.end() || it->second.empty()) {
+            throw std::runtime_error(std::string("missing ") + key);
+        }
+        return it->second;
+    }
+
+    static std::string FirstOfFields(const csv_map& row, const char* k1, const char* k2)
+    {
+        auto it = row.find(k1);
+        if (it != row.end() && !it->second.empty()) {
+            return it->second;
+        }
+        it = row.find(k2);
+        if (it != row.end() && !it->second.empty()) {
+            return it->second;
+        }
+        throw std::runtime_error(std::string("missing ") + k1 + "/" + k2);
+    }
+
+    static bool FlagField(const csv_map& row, const char* key)
+    {
+        auto it = row.find(key);
+        return it != row.end() && (it->second == "1" || it->second == "true" || it->second == "TRUE");
+    }
+
+    void SetTrans(const std::string& t)
+    {
+        if (t == "ACLBLAS_OP_N" || t == "N") {
+            trans = ACLBLAS_OP_N;
+        } else if (t == "ACLBLAS_OP_T" || t == "T") {
+            trans = ACLBLAS_OP_T;
+        } else if (t == "ACLBLAS_OP_C" || t == "C") {
+            trans = ACLBLAS_OP_C;
+        } else if (t == "999") {
+            trans = static_cast<aclblasOperation_t>(999);
+        } else {
+            throw std::runtime_error("unsupported trans token: " + t);
+        }
+    }
+
+    void SetExpectResult(const std::string& status)
+    {
+        if (status == "ACLBLAS_STATUS_SUCCESS") {
+            expectResult = ACLBLAS_STATUS_SUCCESS;
+        } else if (status == "ACLBLAS_STATUS_INVALID_VALUE") {
+            expectResult = ACLBLAS_STATUS_INVALID_VALUE;
+        } else if (status == "ACLBLAS_STATUS_INVALID_ENUM") {
+            expectResult = ACLBLAS_STATUS_INVALID_ENUM;
+        } else if (status == "ACLBLAS_STATUS_HANDLE_IS_NULLPTR") {
+            expectResult = ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
+        } else {
+            throw std::runtime_error("unsupported expected status: " + status);
+        }
+    }
+
+    void ParseScalarsAndFlags(const csv_map& row)
+    {
+        const auto aReStr = FirstOfFields(row, "alpha_real", "alpha_re");
+        const auto aImStr = FirstOfFields(row, "alpha_imag", "alpha_im");
+        const auto bReStr = FirstOfFields(row, "beta_real", "beta_re");
+        const auto bImStr = FirstOfFields(row, "beta_imag", "beta_im");
+        alphaNull = FlagField(row, "nullAlpha") || aReStr == "null" || aImStr == "null";
+        betaNull = FlagField(row, "nullBeta") || bReStr == "null" || bImStr == "null";
+        aNull = FlagField(row, "nullA");
+        bNull = FlagField(row, "nullB");
+        cNull = FlagField(row, "nullC");
+        if (!alphaNull) {
+            alpha = {std::stof(aReStr), std::stof(aImStr)};
+        }
+        if (!betaNull) {
+            beta = {std::stof(bReStr), std::stof(bImStr)};
+        }
+    }
+
     explicit Param(const csv_map& row)
     {
-        auto required = [&row](const char* key) -> std::string {
-            auto it = row.find(key);
-            if (it == row.end() || it->second.empty())
-                throw std::runtime_error(std::string("missing ") + key);
-            return it->second;
-        };
-        caseName = required("case_name");
-        description = required("description");
-        const auto u = required("uplo");
-        const auto t = required("trans");
-        SetUplo(u);
-        if (t == "ACLBLAS_OP_N")
-            trans = ACLBLAS_OP_N;
-        else if (t == "ACLBLAS_OP_T")
-            trans = ACLBLAS_OP_T;
-        else if (t == "ACLBLAS_OP_C")
-            trans = ACLBLAS_OP_C;
-        else if (t == "999")
-            trans = static_cast<aclblasOperation_t>(999);
-        else
-            throw std::runtime_error("unsupported trans token: " + t);
+        caseName = RequiredField(row, "case_name");
+        description = ReadMap(row, "description", caseName);
+        SetUplo(RequiredField(row, "uplo"));
+        SetTrans(RequiredField(row, "trans"));
         n = ParseIntColumn(row, "n");
         k = ParseIntColumn(row, "k");
         lda = ParseIntColumn(row, "lda");
         ldb = ParseIntColumn(row, "ldb");
         ldc = ParseIntColumn(row, "ldc");
-        alphaNull = required("alpha_real") == "null" || required("alpha_imag") == "null";
-        betaNull = required("beta_real") == "null" || required("beta_imag") == "null";
-        if (!alphaNull)
-            alpha = {ParseFloatColumn(row, "alpha_real"), ParseFloatColumn(row, "alpha_imag")};
-        if (!betaNull)
-            beta = {ParseFloatColumn(row, "beta_real"), ParseFloatColumn(row, "beta_imag")};
-        aFill = required("a_fill");
-        bFill = required("b_fill");
-        cFill = required("c_fill");
-        const auto status = required("expect_result");
-        if (status == "ACLBLAS_STATUS_SUCCESS")
-            expectResult = ACLBLAS_STATUS_SUCCESS;
-        else if (status == "ACLBLAS_STATUS_INVALID_VALUE")
-            expectResult = ACLBLAS_STATUS_INVALID_VALUE;
-        else
-            throw std::runtime_error("unsupported expected status: " + status);
-        randomSeed = static_cast<uint32_t>(std::stoul(required("random_seed")));
-        mereThreshold = ParseFloatColumn(row, "mere_threshold");
-        mareMultiplier = ParseFloatColumn(row, "mare_multiplier");
+        ParseScalarsAndFlags(row);
+        aFill = RequiredField(row, "a_fill");
+        bFill = RequiredField(row, "b_fill");
+        cFill = RequiredField(row, "c_fill");
+        SetExpectResult(RequiredField(row, "expect_result"));
+        randomSeed = static_cast<uint32_t>(std::stoul(RequiredField(row, "random_seed")));
+        mereThreshold = row.count("mere_threshold") ? ParseFloatColumn(row, "mere_threshold") : 0.0f;
+        mareMultiplier = row.count("mare_multiplier") ? ParseFloatColumn(row, "mare_multiplier") : 0.0f;
     }
     bool IsPerformance() const { return caseName.rfind("TC_PF", 0) == 0; }
     bool Selected(int row, int col) const { return uplo == ACLBLAS_UPPER ? row <= col : row >= col; }
@@ -141,8 +191,9 @@ inline std::vector<Param> LoadCases(const char* source)
         performance += p.IsPerformance() ? 1U : 0U;
     }
     // Fail closed: never silently drop malformed rows or accept a filtered CSV.
-    if (result.size() != 1200 || performance != 200)
-        throw std::runtime_error("Expected unchanged CSV: 1000 correctness + 200 performance rows");
+    if (result.size() < 1200U || performance != 200U) {
+        throw std::runtime_error("Expected >= 1000 correctness + 200 performance CSV rows");
+    }
     return result;
 }
 } // namespace csyrkx_test

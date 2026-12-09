@@ -322,7 +322,8 @@ int main()
 #### 产品支持情况
 
 - Ascend 950PR：支持。
-- Atlas A2/A3 系列产品：不支持。
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品（arch22）：支持。
+- Atlas A2 训练系列产品 / Atlas A2 推理系列产品（arch22）：支持。
 
 #### 函数原型
 
@@ -335,18 +336,38 @@ aclblasStatus_t aclblasCsyrkx(
 
 #### 参数与约束
 
-矩阵为列主序复数 FP32，`A`、`B`、`C` 位于 Device；`alpha`、`beta` 是 Host 标量指针，计算在 handle 的 stream 上异步提交。`uplo` 为 `ACLBLAS_UPPER` 或 `ACLBLAS_LOWER`，仅更新 C 的相应三角（包含对角线），另一三角及列填充保持原值。
+矩阵为列主序单精度复数（`aclblasComplex`，实部/虚部各 FP32），`A`、`B`、`C` 位于 Device 内存；`alpha`、`beta` 支持 Host 或 Device 标量指针（arch22 通过统一指针探测读取），计算在 handle 绑定的 stream 上异步提交。`uplo` 为 `ACLBLAS_UPPER` 或 `ACLBLAS_LOWER`，仅更新 C 的相应三角（包含对角线，对角线虚部按公式保留、不强制清零），另一三角及 `ldc` 填充保持调用前原值逐位不变。
 
-- `trans=ACLBLAS_OP_N` 时计算 `C = alpha * A * B^T + beta * C`；`A` 和 `B` 为 n×k，`lda`、`ldb` 不小于 `max(1,n)`。
-- `trans=ACLBLAS_OP_T` 或 `ACLBLAS_OP_C` 时计算 `C = alpha * A^T * B + beta * C`；`A` 和 `B` 为 k×n，`lda`、`ldb` 不小于 `max(1,k)`。该对称运算中 `OP_C` 等价于 `OP_T`，不取共轭。
-- `n`、`k` 非负；`ldc >= max(1,n)`；`alpha`、`beta` 及 handle 必须非空。`n=0` 时校验参数后直接返回。
-- `n>0` 时 `C` 必须非空；`k=0` 或 `alpha=0` 时不引用 A/B，仅缩放 C，此时 `beta=1` 为 no-op。其他情况 A/B 必须非空。
-- `beta=0` 时不读取被更新三角的 C 原值；实际输入和输出内存仍须由调用方保证充足有效。
+- `trans = ACLBLAS_OP_N` 时计算 `C = alpha * A * B^T + beta * C`；`A` 和 `B` 为 n×k，`lda`、`ldb` 不小于 `max(1, n)`。
+- `trans = ACLBLAS_OP_T` 或 `ACLBLAS_OP_C` 时计算 `C = alpha * A^T * B + beta * C`；`A` 和 `B` 为 k×n，`lda`、`ldb` 不小于 `max(1, k)`。该对称运算中 `OP_C` 按 `OP_T` 处理，**不取共轭**（ops-blas 扩展语义，与 `aclblasCherkx` 区分）。
+- 校验顺序与错误码：
+  - `handle == nullptr`：返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`；
+  - `uplo` 非 `{ACLBLAS_UPPER, ACLBLAS_LOWER}` 或 `trans` 非 `{ACLBLAS_OP_N, ACLBLAS_OP_T, ACLBLAS_OP_C}`：返回 `ACLBLAS_STATUS_INVALID_ENUM`（说明：cuBLAS 对非法枚举返回 `CUBLAS_STATUS_INVALID_VALUE`，此处遵循 ops-blas arch22 统一约定）；
+  - `n < 0`、`k < 0`、`lda / ldb / ldc` 低于下界、`alpha == nullptr`、`beta == nullptr`：返回 `ACLBLAS_STATUS_INVALID_VALUE`；
+  - `n == 0`：上述结构与标量指针校验通过后直接返回 `ACLBLAS_STATUS_SUCCESS`（不引用 A/B/C、不启动 kernel）；
+  - `n > 0` 时 `C == nullptr` 返回 `ACLBLAS_STATUS_INVALID_VALUE`；`k > 0` 且 `alpha != (0,0)` 时 `A == nullptr` 或 `B == nullptr` 返回 `ACLBLAS_STATUS_INVALID_VALUE`。
+- `k == 0` 或 `alpha == (0,0)` 时不引用 A/B，仅在 `uplo` 三角执行 `C = beta * C`；其中 `beta == (1,0)` 为 no-op。
+- `beta == (0,0)` 时不读取 `uplo` 三角的 C 旧值，旧值中的 NaN/Inf 不会传播到结果。
+- 确定性计算：不要求（多核切分与 K 方向累加顺序由实现按几何规模决定）。
 
 #### 实现与工作区
 
-极小矩阵和纯缩放采用直接计算，小规模矩阵采用有序向量计算，其余情况先拆分复数输入，再通过四个实数矩阵乘和向量收尾计算。快速路径对输入幅度进行检查；当输入或原始 C 不满足安全范围时，使用按 K 升序的复数运算，避免重排掩盖中间溢出。工作区按 handle 管理，大小通过受限的整数运算检查；超出工作区上限时返回分配失败。输入矩阵不被修改。
+- **arch35（Ascend 950PR）**：极小矩阵和纯缩放采用直接计算，小规模矩阵采用有序向量计算，其余情况先拆分复数输入，再通过实数矩阵乘和向量收尾计算；当输入或原始 C 不满足安全范围时回退按 K 升序路径。
+- **arch22（Atlas A2 / A3）**：按纯几何与标量特征分流七条通路（无用例名硬编码）：
+  1. 纯缩放通路（`k == 0` 或 `alpha == (0,0)`）：单 AIV kernel 原地缩放，零工作区（`beta == (1,0)` 为 no-op）；
+  2. 极小直接 AIV 通路（`n <= 96 && k <= 64`）：单 kernel 预加载 A/B 至 UB，内置 `WholeReduceMax` 极值探测，正常范围走高速向量乘加（`LOWER` 按 32B 对齐列起点裁减重复并利用硬件 `Gather` 基址），极值及小尺寸复标量自动回退 48-bit 5-bucket 双浮点精确累加，零工作区；
+  3. 窄 N 48-bit 双浮点 AIV 通路（`n <= 32` 或 `32 < n <= 96 && 64 < k <= 384`）：pair 并行纯 FP32 Dekker/Knuth 双浮点向量点积 + 极值 5-bucket 回退，零工作区；
+  4. 宽 N 低 K 直接交错单 GEMM MIX 通路（`n > 384 && k <= 32 && beta ∈ {(1,0),(0,0)}`）：单 MIX 1:2 kernel，`k <= 8` 采用 `32×256` 宽行单 GEMM 直出交错复数（`2048 B/列` 突发）、`2:1` 均衡 40-AIV Phase 0 打包、`5 MiB` L2 驻留 4-slot 环形缓冲及单次 `128-u16` 对角位掩码 2D 写回，并内置极值探测回退；`9 <= k <= 32` 采用 `128×64` 单 GEMM L2 Ring 流水；
+  5. 低 K 向量 BRCB 通路（其余 `k <= 8`）：单 AIV kernel，`128×64` 半块 + UB Bank 错位 `Brcb + MulAddDst` + 极值 48-bit 双浮点回退，零工作区；
+  6. 中大矩阵融合 Cube MIX 通路（`n > 384 && 2*k <= singleK`）：单 MIX 1:2 kernel 融合 Phase 0 打包、Phase 1 复数双 GEMM（显式关闭 HF32、`2*k > 1024` 按 `subK = 512` 分段累加）与 `5 MiB` L2 驻留环形缓冲流式直连 Phase 2 向量收尾（含零热开销 Combine `Inf - Inf` 溢出修复守卫）；
+  7. 分阶段 Cube 通路（其余场景）：`n <= 384` 使用 64×64 分块三阶段，`2*k > singleK` 使用 128×128 多 K-chunk 三阶段（全部关闭 HF32 并保留精确 `2^-24 / 2^24` 防溢出缩放与 Combine 溢出修复守卫）。
+- 工作区按 handle 统一管理，大小经防溢出整数运算检查；超出 `ACLBLAS_MAX_WORKSPACE_SIZE`（2 GiB）时返回 `ACLBLAS_STATUS_ALLOC_FAILED`。输入矩阵 A、B 不被修改。
+
+#### 精度与性能验收标准（arch22）
+
+- 精度：按 COMPLEX64 实部/虚部分量独立比对（`rtol = atol = 2^-13`、`matched_ratio >= 0.99`、`max_abs <= max(1e-2, 32 * ULP)`），非 `uplo` 三角及 `ldc` 填充逐位一致。
+- 性能：Atlas 800T A2（`ascend910b3`）上 `msprof op` 采集 kernel `Task Duration(us)`（warmup 5 次 + 10 次均值）对标 GPU `cublasCsyrkx` kernel 耗时，要求单用例达到 GPU 标杆 `0.8x` 以上。
 
 #### 返回值
 
-成功时返回 `ACLBLAS_STATUS_SUCCESS`；空 handle、无效参数、工作区分配失败及设备资源错误分别返回对应状态码。
+成功时返回 `ACLBLAS_STATUS_SUCCESS`；空 handle 返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`，非法枚举返回 `ACLBLAS_STATUS_INVALID_ENUM`，无效维度或空指针返回 `ACLBLAS_STATUS_INVALID_VALUE`，工作区分配失败返回 `ACLBLAS_STATUS_ALLOC_FAILED`，设备/运行时错误返回对应状态码。

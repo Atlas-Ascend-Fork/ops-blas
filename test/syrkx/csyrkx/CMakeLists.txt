@@ -14,6 +14,14 @@
 #   -DREFBLAS_LIB=/path/to/netlib/lib/libcblas.so
 # libcblas.so must resolve its corresponding Netlib libblas.so at runtime.
 ops_blas_add_gtest_tests(${OPS_BLAS} csyrkx_test)
+# When Netlib BLAS splits libblas.so and libcblas.so in the same directory, link sibling libcblas automatically.
+if(DEFINED REFBLAS_LIB)
+    get_filename_component(_csyrkx_refblas_dir "${REFBLAS_LIB}" DIRECTORY)
+    find_library(_csyrkx_cblas_lib NAMES cblas HINTS "${_csyrkx_refblas_dir}" NO_DEFAULT_PATH)
+    if(_csyrkx_cblas_lib AND NOT _csyrkx_cblas_lib STREQUAL REFBLAS_LIB)
+        target_link_libraries(csyrkx_test PRIVATE "${_csyrkx_cblas_lib}")
+    endif()
+endif()
 # Classification/NaN handling and the golden must not inherit fast-math.
-target_compile_options(csyrkx_test PRIVATE -fno-fast-math -ffp-contract=off)
+target_compile_options(csyrkx_test PRIVATE -O2 -fno-fast-math -ffp-contract=off)
 message(STATUS "csyrkx golden requires Netlib 3.10.0: REFBLAS_LIB=${REFBLAS_LIB}; REFBLAS_INCLUDE_DIR=${REFBLAS_INCLUDE_DIR}")
