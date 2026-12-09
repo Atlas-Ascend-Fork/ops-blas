@@ -13,6 +13,7 @@
 #include <iostream>
 #include <limits>
 #include <vector>
+#include "parse_env.h"
 #include "blas_test.h"
 #include "csv_loader.h"
 #include "fill.h"
@@ -574,14 +575,20 @@ static std::vector<CtrsvParam> LoadCtrsvCases()
 
 INSTANTIATE_TEST_SUITE_P(Trsv, CtrsvArch22Test, ::testing::ValuesIn(LoadCtrsvCases()), PrintCaseInfoString<CtrsvParam>);
 
+// Strict integer parsing for environment overrides comes from test/frame/parse_env.h
+// (issue #1814): unset vars keep their defaults, set-but-invalid values fail fast.
 static void BenchmarkCtrsv(
     aclblasHandle_t handle, aclrtStream stream, const CtrsvParam& p, int n, std::vector<aclblasComplex>& aHost, int lda,
     std::vector<aclblasComplex>& xHost)
 {
     const char* warmupEnv = std::getenv("CTRSV_PERF_WARMUP");
     const char* iterationsEnv = std::getenv("CTRSV_PERF_ITERATIONS");
-    const int warmup = warmupEnv == nullptr ? 10 : std::atoi(warmupEnv);
-    const int iterations = iterationsEnv == nullptr ? 60 : std::atoi(iterationsEnv);
+    int warmup = 10;
+    int iterations = 60;
+    const bool warmupOk = warmupEnv == nullptr || ParseEnvIntStrict(warmupEnv, warmup);
+    const bool iterationsOk = iterationsEnv == nullptr || ParseEnvIntStrict(iterationsEnv, iterations);
+    ASSERT_TRUE(warmupOk && iterationsOk)
+        << "invalid CTRSV_PERF_WARMUP/CTRSV_PERF_ITERATIONS: non-numeric or out-of-int values are rejected";
     double averageUs = 0.0;
     ASSERT_EQ(
         aclblasCtrsv_npu_benchmark(

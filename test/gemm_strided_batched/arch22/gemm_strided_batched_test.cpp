@@ -8,7 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cmath>
 #include <cstring>
@@ -20,10 +20,22 @@
 #endif
 constexpr int DEFAULT_DEVICE = TEST_DEVICE_ID;
 #undef TEST_DEVICE_ID
+// Strict ASCEND_DEVICE_ID parsing (shared helper in test/frame/parse_env.h, issue
+// #1814): empty strings, non-numeric text, trailing garbage and out-of-int values
+// abort the run instead of silently falling back to device 0 (std::atoi behavior),
+// which masks wrong-device results on multi-card hosts.
 inline int GemmSbTestDevice()
 {
     const char* value = std::getenv("ASCEND_DEVICE_ID");
-    return value ? std::atoi(value) : DEFAULT_DEVICE;
+    if (value == nullptr) {
+        return DEFAULT_DEVICE;
+    }
+    int parsed = 0;
+    if (!ParseEnvIntStrict(value, parsed) || parsed < 0) {
+        std::fprintf(stderr, "invalid ASCEND_DEVICE_ID: '%s' (expected a non-negative integer)\n", value);
+        std::exit(EXIT_FAILURE);
+    }
+    return parsed;
 }
 #define TEST_DEVICE_ID GemmSbTestDevice()
 #include <vector>
@@ -130,11 +142,13 @@ TEST_F(GemmStridedBatchedArch22Test, GoldenInvalidTransReturnsEnum)
 {
     float alpha = 1, beta = 0, value = 1;
     const auto badOp = static_cast<aclblasOperation_t>(99);
-    EXPECT_EQ(static_cast<int>(ValidateGemmStridedBatchedParams(
-                  handle_, badOp, ACLBLAS_OP_N, 4, 4, 4, &alpha, &value, 4, &value, 4, &beta, &value, 4, 1)),
+    EXPECT_EQ(
+        static_cast<int>(ValidateGemmStridedBatchedParams(
+            handle_, badOp, ACLBLAS_OP_N, 4, 4, 4, &alpha, &value, 4, &value, 4, &beta, &value, 4, 1)),
         static_cast<int>(ACLBLAS_STATUS_INVALID_ENUM));
-    EXPECT_EQ(static_cast<int>(ValidateGemmStridedBatchedParams(
-                  handle_, ACLBLAS_OP_N, badOp, 4, 4, 4, &alpha, &value, 4, &value, 4, &beta, &value, 4, 1)),
+    EXPECT_EQ(
+        static_cast<int>(ValidateGemmStridedBatchedParams(
+            handle_, ACLBLAS_OP_N, badOp, 4, 4, 4, &alpha, &value, 4, &value, 4, &beta, &value, 4, 1)),
         static_cast<int>(ACLBLAS_STATUS_INVALID_ENUM));
 }
 
@@ -150,8 +164,7 @@ struct GsbCompareResult {
     bool absoluteOk;
 };
 
-inline void CompareOneElement(
-    GsbCompareResult& r, int& nonfiniteReported, size_t idx, float actual, float expected)
+inline void CompareOneElement(GsbCompareResult& r, int& nonfiniteReported, size_t idx, float actual, float expected)
 {
     ++r.total;
     if (!std::isfinite(expected) || !std::isfinite(actual)) {
@@ -165,9 +178,8 @@ inline void CompareOneElement(
     const double error = std::abs(static_cast<double>(actual) - expected);
     r.maxError = std::max(r.maxError, error);
     r.matched += error <= std::ldexp(1.0, -16) + std::ldexp(1.0, -10) * std::abs(expected);
-    const double ulp =
-        static_cast<double>(std::nextafter(std::abs(expected), std::numeric_limits<float>::infinity())) -
-        std::abs(expected);
+    const double ulp = static_cast<double>(std::nextafter(std::abs(expected), std::numeric_limits<float>::infinity())) -
+                       std::abs(expected);
     r.absoluteOk &= error <= 0.01 || error <= 32 * ulp;
 }
 

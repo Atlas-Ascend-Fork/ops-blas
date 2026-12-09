@@ -15,6 +15,7 @@
 #include <iostream>
 #include <vector>
 
+#include "parse_env.h"
 #include "blas_test.h"
 #include "ctpmv_golden.h"
 #include "ctpmv_npu_wrapper.h"
@@ -115,9 +116,17 @@ static aclblasStatus_t RunCtpmvCase(
     const char* perfIterations = std::getenv("CTPMV_PERF_ITERATIONS");
     aclblasStatus_t status;
     if (perfIterations != nullptr && p.caseName.rfind("TC_PF_", 0U) == 0U && successPath) {
-        const int iterations = std::atoi(perfIterations);
+        int iterations = 0;
         const char* perfWarmup = std::getenv("CTPMV_PERF_WARMUP");
-        const int warmup = perfWarmup == nullptr ? 10 : std::atoi(perfWarmup);
+        int warmup = 10;
+        if (!ParseEnvIntStrict(perfIterations, iterations) ||
+            (perfWarmup != nullptr && !ParseEnvIntStrict(perfWarmup, warmup))) {
+            std::cout << "[CONFIG-ERROR] case=" << p.caseName
+                      << " invalid CTPMV_PERF_ITERATIONS/CTPMV_PERF_WARMUP: non-numeric or out-of-int values are"
+                         " rejected (fail-fast instead of silent default)"
+                      << std::endl;
+            return ACLBLAS_STATUS_INVALID_VALUE;
+        }
         float averageUs = 0.0f;
         status = aclblasCtpmv_npu_benchmark(
             handle, stream, p.uplo, p.trans, p.diag, p.n, apPtr, xPtr, p.incx, warmup, iterations, &averageUs);

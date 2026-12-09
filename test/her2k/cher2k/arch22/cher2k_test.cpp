@@ -13,6 +13,7 @@
 #include <iostream>
 #include <vector>
 
+#include "parse_env.h"
 #include "blas_test.h"
 #include "cher2k_golden.h"
 #include "cher2k_npu_wrapper.h"
@@ -71,9 +72,13 @@ static void BenchmarkCher2kCase(
     aclblasHandle_t handle, aclrtStream stream, const Cher2kParam& p, const aclblasComplex* alpha,
     const aclblasComplex* a, const aclblasComplex* b, const float* beta, aclblasComplex* c, const char* iterationsText)
 {
-    const int iterations = std::atoi(iterationsText);
+    int iterations = 0;
     const char* warmupText = std::getenv("CHER2K_PERF_WARMUP");
-    const int warmup = warmupText == nullptr ? 10 : std::atoi(warmupText);
+    int warmup = 10;
+    ASSERT_TRUE(
+        ParseEnvIntStrict(iterationsText, iterations) &&
+        (warmupText == nullptr || ParseEnvIntStrict(warmupText, warmup)))
+        << "invalid CHER2K_PERF_ITERATIONS/CHER2K_PERF_WARMUP: non-numeric or out-of-int values are rejected";
     float averageUs = 0.0f;
     EXPECT_EQ(
         aclblasCher2k_npu_benchmark(
