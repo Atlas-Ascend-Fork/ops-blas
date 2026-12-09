@@ -12,12 +12,29 @@
 
 #include <cstdint>
 
-#include "acl/acl_rt.h"
+#include "acl/acl.h"
 #include "ssyrkx_tiling_data.h"
 
 aclError ssyrkx_gemm_launch(
-    uint32_t blockDim, void* stream, uint8_t* a, uint8_t* b, uint8_t* temp, const SsyrkxGemmTilingData& tiling,
-    bool isTrans);
+    uint32_t blockDim, void* stream, uint8_t* b, uint8_t* a, uint8_t* temp,
+    const SsyrkxGemmTilingData& tiling, bool isTrans);
+
+aclError ssyrkx_transpose_ab_launch(
+    uint32_t blockDim, void* stream, uint8_t* a, uint8_t* b, uint8_t* aT, uint8_t* bT,
+    uint8_t* flags, const SsyrkxTransposeTilingData& tiling);
 
 aclError ssyrkx_combine_launch(
-    uint32_t blockDim, void* stream, uint8_t* temp, uint8_t* c, const SsyrkxCombineTilingData& tiling);
+    uint32_t blockDim, void* stream, uint8_t* a, uint8_t* b, uint8_t* temp, uint8_t* c,
+    uint8_t* flags, const SsyrkxCombineTilingData& tiling);
+
+aclError ssyrkx_direct_launch(
+    uint32_t blockDim, void* stream, uint8_t* a, uint8_t* b, uint8_t* c,
+    const SsyrkxDirectTilingData& tiling, bool isTrans);
+
+aclError ssyrkx_thin_k_launch(
+    uint32_t blockDim, void* stream, uint8_t* a, uint8_t* b, uint8_t* c,
+    const SsyrkxDirectTilingData& tiling, bool isTrans);
+
+aclError ssyrkx_mix_launch(
+    uint32_t unitNum, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* workspace,
+    const SsyrkxMixTilingData& tiling, uint64_t syncAddress);

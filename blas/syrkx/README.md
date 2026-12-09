@@ -34,7 +34,7 @@ C = alpha * op(A) * op(B)^T + beta * C
 
 - Ascend 950PR / Ascend 950DT：支持（arch35）
 - Atlas A3 训练系列产品 / Atlas A3 推理系列产品：支持（arch22）
-- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持（arch22，性能基线 Atlas 800T A2 / 910B3）
+- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：支持（arch22）
 
 #### 函数原型
 
@@ -79,12 +79,13 @@ aclblasStatus_t aclblasSsyrkx(
 - k >= 0
 - uplo 为 ACLBLAS_UPPER 或 ACLBLAS_LOWER
 - trans 为 ACLBLAS_OP_N、ACLBLAS_OP_T 或 ACLBLAS_OP_C（实数域 OP_C 等价于 OP_T）
-- handle 有效时，uplo 或 trans 为上述合法枚举范围之外的值，返回 ACLBLAS_STATUS_INVALID_ENUM（枚举校验先于 n/k 非负校验：n<0 或 k<0 且枚举非法时同样返回 INVALID_ENUM，与任务书 §2.5 的校验顺序一致）。该口径在 arch22 与 arch35 上已统一，但与同族 arch22 aclblasSsyrk（历史实现返回 ACLBLAS_STATUS_INVALID_VALUE）不同，属有意差异；cuBLAS 对非法 uplo/trans 返回 CUBLAS_STATUS_INVALID_VALUE，同样与此处不同。
+- handle 为 nullptr 时返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`
+- handle 有效时，`uplo` 或 `trans` 为上述合法枚举范围之外的值，返回 `ACLBLAS_STATUS_INVALID_ENUM`（枚举校验先于 `n`/`k` 非负校验：`n < 0` 或 `k < 0` 且枚举非法时同样返回 `INVALID_ENUM`）。该口径在 arch22 与 arch35 上已统一，其余结构参数（`n < 0`、`k < 0`、`lda`/`ldb`/`ldc` 越界、空指针等）返回 `ACLBLAS_STATUS_INVALID_VALUE`。
 - alpha 不可为 nullptr
 - beta 不可为 nullptr
-- A 在 n > 0 且 k > 0 时不可为 nullptr
-- B 在 n > 0 且 k > 0 时不可为 nullptr
-- C 在 n > 0 时不可为 nullptr。该校验为有意严于 cuBLAS 的差异：cuBLAS 仅在 beta != 0 时将 C 为 nullptr 视为错误，本实现为保证错误码口径一致，n > 0 时一律要求非空。差异根因是两代实现都必须持有可写的 C 基址：arch35 对 C 存在无条件读取（beta = 0 时非 uplo 段仍按 C_old 恒等回写，见下方边界情况说明），arch22 的 combine 阶段按列写回 uplo 三角；放行 C == nullptr 会触发空指针访问。同族 herkx 实现在 beta = 0 且 C == nullptr 时直接成功返回（cuBLAS 口径），两入口的该维度差异为各自文档化的有意口径（另见 herkx README）
+- A 在 n > 0 且 k > 0 且 alpha != 0 时不可为 nullptr（arch22 上 k == 0 或 alpha == 0 时不引用 A/B，允许为 nullptr）
+- B 在 n > 0 且 k > 0 且 alpha != 0 时不可为 nullptr（arch22 上 k == 0 或 alpha == 0 时不引用 A/B，允许为 nullptr）
+- C 在 n > 0 时不可为 nullptr。该校验为有意严于 cuBLAS 的差异：cuBLAS 仅在 beta != 0 时将 C 为 nullptr 视为错误，本实现为保证错误码口径一致，n > 0 时一律要求非空。差异根因是两代实现都必须持有可写的 C 基址：arch35 对 C 存在无条件读取（beta = 0 时非 uplo 段仍按 C_old 恒等回写，见下方边界情况说明），arch22 按列/分块写回 uplo 三角；放行 C == nullptr 会触发空指针访问；同族 herkx 实现在 beta = 0 且 C == nullptr 时直接成功返回（cuBLAS 口径），两入口的该维度差异为各自文档化的有意口径（另见 herkx README）
 - trans = ACLBLAS_OP_N 时：lda >= max(1, n)，ldb >= max(1, n)
 - trans = ACLBLAS_OP_T 或 ACLBLAS_OP_C 时：lda >= max(1, k)，ldb >= max(1, k)
 - ldc >= max(1, n)
@@ -94,24 +95,27 @@ aclblasStatus_t aclblasSsyrkx(
 边界情况处理：
 
 - n = 0 时为合法 no-op：参数校验（含 alpha/beta 非空、前导维等）仍会执行，校验通过后不启动任何计算，直接返回 ACLBLAS_STATUS_SUCCESS
-- beta = 0 时 C 的取值无需有效（cuBLAS 契约 "If beta == 0 then C does not have to be a valid input"）：uplo 指定三角不读取 C 旧值做缩放、直接写为新值（含全零），其结果不依赖 C 旧值，C 旧值中的 NaN/Inf 不进入 uplo 三角的结果；但 C 指针仍须有效（n > 0 时非空校验不变）。arch35 实现上 C 仍被读取——对角跨越 64×64 块的非 uplo 段按 C_old 原值恒等回写（语义上不修改，该段的 NaN/Inf 原位保留、不扩散到 uplo 三角）；arch22 实现按列写回，beta = 0 时不读取被更新三角的 C 旧值，非 uplo 段与 ldc padding 列不做任何访问
+- beta = 0 时 C 的取值无需有效（cuBLAS 契约 "If beta == 0 then C does not have to be a valid input"）：uplo 指定三角不读取 C 旧值做缩放、直接写为新值（含全零），其结果不依赖 C 旧值，C 旧值中的 NaN/Inf 不进入 uplo 三角的结果；但 C 指针仍须有效（n > 0 时非空校验不变）。arch35 实现上 C 仍被读取——对角跨越 64×64 块的非 uplo 段按 C_old 原值恒等回写（语义上不修改，该段的 NaN/Inf 原位保留、不扩散到 uplo 三角）；arch22 各路径在 beta = 0 时均不读取被更新三角的 C 旧值，非 uplo 段与 ldc padding 列不做任何访问
 
-workspace 说明（arch35）：
+workspace 说明：
 
-- arch35 实现在启动矩阵乘（alpha ≠ 0 且 k ≠ 0）时需 n * align(n, 8) * 4 字节（再向上 32 字节对齐）库工作区暂存 op(B)·op(A)^T 中间结果（约为 4·n²，n 非 8 的倍数时略大）；alpha = 0 或 k = 0 的纯缩放路径不申请该工作区。任一情况超出 ACLBLAS_MAX_WORKSPACE_SIZE（2 GiB）时返回 ACLBLAS_STATUS_ALLOC_FAILED
-
-workspace 说明（arch22）：
-
-- arch22 实现在 alpha ≠ 0 且 k ≠ 0 时使用 temp 中转：temp 为 n×n 列主序，行跨度 tempLd = align(n, 128)，占用 tempLd * n * 4 字节并向上按 512 字节对齐（n ≤ 8192 时不超过 256 MiB；n = 10007 时约 386 MiB）；alpha = 0 或 k = 0 的纯缩放路径不申请该工作区，超出 ACLBLAS_MAX_WORKSPACE_SIZE（2 GiB）时返回 ACLBLAS_STATUS_ALLOC_FAILED
-- arch22 实现方式：AIC 用 AscendC::Matmul 只计算与 uplo 三角相交的 128×128 tile 得到 temp（A、B 分别使用各自的 lda/ldb 与转置标志），AIV 按列分核完成 C = alpha * temp + beta * C；beta = 0 时不读取 C 旧值，非 uplo 三角与 ldc padding 列不被读写
+- **arch35**：启动矩阵乘（`alpha != 0` 且 `k != 0`）时需 `n * align(n, 8) * 4` 字节（再向上 32 字节对齐）库工作区暂存 `op(B)·op(A)^T` 中间结果；`alpha = 0` 或 `k = 0` 的纯缩放路径不申请该工作区。
+- **arch22（Atlas A2 / A3）**：按规模自动分流五条执行路径，工作区随路径按需申请并通过溢出检查后受 `ACLBLAS_MAX_WORKSPACE_SIZE`（2 GiB）约束：
+  1. **纯缩放 / 无计算路径**（`n == 0`、`k == 0` 或 `alpha == 0`）：零工作区（`beta == 1` 直接返回 no-op；否则单 AIV kernel 就地缩放 `uplo` 三角）。
+  2. **小规模直算 AIV 路径**（`n <= 128, 1 <= k <= 64`）：零工作区，纯 AIV 单 kernel 直接累加并按列写入 `uplo` 三角。
+  3. **中等规模极薄 K 纯 AIV 路径**（`128 < n <= 2304, 1 <= k <= 6, alpha == 1, beta == 1`）：零工作区，全量 `A` 一次驻留 UB，5 槽 4-ahead 流水线 + Level-0 `Axpy` 与对角块 `Brcb+Mul+Add+Select` 单 kernel 直算。
+  4. **中等规模薄 K 融合 MIX 路径**（`128 < n <= 2304, 1 <= k <= 128, lda/ldb <= 65535`，不走路径 3 的情形）：单 kernel AIC+AIV 1:2 融合执行（`k <= 64` 双缓冲直算、`64 < k <= 128` 4-K 槽 + 双缓冲 `B1` 预取）；每个 AIC/AIV 单元仅需 3 槽环状工作区（单槽步长 `<= 1152` float，总计约 `15~18 MB`；`trans = T/C` 额外申请 `2 * abLd * k * 4` 字节用于 Phase-0 核内转置与 `flag` 槽位），使用硬件 `CrossCoreSetFlag` / `CrossCoreWaitFlag` 同步。
+  5. **大规模多核 Cube+AIV 路径**（`n > 2304` 或 `k > 128`）：三角分块 AIC `Matmul`（HF32 禁用，精确 FP32 累加）输出至 `n * align(n, 16) * 4` 字节工作区，再由 AIV `combine` kernel 完成 `alpha/beta` 线性融合、非 `uplo` 保护与极端幅度扩展指数回退；当 `trans = T/C && n > 2304 && k <= 64 && (k % 8 != 0)` 时先运行独立 AIV `transpose_ab` kernel 规避窄 `k` 非对齐 DMA 退化。
+- 任一情况超出 `ACLBLAS_MAX_WORKSPACE_SIZE`（2 GiB）时返回 `ACLBLAS_STATUS_ALLOC_FAILED`。
 
 #### 精度验证
 
-采用 `MIXED_TOLERANCE` 混合容差策略（对齐[生态算子开源精度标准](https://gitcode.com/cann/opbase/blob/master/docs/zh/ops_precision_standard/mixed_tolerance_standard.md) §2.1）：
+采用 `MIXED_TOLERANCE` 混合容差策略（对齐[生态算子开源精度标准](https://gitcode.com/cann/opbase/blob/master/docs/zh/ops_precision_standard/mixed_tolerance_standard.md)）：
 
-| 数据类型 | rtol | atol | required_matched_ratio | max_abs_error_limit |
-|----------|------|------|----------------------|-------------------|
-| FLOAT32 | 2^-13 (1.22e-4) | 2^-13 (1.22e-4) | 0.99 | 1e-2 或 32·ULP |
+| 架构 | 数据类型 | rtol | atol | required_matched_ratio | max_abs_error_limit | 非 uplo / padding 校验 |
+|------|----------|------|------|----------------------|-------------------|------------------------|
+| arch22（Atlas A2/A3） | FLOAT32 | 2^-13 (1.22e-4) | 2^-13 (1.22e-4) | 0.99 | max(1e-2, 32·ULP) | 逐位精确不变（memcmp == 0） |
+| arch35（Ascend 950） | FLOAT32 | 2^-10 (9.77e-4) | 2^-16 (1.53e-5) | 0.99 | max(1e-2, 32·ULP) | 逐位精确不变 |
 
 其中，ULP（Unit in the Last Place，末位单位）表示给定浮点数与相邻可表示值之间的间距。
 `max_abs_error_limit` 按输出元素逐个计算：第`i`个元素的误差上限为

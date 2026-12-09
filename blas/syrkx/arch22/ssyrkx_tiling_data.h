@@ -12,13 +12,16 @@
 
 #include <cstdint>
 
-constexpr uint32_t SYRKX_UPLO_UPPER = 121;
-constexpr uint32_t SYRKX_UPLO_LOWER = 122;
+constexpr uint32_t SSYRKX_UPLO_UPPER = 121U;
+constexpr uint32_t SSYRKX_UPLO_LOWER = 122U;
 
-constexpr uint32_t SYRKX_TILE_M = 128;
-constexpr uint32_t SYRKX_TILE_N = 128;
-constexpr uint32_t SYRKX_SINGLE_K = 8192;
-constexpr uint32_t SYRKX_TEMP_ALIGN = 128;
+constexpr uint32_t SSYRKX_TILE_M = 128U;
+constexpr uint32_t SSYRKX_TILE_N = 128U;
+constexpr uint32_t SSYRKX_MIX_TILE_M = 64U;
+constexpr uint32_t SSYRKX_MIX_TILE_N = 256U;
+constexpr uint32_t SSYRKX_BASE_K = 64U;
+constexpr uint32_t SSYRKX_SINGLE_K = 8192U;
+constexpr uint32_t SSYRKX_TEMP_ALIGN = 128U;
 
 struct SsyrkxGemmTilingData {
     uint32_t n;
@@ -34,12 +37,64 @@ struct SsyrkxGemmTilingData {
     uint32_t nBlocks;
 };
 
+struct SsyrkxTransposeTilingData {
+    uint32_t n;
+    uint32_t k;
+    uint32_t lda;
+    uint32_t ldb;
+    uint32_t dstLd;
+    uint32_t rowTile;
+};
+
 struct SsyrkxCombineTilingData {
     uint32_t n;
+    uint32_t k;
+    uint32_t lda;
+    uint32_t ldb;
     uint32_t ldc;
     uint32_t tempLd;
     uint32_t uploMode;
+    uint32_t isTrans;
     uint32_t hasTemp;
+    uint32_t flagCount;
     float alpha;
     float beta;
+    float safeTempThresh;
+};
+
+struct SsyrkxDirectTilingData {
+    uint32_t n;
+    uint32_t k;
+    uint32_t lda;
+    uint32_t ldb;
+    uint32_t ldc;
+    uint32_t uploMode;
+    uint32_t rowTile;
+    uint32_t colBand;
+    float alpha;
+    float beta;
+    float safeAccThresh;
+    float safeCThresh;
+};
+
+struct SsyrkxMixTilingData {
+    uint32_t n;
+    uint32_t k;
+    uint32_t lda;
+    uint32_t ldb;
+    uint32_t ldc;
+    uint32_t abLd;
+    uint32_t uploMode;
+    uint32_t isTrans;
+    uint32_t bandW;
+    uint32_t slotsPerUnit;
+    uint32_t unitNum;
+    uint32_t rowTile;
+    uint64_t aTOff;
+    uint64_t bTOff;
+    uint64_t flagOff;
+    float alpha;
+    float beta;
+    float safeAccThresh;
+    float safeCThresh;
 };
