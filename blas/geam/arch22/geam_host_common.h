@@ -14,16 +14,35 @@
 #include <string>
 #include "acl/acl_rt.h"
 #include "cann_ops_blas_common.h"
+#include "common/helper/host_utils.h"
 #include "op_common/log/log.h"
 
-inline bool IsGeamScalarZero(const float* p)
-{
-    return (p == nullptr) || (*p == 0.0F);
-}
+inline bool IsGeamScalarZero(float value) { return value == 0.0F; }
 
-inline bool IsGeamScalarZero(const aclblasComplex* p)
+inline bool IsGeamScalarZero(const aclblasComplex& value) { return value.real == 0.0F && value.imag == 0.0F; }
+
+// issue #1810: alpha/beta may point to device memory (callers migrated from contracts
+// that allow device scalars). Probe the pointer location once and resolve host copies
+// before any dereference; the values then feed validation and tiling fill.
+template <class T>
+inline aclblasStatus_t ResolveGeamScalars(
+    const std::string& opName, aclrtStream stream, const T* alpha, const T* beta, T& alphaValue, T& betaValue)
 {
-    return (p == nullptr) || (p->real == 0.0F && p->imag == 0.0F);
+    if (alpha == nullptr || beta == nullptr) {
+        OP_LOGE(opName, "alpha or beta pointer is nullptr");
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    const aclblasStatus_t alphaStatus = ReadScalarFromHostOrDevice(alpha, stream, alphaValue);
+    if (alphaStatus != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(opName, "read alpha failed, status=%d", static_cast<int>(alphaStatus));
+        return alphaStatus;
+    }
+    const aclblasStatus_t betaStatus = ReadScalarFromHostOrDevice(beta, stream, betaValue);
+    if (betaStatus != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(opName, "read beta failed, status=%d", static_cast<int>(betaStatus));
+        return betaStatus;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 inline aclblasStatus_t ValidateGeamTranspose(
@@ -63,17 +82,18 @@ inline aclblasStatus_t ValidateGeamLd(
 
 template <class T>
 inline aclblasStatus_t ValidateGeamPointers(
-    const T* alpha, const T* a, const T* beta, const T* b, T* c, const std::string& opName)
+    const T* alpha, const T* a, const T* beta, const T* b, T* c, const std::string& opName, const T& alphaValue,
+    const T& betaValue)
 {
     if (alpha == nullptr || beta == nullptr || c == nullptr) {
         OP_LOGE(opName, "alpha/beta/C pointer is nullptr");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (!IsGeamScalarZero(alpha) && a == nullptr) {
+    if (!IsGeamScalarZero(alphaValue) && a == nullptr) {
         OP_LOGE(opName, "A pointer is nullptr when alpha != 0");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (!IsGeamScalarZero(beta) && b == nullptr) {
+    if (!IsGeamScalarZero(betaValue) && b == nullptr) {
         OP_LOGE(opName, "B pointer is nullptr when beta != 0");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
@@ -99,7 +119,7 @@ inline aclblasStatus_t ValidateGeamInplace(
 template <class T>
 inline aclblasStatus_t ValidateGeamParams(
     const std::string& opName, aclblasOperation_t transa, aclblasOperation_t transb, int m, int n, const T* alpha,
-    const T* a, int lda, const T* beta, const T* b, int ldb, T* c, int ldc)
+    const T& alphaValue, const T* a, int lda, const T* beta, const T& betaValue, const T* b, int ldb, T* c, int ldc)
 {
     aclblasStatus_t status = ValidateGeamTranspose(transa, transb, opName);
     if (status != ACLBLAS_STATUS_SUCCESS) {
@@ -109,7 +129,7 @@ inline aclblasStatus_t ValidateGeamParams(
         OP_LOGE(opName, "m=%d and n=%d must be >= 0", m, n);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    status = ValidateGeamPointers<T>(alpha, a, beta, b, c, opName);
+    status = ValidateGeamPointers<T>(alpha, a, beta, b, c, opName, alphaValue, betaValue);
     if (status != ACLBLAS_STATUS_SUCCESS) {
         return status;
     }
@@ -149,8 +169,9 @@ inline aclblasStatus_t InitGeamCoreTiling(
 template <class T>
 inline aclblasStatus_t PrepareGeamHost(
     const std::string& opName, aclblasHandle_t handle, aclblasOperation_t transa, aclblasOperation_t transb, int m,
-    int n, const T* alpha, const T* a, int lda, const T* beta, const T* b, int ldb, T* c, int ldc, uint32_t& uN,
-    uint32_t& usedCoreNum, uint32_t& perCoreN, uint32_t& remainder, bool& earlyReturn)
+    int n, const T* alpha, const T& alphaValue, const T* a, int lda, const T* beta, const T& betaValue, const T* b,
+    int ldb, T* c, int ldc, uint32_t& uN, uint32_t& usedCoreNum, uint32_t& perCoreN, uint32_t& remainder,
+    bool& earlyReturn)
 {
     earlyReturn = false;
     if (handle == nullptr) {
@@ -158,7 +179,7 @@ inline aclblasStatus_t PrepareGeamHost(
         return ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
     }
     const aclblasStatus_t status =
-        ValidateGeamParams(opName, transa, transb, m, n, alpha, a, lda, beta, b, ldb, c, ldc);
+        ValidateGeamParams(opName, transa, transb, m, n, alpha, alphaValue, a, lda, beta, betaValue, b, ldb, c, ldc);
     if (status != ACLBLAS_STATUS_SUCCESS || m == 0 || n == 0) {
         earlyReturn = true;
         return status;
@@ -172,14 +193,25 @@ inline aclblasStatus_t ExecuteGeamHost(
     int n, const T* alpha, const T* A, int lda, const T* beta, const T* B, int ldb, T* C, int ldc, FillFn fillFn,
     LaunchFn launchFn)
 {
+    if (handle == nullptr) {
+        OP_LOGE(opName, "handle is nullptr");
+        return ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
+    }
+    // issue #1810: resolve scalars before any validation dereference.
+    T alphaValue{};
+    T betaValue{};
+    const aclblasStatus_t scalarStatus = ResolveGeamScalars(opName, handle->stream, alpha, beta, alphaValue, betaValue);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
     uint32_t uN = 0U;
     uint32_t usedCoreNum = 0U;
     uint32_t perCoreN = 0U;
     uint32_t remainder = 0U;
     bool earlyReturn = false;
     const aclblasStatus_t prepSt = PrepareGeamHost(
-        opName, handle, transa, transb, m, n, alpha, A, lda, beta, B, ldb, C, ldc, uN, usedCoreNum, perCoreN,
-        remainder, earlyReturn);
+        opName, handle, transa, transb, m, n, alpha, alphaValue, A, lda, beta, betaValue, B, ldb, C, ldc, uN,
+        usedCoreNum, perCoreN, remainder, earlyReturn);
     if (prepSt != ACLBLAS_STATUS_SUCCESS || earlyReturn) {
         return prepSt;
     }
@@ -195,7 +227,7 @@ inline aclblasStatus_t ExecuteGeamHost(
     tiling.usedCoreNum = usedCoreNum;
     tiling.perCoreN = perCoreN;
     tiling.remainder = remainder;
-    fillFn(tiling);
+    fillFn(tiling, alphaValue, betaValue);
 
     uint8_t* gmC = reinterpret_cast<uint8_t*>(C);
     uint8_t* gmA = (A != nullptr) ? reinterpret_cast<uint8_t*>(const_cast<T*>(A)) : gmC;

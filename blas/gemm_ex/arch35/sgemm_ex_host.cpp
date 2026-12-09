@@ -231,8 +231,21 @@ static aclblasStatus_t LaunchSgemmExKernel(
     const float* alpha, const float* A, int lda, const float* B, int ldb, const float* beta, float* C, int ldc)
 {
     auto* h = reinterpret_cast<_aclblas_handle*>(handle);
-    float alphaVal = *alpha;
-    float betaVal = *beta;
+    // issue #1810: alpha/beta may point to device memory (callers migrated from
+    // contracts that allow device scalars); probe the pointer location and resolve
+    // host copies instead of dereferencing a possibly device address.
+    float alphaVal = 0.0f;
+    float betaVal = 0.0f;
+    aclblasStatus_t scalarStatus = ReadScalarFromHostOrDevice(alpha, h->stream, alphaVal);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasSgemmEx", "read alpha failed, status=%d", static_cast<int>(scalarStatus));
+        return scalarStatus;
+    }
+    scalarStatus = ReadScalarFromHostOrDevice(beta, h->stream, betaVal);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasSgemmEx", "read beta failed, status=%d", static_cast<int>(scalarStatus));
+        return scalarStatus;
+    }
 
     aclblasStatus_t edgeStatus;
     if (HandleSgemmExEdgeCases(k, alphaVal, betaVal, C, m, ldc, n, edgeStatus)) {

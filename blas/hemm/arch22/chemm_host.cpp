@@ -18,6 +18,7 @@
 
 #include "acl/acl.h"
 #include "common/helper/aclblas_handle_internal.h"
+#include "common/helper/host_utils.h"
 #include "cann_ops_blas.h"
 #include "chemm_kernel.h"
 #include "log/log.h"
@@ -510,13 +511,26 @@ extern "C" aclblasStatus_t aclblasChemm(
         return status;
     }
 
-    const aclblasComplex alphaHost = *alpha;
-    const aclblasComplex betaHost = *beta;
+    auto* internalHandle = static_cast<_aclblas_handle*>(handle);
+    // issue #1810: alpha/beta may point to device memory (callers migrated from
+    // contracts that allow device scalars). Probe the pointer location and resolve
+    // host copies instead of dereferencing a possibly device address.
+    aclblasComplex alphaHost{};
+    aclblasComplex betaHost{};
+    status = ReadScalarFromHostOrDevice(alpha, internalHandle->stream, alphaHost);
+    if (status != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasChemm", "read alpha failed, status=%d", static_cast<int>(status));
+        return status;
+    }
+    status = ReadScalarFromHostOrDevice(beta, internalHandle->stream, betaHost);
+    if (status != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasChemm", "read beta failed, status=%d", static_cast<int>(status));
+        return status;
+    }
     if (IsIdentityChemm(alphaHost, betaHost)) {
         return ACLBLAS_STATUS_SUCCESS;
     }
 
-    auto* internalHandle = static_cast<_aclblas_handle*>(handle);
     const int64_t dimA = side == ACLBLAS_SIDE_LEFT ? m : n;
     const bool simple = IsSimpleChemm(alphaHost, betaHost);
     if (!simple && dimA > CHEMM_MICRO_TILE) {

@@ -34,11 +34,11 @@ aclblasStatus_t aclblasSgeam(
 {
     return ExecuteGeamHost<float, SgeamTilingData>(
         OP_TAG, handle, transa, transb, m, n, alpha, A, lda, beta, B, ldb, C, ldc,
-        [alpha, beta](SgeamTilingData& tiling) {
-            tiling.alpha = *alpha;
-            tiling.alphaIsZero = (*alpha == 0.0F) ? 1U : 0U;
-            tiling.beta = *beta;
-            tiling.betaIsZero = (*beta == 0.0F) ? 1U : 0U;
+        [](SgeamTilingData& tiling, const float& alphaValue, const float& betaValue) {
+            tiling.alpha = alphaValue;
+            tiling.alphaIsZero = (alphaValue == 0.0F) ? 1U : 0U;
+            tiling.beta = betaValue;
+            tiling.betaIsZero = (betaValue == 0.0F) ? 1U : 0U;
         },
         sgeam_kernel_do);
 }

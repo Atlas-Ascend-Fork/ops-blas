@@ -30,18 +30,18 @@ constexpr const char* OP_TAG = "aclblasCgeam";
 
 aclblasStatus_t aclblasCgeam(
     aclblasHandle_t handle, aclblasOperation_t transa, aclblasOperation_t transb, int m, int n,
-    const aclblasComplex* alpha, const aclblasComplex* A, int lda, const aclblasComplex* beta,
-    const aclblasComplex* B, int ldb, aclblasComplex* C, int ldc)
+    const aclblasComplex* alpha, const aclblasComplex* A, int lda, const aclblasComplex* beta, const aclblasComplex* B,
+    int ldb, aclblasComplex* C, int ldc)
 {
     return ExecuteGeamHost<aclblasComplex, CgeamTilingData>(
         OP_TAG, handle, transa, transb, m, n, alpha, A, lda, beta, B, ldb, C, ldc,
-        [alpha, beta](CgeamTilingData& tiling) {
-            tiling.alphaR = alpha->real;
-            tiling.alphaI = alpha->imag;
-            tiling.alphaIsZero = IsGeamScalarZero(alpha) ? 1U : 0U;
-            tiling.betaR = beta->real;
-            tiling.betaI = beta->imag;
-            tiling.betaIsZero = IsGeamScalarZero(beta) ? 1U : 0U;
+        [](CgeamTilingData& tiling, const aclblasComplex& alphaValue, const aclblasComplex& betaValue) {
+            tiling.alphaR = alphaValue.real;
+            tiling.alphaI = alphaValue.imag;
+            tiling.alphaIsZero = IsGeamScalarZero(alphaValue) ? 1U : 0U;
+            tiling.betaR = betaValue.real;
+            tiling.betaI = betaValue.imag;
+            tiling.betaIsZero = IsGeamScalarZero(betaValue) ? 1U : 0U;
         },
         cgeam_kernel_do);
 }

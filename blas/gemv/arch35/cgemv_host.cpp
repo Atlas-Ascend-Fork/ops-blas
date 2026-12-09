@@ -81,7 +81,8 @@ aclblasStatus_t ValidateCgemvShape(aclblasOperation_t trans, int m, int n, int l
 
 aclblasStatus_t ValidateCgemvParams(
     aclblasOperation_t trans, int m, int n, int lda, int incx, int incy, const aclblasComplex* alpha,
-    const aclblasComplex* beta, const aclblasComplex* a, const aclblasComplex* x, const aclblasComplex* y)
+    const aclblasComplex& alphaValue, const aclblasComplex* beta, const aclblasComplex& betaValue,
+    const aclblasComplex* a, const aclblasComplex* x, const aclblasComplex* y)
 {
     aclblasStatus_t status = ValidateCgemvShape(trans, m, n, lda, incx, incy);
     if (status != ACLBLAS_STATUS_SUCCESS) {
@@ -98,7 +99,7 @@ aclblasStatus_t ValidateCgemvParams(
 
     if (m > 0 && n > 0) {
         // A and x are only read when alpha != (0,0)
-        if (!IsComplexZero(*alpha)) {
+        if (!IsComplexZero(alphaValue)) {
             if (a == nullptr) {
                 OP_LOGE("aclblasCgemv", "a must not be nullptr");
                 return ACLBLAS_STATUS_INVALID_VALUE;
@@ -109,7 +110,7 @@ aclblasStatus_t ValidateCgemvParams(
             }
         }
         // y is written back unless alpha == (0,0) and beta == (1,0) (quick return)
-        if (!(IsComplexZero(*alpha) && IsComplexOne(*beta))) {
+        if (!(IsComplexZero(alphaValue) && IsComplexOne(betaValue))) {
             if (y == nullptr) {
                 OP_LOGE("aclblasCgemv", "y must not be nullptr");
                 return ACLBLAS_STATUS_INVALID_VALUE;
@@ -144,8 +145,8 @@ inline uint32_t CalcSegShift(uint32_t m, uint32_t chunkLen)
 }
 
 CgemvTilingData MakeCgemvTiling(
-    aclblasOperation_t trans, int m, int n, int lda, int incx, int incy, const aclblasComplex* alpha,
-    const aclblasComplex* beta)
+    aclblasOperation_t trans, int m, int n, int lda, int incx, int incy, const aclblasComplex& alpha,
+    const aclblasComplex& beta)
 {
     bool isTransN = (trans == ACLBLAS_OP_N);
     CgemvTilingData tiling{};
@@ -153,12 +154,12 @@ CgemvTilingData MakeCgemvTiling(
     tiling.n = static_cast<uint32_t>(n);
     tiling.lda = static_cast<uint32_t>(lda);
     tiling.trans = isTransN ? 0U : ((trans == ACLBLAS_OP_T) ? 1U : 2U);
-    tiling.alphaIsZero = IsComplexZero(*alpha) ? 1U : 0U;
-    tiling.betaIsZero = IsComplexZero(*beta) ? 1U : 0U;
-    tiling.alphaR = alpha->real;
-    tiling.alphaI = alpha->imag;
-    tiling.betaR = beta->real;
-    tiling.betaI = beta->imag;
+    tiling.alphaIsZero = IsComplexZero(alpha) ? 1U : 0U;
+    tiling.betaIsZero = IsComplexZero(beta) ? 1U : 0U;
+    tiling.alphaR = alpha.real;
+    tiling.alphaI = alpha.imag;
+    tiling.betaR = beta.real;
+    tiling.betaI = beta.imag;
     tiling.incx = static_cast<int64_t>(incx);
     tiling.incy = static_cast<int64_t>(incy);
     return tiling;
@@ -177,7 +178,7 @@ uint32_t ConfigureCgemvGeneric(uint32_t outDim, uint32_t aivCoreNum, CgemvTiling
 }
 
 bool CanUseCgemvSlab(
-    bool isTransN, int m, int n, int lda, int incx, int incy, const aclblasComplex* alpha, const aclblasComplex* beta)
+    bool isTransN, int m, int n, int lda, int incx, int incy, const aclblasComplex& alpha, const aclblasComplex& beta)
 {
     uint32_t rowsDim = static_cast<uint32_t>(m);
     uint32_t outDim = isTransN ? static_cast<uint32_t>(m) : static_cast<uint32_t>(n);
@@ -187,7 +188,7 @@ bool CanUseCgemvSlab(
     // the performance suite. General BLAS parameters retain Netlib order.
     // Small products also stay generic so every component multiplication
     // crosses the explicit binary32 rounding boundary.
-    bool slabOk = (incx == 1) && (incy == 1) && IsComplexOne(*alpha) && IsComplexZero(*beta) &&
+    bool slabOk = (incx == 1) && (incy == 1) && IsComplexOne(alpha) && IsComplexZero(beta) &&
                   (m >= static_cast<int>(CGEMV_SLAB_MIN_DIM)) && (n >= static_cast<int>(CGEMV_SLAB_MIN_DIM)) &&
                   (static_cast<size_t>(lda) * static_cast<size_t>(n) <= 0xFFFFFFFFULL);
     if (!isTransN && (outDim < CGEMV_T_SLAB_MIN_OUTPUTS || rowsDim > CGEMV_T_SLAB_MAX_ROWS)) {
@@ -287,16 +288,40 @@ aclblasStatus_t aclblasCgemv(
         return ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
     }
 
-    aclblasStatus_t st = ValidateCgemvParams(trans, m, n, lda, incx, incy, alpha, beta, A, x, y);
-    if (st != ACLBLAS_STATUS_SUCCESS) {
-        return st;
+    // issue #1810: alpha/beta may point to device memory (callers migrated from contracts
+    // that allow device scalars). Probe the pointer location and resolve host copies
+    // before any dereference; validation and tiling then consume the resolved values.
+    if (alpha == nullptr) {
+        OP_LOGE("aclblasCgemv", "alpha must not be nullptr");
+        return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    // Quick return: empty matrix
+    if (beta == nullptr) {
+        OP_LOGE("aclblasCgemv", "beta must not be nullptr");
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    // Quick return: empty matrix (checked before the scalar device read so empty
+    // calls pay no extra D2H synchronization)
     if (m == 0 || n == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
+    aclblasComplex alphaValue{};
+    aclblasComplex betaValue{};
+    aclblasStatus_t st = ReadScalarFromHostOrDevice(alpha, handle->stream, alphaValue);
+    if (st != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasCgemv", "read alpha failed, status=%d", static_cast<int>(st));
+        return st;
+    }
+    st = ReadScalarFromHostOrDevice(beta, handle->stream, betaValue);
+    if (st != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasCgemv", "read beta failed, status=%d", static_cast<int>(st));
+        return st;
+    }
+    st = ValidateCgemvParams(trans, m, n, lda, incx, incy, alpha, alphaValue, beta, betaValue, A, x, y);
+    if (st != ACLBLAS_STATUS_SUCCESS) {
+        return st;
+    }
     // Quick return: alpha == (0,0) and beta == (1,0) -> y untouched
-    if (IsComplexZero(*alpha) && IsComplexOne(*beta)) {
+    if (IsComplexZero(alphaValue) && IsComplexOne(betaValue)) {
         return ACLBLAS_STATUS_SUCCESS;
     }
     uint32_t aivCoreNum = GetAivCoreCount();
@@ -307,10 +332,10 @@ aclblasStatus_t aclblasCgemv(
 
     bool isTransN = (trans == ACLBLAS_OP_N);
     uint32_t outDim = isTransN ? static_cast<uint32_t>(m) : static_cast<uint32_t>(n);
-    CgemvTilingData tiling = MakeCgemvTiling(trans, m, n, lda, incx, incy, alpha, beta);
+    CgemvTilingData tiling = MakeCgemvTiling(trans, m, n, lda, incx, incy, alphaValue, betaValue);
     uint32_t useNumBlocks = 0;
     uint8_t* wsArg = nullptr;
-    if (tiling.alphaIsZero == 0 && CanUseCgemvSlab(isTransN, m, n, lda, incx, incy, alpha, beta)) {
+    if (tiling.alphaIsZero == 0 && CanUseCgemvSlab(isTransN, m, n, lda, incx, incy, alphaValue, betaValue)) {
         useNumBlocks = ConfigureCgemvSlab(handle, isTransN, aivCoreNum, tiling, wsArg);
     }
     if (useNumBlocks == 0) {
