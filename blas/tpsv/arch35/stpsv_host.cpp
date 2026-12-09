@@ -44,6 +44,15 @@ static aclblasStatus_t ValidateTpsvParams(
               OP_LOGE("aclblasStpsv", "invalid diag=%d", static_cast<int>(diag));
               return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(incx != 0, OP_LOGE("aclblasStpsv", "incx must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
+    // issue #1809: the packed AP dimension has its own uint32 arithmetic on the device
+    // (apCount = n*(n+1)/2 and the j*(j+1)/2 packed offsets). Those intermediates stay below
+    // 2^32 only while n(n+1)/2 < 2^31, i.e. n <= 65535 - the same packed limit (with the same
+    // INVALID_VALUE status) the arch22 ctpsv host enforces. Reject larger n up front: the
+    // x-span guard below does not cover the AP dimension, and a wrapped apCount would
+    // understate the AP GM view and corrupt every packed access.
+    CHECK_RET(n <= 65535,
+              OP_LOGE("aclblasStpsv", "n=%d exceeds the packed AP uint32 limit (n*(n+1)/2 must stay < 2^31)", n);
+              return ACLBLAS_STATUS_INVALID_VALUE);
     // The per-element x offset is i * |incx| and the device GM view length is (n-1)*|incx| + 1.
     // Both are computed in uint32 on the device (stpsv_kernel.cpp Init/XOffset). Reject shapes whose
     // span (n-1)*|incx| reaches or exceeds UINT32_MAX: at span == UINT32_MAX the per-element offset
@@ -54,6 +63,8 @@ static aclblasStatus_t ValidateTpsvParams(
     // arch22 stpsv_host.cpp.
     const int64_t absIncx64 = (incx >= 0) ? static_cast<int64_t>(incx) : -static_cast<int64_t>(incx);
     const uint64_t span = static_cast<uint64_t>(n > 0 ? (n - 1) : 0) * static_cast<uint64_t>(absIncx64);
+    // issue #1809: the span guard stays as the second line of defense for the x dimension
+    // (GM view length span+1 and the per-element offsets are uint32 in the kernel).
     CHECK_RET(span < 0xFFFFFFFFULL,
               OP_LOGE("aclblasStpsv", "x index span %llu overflows uint32", (unsigned long long)span);
               return ACLBLAS_STATUS_NOT_SUPPORTED);

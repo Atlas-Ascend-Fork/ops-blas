@@ -60,8 +60,8 @@ public:
 
 private:
     __aicore__ inline uint32_t XOffset(uint32_t idx);
-    __aicore__ inline uint32_t ApIdxDiag(uint32_t row);
-    __aicore__ inline uint32_t ApIdxOffDiag(uint32_t row, uint32_t col);
+    __aicore__ inline uint64_t ApIdxDiag(uint32_t row);
+    __aicore__ inline uint64_t ApIdxOffDiag(uint32_t row, uint32_t col);
     __aicore__ inline void ComputeRow(uint32_t row);
     __aicore__ inline void Accumulate(uint32_t row, uint32_t jBegin, uint32_t jEnd, float& sumReal, float& sumImag);
 
@@ -87,7 +87,7 @@ __aicore__ inline uint32_t CtpsvKernel<UPLO, TRANS, DIAG>::XOffset(uint32_t idx)
 }
 
 template <CtpsvUplo UPLO, CtpsvTrans TRANS, CtpsvDiag DIAG>
-__aicore__ inline uint32_t CtpsvKernel<UPLO, TRANS, DIAG>::ApIdxDiag(uint32_t row)
+__aicore__ inline uint64_t CtpsvKernel<UPLO, TRANS, DIAG>::ApIdxDiag(uint32_t row)
 {
     if constexpr (UPLO == CtpsvUplo::LOWER) {
         return CtpsvPackedLowerIdx(row, row, n);
@@ -97,7 +97,7 @@ __aicore__ inline uint32_t CtpsvKernel<UPLO, TRANS, DIAG>::ApIdxDiag(uint32_t ro
 }
 
 template <CtpsvUplo UPLO, CtpsvTrans TRANS, CtpsvDiag DIAG>
-__aicore__ inline uint32_t CtpsvKernel<UPLO, TRANS, DIAG>::ApIdxOffDiag(uint32_t row, uint32_t col)
+__aicore__ inline uint64_t CtpsvKernel<UPLO, TRANS, DIAG>::ApIdxOffDiag(uint32_t row, uint32_t col)
 {
     if constexpr (UPLO == CtpsvUplo::LOWER) {
         if constexpr (TRANS == CtpsvTrans::NO_TRANS) {
@@ -120,11 +120,17 @@ __aicore__ inline void CtpsvKernel<UPLO, TRANS, DIAG>::Init(CtpsvTilingData tili
     this->n = tiling.n;
     this->incx = tiling.incx;
 
-    uint32_t apCount = n * (n + 1) / 2;
+    // issue #1809: apCount is computed in uint64 (uint32 intermediates of n*(n+1) wrap for
+    // n >= 65537). The host rejects n > 65535 and n >= 128 dispatches to the SIMT kernel, so
+    // this scalar Init only ever sees small n; the 64-bit arithmetic keeps the file safe on
+    // its own. SetGlobalBuffer takes the view length in uint64. Complex64 occupies two
+    // consecutive float32 entries in global memory, so both view lengths carry the 2x factor;
+    // the x view length xCount*2 and the per-element 2*x offsets stay within uint32 because
+    // the host span guard requires 2*(span+1) <= UINT32_MAX (arch22 ctpsv parity).
+    const uint64_t apCount = static_cast<uint64_t>(n) * (static_cast<uint64_t>(n) + 1ULL) / 2ULL;
     uint32_t absIncx = static_cast<uint32_t>(incx >= 0 ? incx : -incx);
     uint32_t xCount = (n > 0) ? (absIncx * (n - 1) + 1) : 0;
-    // Complex64 occupies two consecutive float32 entries in global memory.
-    apGM.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(tiling.ap), apCount * 2U);
+    apGM.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(tiling.ap), 2ULL * apCount);
     xGM.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(tiling.x), xCount * 2U);
 }
 
@@ -133,9 +139,9 @@ __aicore__ inline void CtpsvKernel<UPLO, TRANS, DIAG>::Accumulate(
     uint32_t row, uint32_t jBegin, uint32_t jEnd, float& sumReal, float& sumImag)
 {
     for (uint32_t j = jBegin; j < jEnd; ++j) {
-        uint32_t apIdx = ApIdxOffDiag(row, j);
-        float aReal = apGM.GetValue(2U * apIdx);
-        float aImag = apGM.GetValue(2U * apIdx + 1U);
+        uint64_t apIdx = ApIdxOffDiag(row, j);
+        float aReal = apGM.GetValue(2ULL * apIdx);
+        float aImag = apGM.GetValue(2ULL * apIdx + 1ULL);
         if constexpr (kConj) {
             aImag = -aImag;
         }
@@ -164,9 +170,9 @@ __aicore__ inline void CtpsvKernel<UPLO, TRANS, DIAG>::ComputeRow(uint32_t row)
     }
 
     if constexpr (DIAG == CtpsvDiag::NON_UNIT) {
-        uint32_t dIdx = ApIdxDiag(row);
-        float dReal = apGM.GetValue(2U * dIdx);
-        float dImag = apGM.GetValue(2U * dIdx + 1U);
+        uint64_t dIdx = ApIdxDiag(row);
+        float dReal = apGM.GetValue(2ULL * dIdx);
+        float dImag = apGM.GetValue(2ULL * dIdx + 1ULL);
         if constexpr (kConj) {
             dImag = -dImag;
         }

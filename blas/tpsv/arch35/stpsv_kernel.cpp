@@ -82,10 +82,14 @@ __aicore__ inline void StpsvKernel<UPLO, TRANS, DIAG>::Init(StpsvTilingData tili
     this->n = tiling.n;
     this->incx = tiling.incx;
 
-    uint32_t apCount = n * (n + 1) / 2;
-    // Host ValidateTpsvParams rejects (n-1)*|incx| >= UINT32_MAX before launch, so absIncx*(n-1)+1
-    // and the per-element offsets below cannot wrap in uint32; the host guard is the only line of
-    // defense for the uint32 arithmetic here.
+    // issue #1809: apCount is computed in uint64 (uint32 intermediates of n*(n+1) wrap for
+    // n >= 65537). The host rejects n > 65535 and n >= 128 dispatches to the SIMT kernel, so
+    // this scalar Init only ever sees small n; the 64-bit arithmetic keeps the file safe on
+    // its own. SetGlobalBuffer takes the view length in uint64.
+    const uint64_t apCount = static_cast<uint64_t>(n) * (static_cast<uint64_t>(n) + 1ULL) / 2ULL;
+    // Host ValidateTpsvParams rejects n > 65535 and (n-1)*|incx| >= UINT32_MAX before launch, so
+    // absIncx*(n-1)+1 and the per-element offsets below cannot wrap in uint32; those guards are
+    // the lines of defense for the remaining uint32 arithmetic here.
     uint32_t absIncx = static_cast<uint32_t>(incx >= 0 ? incx : -incx);
     uint32_t xCount = (n > 0) ? (absIncx * (n - 1) + 1) : 0;
     apGM.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(tiling.ap), apCount);

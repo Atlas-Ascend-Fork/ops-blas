@@ -64,10 +64,22 @@ static aclblasStatus_t ValidateCtpsvParams(
               OP_LOGE("aclblasCtpsv", "invalid diag=%d", static_cast<int>(diag));
               return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(incx != 0, OP_LOGE("aclblasCtpsv", "incx must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
+    // issue #1809: the packed AP dimension has its own uint32 arithmetic on the device
+    // (apCount = n*(n+1)/2 and the j*(j+1)/2 packed offsets). Those intermediates stay below
+    // 2^32 only while n(n+1)/2 < 2^31, i.e. n <= 65535 - the same packed limit (with the same
+    // INVALID_VALUE status) the arch22 ctpsv host enforces. Reject larger n up front: the
+    // x-span guard below does not cover the AP dimension, and a wrapped apCount would
+    // understate the AP GM view and corrupt every packed access.
+    CHECK_RET(n <= 65535,
+              OP_LOGE("aclblasCtpsv", "n=%d exceeds the packed AP uint32 limit (n*(n+1)/2 must stay < 2^31)", n);
+              return ACLBLAS_STATUS_INVALID_VALUE);
     const int64_t absIncx = (incx >= 0) ? static_cast<int64_t>(incx) : -static_cast<int64_t>(incx);
     const uint64_t xSpan = static_cast<uint64_t>(n - 1) * static_cast<uint64_t>(absIncx);
-    CHECK_RET(xSpan < 0xFFFFFFFFULL,
-              OP_LOGE("aclblasCtpsv", "x index span %llu overflows uint32", static_cast<unsigned long long>(xSpan));
+    // issue #1809: complex elements occupy two consecutive floats, so the GM view length is
+    // 2*xCount and the per-element float offsets reach 2*xSpan+1; guard on the element count
+    // (span+1, arch22 CtpsvSpanFeasible parity) so both stay inside uint32.
+    CHECK_RET(2ULL * (xSpan + 1ULL) <= 0xFFFFFFFFULL,
+              OP_LOGE("aclblasCtpsv", "x span %llu exceeds uint32 view", static_cast<unsigned long long>(xSpan));
               return ACLBLAS_STATUS_NOT_SUPPORTED);
     CHECK_RET(AP != nullptr, OP_LOGE("aclblasCtpsv", "AP must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(x != nullptr, OP_LOGE("aclblasCtpsv", "x must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);

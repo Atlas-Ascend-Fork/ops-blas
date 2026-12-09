@@ -60,8 +60,10 @@ CTPSV_DEFINE_CDIV(__simt_callee__, CtpsvSimtCdiv, CtpsvSimtAbsf)
 // ==========================================================================
 
 // Packed index of the matrix element that multiplies x[col] in the equation of x[row].
+// Kept in uint64 to match the packed-index helpers (issue #1809): the tile-load path
+// must not silently narrow the 64-bit index back to 32 bits.
 template <bool UPLO_IS_UPPER, bool TRANS_IS_NO_TRANS>
-__simt_callee__ inline uint32_t CtpsvSimtApIdx(uint32_t row, uint32_t col, uint32_t n)
+__simt_callee__ inline uint64_t CtpsvSimtApIdx(uint32_t row, uint32_t col, uint32_t n)
 {
     if constexpr (!UPLO_IS_UPPER) {
         if constexpr (TRANS_IS_NO_TRANS) {
@@ -102,9 +104,9 @@ __simt_callee__ inline void CtpsvSimtStage(
         const uint32_t i = bStart + li;
         const uint32_t j = bStart + lj;
         if (i < n && j < n) {
-            const uint32_t apIdx = CtpsvSimtApIdx<UPLO_IS_UPPER, TRANS_IS_NO_TRANS>(i, j, n);
-            apBlock[2U * (li * T + lj)] = apGm[2U * apIdx];
-            apBlock[2U * (li * T + lj) + 1U] = apGm[2U * apIdx + 1U];
+            const uint64_t apIdx = CtpsvSimtApIdx<UPLO_IS_UPPER, TRANS_IS_NO_TRANS>(i, j, n);
+            apBlock[2U * (li * T + lj)] = apGm[2ULL * apIdx];
+            apBlock[2U * (li * T + lj) + 1U] = apGm[2ULL * apIdx + 1ULL];
         }
     }
     const uint32_t tileRows = bEnd - bStart;

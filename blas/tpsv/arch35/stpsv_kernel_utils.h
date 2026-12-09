@@ -17,22 +17,32 @@
 
 #include <cstdint>
 
-__aicore__ inline uint32_t TpsvPackedUpperIdx(uint32_t i, uint32_t j)
+// issue #1809: packed indexes are computed in uint64 (uint32 intermediates of
+// j*(j+1)/2 wrap for n >= 65537). The host rejects n > 65535 up front, so the
+// uint32 domain would be sufficient today; the 64-bit helpers keep the kernel
+// safe on their own, matching the arch35 stpmv packed-index convention.
+__aicore__ inline uint64_t TpsvPackedUpperIdx(uint32_t i, uint32_t j)
 {
-    return i + j * (j + 1) / 2;
+    const uint64_t j64 = static_cast<uint64_t>(j);
+    return static_cast<uint64_t>(i) + j64 * (j64 + 1ULL) / 2ULL;
 }
 
-__aicore__ inline uint32_t TpsvPackedLowerIdx(uint32_t i, uint32_t j, uint32_t n)
+__aicore__ inline uint64_t TpsvPackedLowerIdx(uint32_t i, uint32_t j, uint32_t n)
 {
-    return i + (2 * n - j - 1) * j / 2;
+    const uint64_t n64 = static_cast<uint64_t>(n);
+    const uint64_t j64 = static_cast<uint64_t>(j);
+    return static_cast<uint64_t>(i) + (2ULL * n64 - j64 - 1ULL) * j64 / 2ULL;
 }
 
-__simt_callee__ inline uint32_t TpsvPackedUpperIdxSimt(uint32_t i, uint32_t j)
+__simt_callee__ inline uint64_t TpsvPackedUpperIdxSimt(uint32_t i, uint32_t j)
 {
-    return i + j * (j + 1) / 2;
+    const uint64_t j64 = static_cast<uint64_t>(j);
+    return static_cast<uint64_t>(i) + j64 * (j64 + 1ULL) / 2ULL;
 }
 
-__simt_callee__ inline uint32_t TpsvPackedLowerIdxSimt(uint32_t i, uint32_t j, uint32_t n)
+__simt_callee__ inline uint64_t TpsvPackedLowerIdxSimt(uint32_t i, uint32_t j, uint32_t n)
 {
-    return i + (2 * n - j - 1) * j / 2;
+    const uint64_t n64 = static_cast<uint64_t>(n);
+    const uint64_t j64 = static_cast<uint64_t>(j);
+    return static_cast<uint64_t>(i) + (2ULL * n64 - j64 - 1ULL) * j64 / 2ULL;
 }
