@@ -22,7 +22,8 @@ function(ops_blas_enable_gemmex_catlass target_name)
     get_target_property(_target_sources "${target_name}" SOURCES)
     set(_has_native FALSE)
     foreach(_source IN LISTS _target_sources)
-        if(_source MATCHES "(^|/)gemm_ex/arch22/gemm_ex_matmul_kernel[.]cpp$")
+        if(_source MATCHES "(^|/)gemm_ex/arch22/gemm_ex_matmul_kernel[.]cpp$" OR
+           _source MATCHES "(^|/)gemv_strided_batched/arch22/gemv_sb_catlass[.]cpp$")
             set(_has_native TRUE)
         endif()
     endforeach()
@@ -134,7 +135,10 @@ function(ops_blas_enable_gemmex_catlass target_name)
     # Source properties keep arch22's private dependency out of ordinary Sgemm
     # and every other operator in the same shared-library target.
     foreach(_source IN LISTS _target_sources)
-        if(_source MATCHES "(^|/)gemm_ex/arch22/.*[.]cpp$")
+        if(_source MATCHES "(^|/)gemv_strided_batched/arch22/gemv_sb_catlass[.]cpp$")
+            set_property(SOURCE "${_source}" APPEND PROPERTY INCLUDE_DIRECTORIES "${_source_dir}/include")
+            set_property(SOURCE "${_source}" APPEND PROPERTY COMPILE_DEFINITIONS CATLASS_ARCH=2201)
+        elseif(_source MATCHES "(^|/)gemm_ex/arch22/.*[.]cpp$")
             set_property(SOURCE "${_source}" APPEND PROPERTY
                 INCLUDE_DIRECTORIES "${_source_dir}/include")
             set_property(SOURCE "${_source}" APPEND PROPERTY
