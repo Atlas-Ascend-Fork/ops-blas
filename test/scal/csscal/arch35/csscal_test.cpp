@@ -19,6 +19,7 @@
 #include "verify.h"
 #include "blas_test.h"
 #include "csv_loader.h"
+#include "parse_env.h"
 #include "csscal_param.h"
 #include "csscal_golden.h"
 #include "csscal_npu_wrapper.h"
@@ -123,7 +124,10 @@ TEST_P(CsscalTest, CsvDriven)
     float alpha = p.alpha;
 
     const char* sampleEnv = std::getenv("CSSCAL_PERF_SAMPLES");
-    const int samples = p.caseName.find("TC_PF_") == 0 ? std::max(51, sampleEnv ? std::atoi(sampleEnv) : 60) : 1;
+    int sampleEnvValue = 60;
+    const bool samplesOk = sampleEnv == nullptr || ParseEnvIntStrict(sampleEnv, sampleEnvValue);
+    ASSERT_TRUE(samplesOk) << "invalid CSSCAL_PERF_SAMPLES: non-numeric or out-of-int values are rejected";
+    const int samples = p.caseName.find("TC_PF_") == 0 ? std::max(51, sampleEnvValue) : 1;
     const float* alphaPtr = p.nullAlpha ? nullptr : &alpha;
     aclblasStatus_t ret = aclblasCsscal_npu(CsscalTest::handle_, p.n, alphaPtr, xPtr, p.incx, samples);
 

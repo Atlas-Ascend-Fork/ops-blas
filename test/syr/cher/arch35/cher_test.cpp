@@ -21,6 +21,7 @@
 #include "blas_test.h"
 #include "csv_loader.h"
 #include "fill.h"
+#include "parse_env.h"
 #include "cher_param.h"
 #include "cher_golden.h"
 #include "cher_npu_wrapper.h"
@@ -29,13 +30,9 @@ static constexpr double kCherPerfRatio = 0.4; // NPU <= GPU / 0.4  <=>  GPU/NPU 
 static constexpr int kCherWarmup = 5;
 static constexpr int kCherSamples = 10; // task book §3.3; override via CHER_BENCH_SAMPLES
 
-static bool IsUnsafeIncx(int inc)
-{
-    return inc == 0 || inc == INT_MIN;
-}
+static bool IsUnsafeIncx(int inc) { return inc == 0 || inc == INT_MIN; }
 
-static std::vector<aclblasComplex> MakeComplexStrided(
-    int count, int inc, const BlasFillMode& fill, uint32_t seed)
+static std::vector<aclblasComplex> MakeComplexStrided(int count, int inc, const BlasFillMode& fill, uint32_t seed)
 {
     if (fill.method == BlasFillMode::M_NULLPTR || count < 0 || IsUnsafeIncx(inc)) {
         return {};
@@ -116,7 +113,11 @@ static double CherGpuBaselineUs(const CherParam& p)
 static int CherBenchSampleCount()
 {
     if (const char* env = std::getenv("CHER_BENCH_SAMPLES")) {
-        return std::max(1, std::atoi(env));
+        int samples = 0;
+        if (!ParseEnvIntStrict(env, samples)) {
+            return -1; // caller fails fast on invalid overrides (issue #1814 convention)
+        }
+        return std::max(1, samples);
     }
     return kCherSamples;
 }
@@ -167,12 +168,18 @@ static void BenchmarkCherPerf(const CherParam& p, aclblasHandle_t handle, aclrtS
     const int absIncx = std::abs(p.incx);
     const size_t xBytes = static_cast<size_t>((p.n - 1) * absIncx + 1) * sizeof(aclblasComplex);
     const size_t aBytes = static_cast<size_t>(std::max(1, p.lda)) * static_cast<size_t>(p.n) * sizeof(aclblasComplex);
+
+    // Fail fast on an invalid CHER_BENCH_SAMPLES override before any device
+    // allocation, so the fatal assertion cannot leak dX/dA (review note on
+    // !2065: the sample count does not depend on device buffers).
+    const int samples = CherBenchSampleCount();
+    ASSERT_GE(samples, 1) << "invalid CHER_BENCH_SAMPLES: non-numeric or out-of-int values are rejected";
+
     void* dX = nullptr;
     void* dA = nullptr;
     ASSERT_EQ(CherAllocCopy(dX, xHost.data(), xBytes), ACLBLAS_STATUS_SUCCESS);
     ASSERT_EQ(CherAllocCopy(dA, aHost.data(), aBytes), ACLBLAS_STATUS_SUCCESS);
 
-    const int samples = CherBenchSampleCount();
     const double avgUs = MeasureCherNpuUs(p, handle, stream, dX, dA, aBytes, aHost, samples);
     ASSERT_EQ(aclrtFree(dX), ACL_SUCCESS);
     ASSERT_EQ(aclrtFree(dA), ACL_SUCCESS);
@@ -200,8 +207,8 @@ TEST_F(CherArch35Test, NullHandle)
 TEST_F(CherArch35Test, ZeroDimensionQuickReturn)
 {
     EXPECT_EQ(
-        static_cast<int>(aclblasCher(CherArch35Test::handle_, static_cast<aclblasFillMode_t>(999), 0, nullptr, nullptr,
-                                     0, nullptr, 0)),
+        static_cast<int>(aclblasCher(
+            CherArch35Test::handle_, static_cast<aclblasFillMode_t>(999), 0, nullptr, nullptr, 0, nullptr, 0)),
         static_cast<int>(ACLBLAS_STATUS_SUCCESS));
 }
 
@@ -253,8 +260,8 @@ TEST_F(CherArch35Test, InvalidStructureRejectedBeforeAlphaNoop)
     aclblasComplex x[4] = {};
     aclblasComplex matrix[16] = {};
     EXPECT_EQ(
-        static_cast<int>(aclblasCher(
-            CherArch35Test::handle_, static_cast<aclblasFillMode_t>(999), 4, &zero, x, 1, matrix, 4)),
+        static_cast<int>(
+            aclblasCher(CherArch35Test::handle_, static_cast<aclblasFillMode_t>(999), 4, &zero, x, 1, matrix, 4)),
         static_cast<int>(ACLBLAS_STATUS_INVALID_ENUM));
     EXPECT_EQ(
         static_cast<int>(aclblasCher(CherArch35Test::handle_, ACLBLAS_UPPER, 4, &zero, x, 1, matrix, 2)),
@@ -276,8 +283,7 @@ TEST_F(CherArch35Test, DeviceAlphaComputesHermitianUpdate)
     aclblasComplex x[2] = {{1.0f, 1.0f}, {2.0f, -1.0f}};
     aclblasComplex matrix[4] = {};
     ASSERT_EQ(
-        static_cast<int>(
-            aclblasCher_npu(CherArch35Test::handle_, ACLBLAS_LOWER, 2, &alpha, x, 1, matrix, 2, {true})),
+        static_cast<int>(aclblasCher_npu(CherArch35Test::handle_, ACLBLAS_LOWER, 2, &alpha, x, 1, matrix, 2, {true})),
         static_cast<int>(ACLBLAS_STATUS_SUCCESS));
     EXPECT_FLOAT_EQ(matrix[0].real, 4.0f);
     EXPECT_FLOAT_EQ(matrix[0].imag, 0.0f);
@@ -353,8 +359,8 @@ static void CollectUploVectors(
 }
 
 static void VerifyCherAccuracy(
-    const CherParam& p, bool upper, const std::vector<aclblasComplex>& aHost,
-    const std::vector<aclblasComplex>& aOrig, const std::vector<aclblasComplex>& golden)
+    const CherParam& p, bool upper, const std::vector<aclblasComplex>& aHost, const std::vector<aclblasComplex>& aOrig,
+    const std::vector<aclblasComplex>& golden)
 {
     std::vector<float> outRe, outIm, goldRe, goldIm;
     CollectUploVectors(upper, p.n, p.lda, aHost, golden, outRe, outIm, goldRe, goldIm);

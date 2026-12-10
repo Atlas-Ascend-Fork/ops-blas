@@ -19,6 +19,7 @@
 #include "fill.h"
 #include "blas_test.h"
 #include "csv_loader.h"
+#include "parse_env.h"
 #include "csymm_param.h"
 #include "csymm_golden.h"
 #include "csymm_npu_wrapper.h"
@@ -376,6 +377,75 @@ static inline bool CsymmPerfAllocCopy(
     return true;
 }
 
+// Resolve the CSYMM_PF_EVENT/CSYMM_PF_BATCH overrides and create the polling
+// event when requested. Returns false (with a GTest failure recorded) when an
+// override is invalid (issue #1821: strict parsing, fail-fast instead of a
+// silent default) or the event cannot be created; pollEvt is owned by the
+// caller only when *pfEventPoll is true.
+static inline bool CsymmPerfSetupPoll(int& pfBatch, bool& pfEventPoll, aclrtEvent& pollEvt)
+{
+    pfBatch = 64;
+    pfEventPoll = false;
+    pollEvt = nullptr;
+    const char* pfEventEnv = std::getenv("CSYMM_PF_EVENT");
+    int pfEventFlag = 0;
+    if (pfEventEnv != nullptr && !ParseEnvIntStrict(pfEventEnv, pfEventFlag)) {
+        ADD_FAILURE() << "invalid CSYMM_PF_EVENT: non-numeric or out-of-int values are rejected";
+        return false;
+    }
+    pfEventPoll = pfEventEnv != nullptr && pfEventFlag == 1;
+    if (pfEventPoll) {
+        if (aclrtCreateEvent(&pollEvt) != ACL_SUCCESS) {
+            ADD_FAILURE() << "perf aclrtCreateEvent failed";
+            return false;
+        }
+    }
+    const char* pfBatchEnv = std::getenv("CSYMM_PF_BATCH");
+    if (pfBatchEnv != nullptr && !ParseEnvIntStrict(pfBatchEnv, pfBatch)) {
+        ADD_FAILURE() << "invalid CSYMM_PF_BATCH: non-numeric or out-of-int values are rejected";
+        if (pfEventPoll) {
+            aclrtDestroyEvent(pollEvt);
+        }
+        return false;
+    }
+    pfBatch = (pfBatch < 1) ? 1 : pfBatch;
+    return true;
+}
+
+// Complete one batch: wait for the launched kernels via the polling event or a
+// plain stream sync. Returns false (with a GTest failure recorded) when the
+// wait fails; the sample batch is then invalid (issue #602/#605 convention).
+static inline bool CsymmPerfWaitBatch(bool pfEventPoll, aclrtEvent pollEvt, aclrtStream stream)
+{
+    if (pfEventPoll) {
+        if (aclrtRecordEvent(pollEvt, stream) != ACL_SUCCESS) {
+            ADD_FAILURE() << "perf aclrtRecordEvent failed, sample data invalid";
+            aclrtDestroyEvent(pollEvt);
+            return false;
+        }
+        aclrtEventStatus evtStatus = ACL_EVENT_STATUS_NOT_READY;
+        while (evtStatus != ACL_EVENT_STATUS_COMPLETE) {
+#if defined(__x86_64__) || defined(__i386__)
+            __builtin_ia32_pause();
+#else
+            __asm__ __volatile__("yield");
+#endif
+            if (aclrtQueryEvent(pollEvt, &evtStatus) != ACL_SUCCESS) {
+                ADD_FAILURE() << "perf aclrtQueryEvent failed, sample data invalid";
+                aclrtDestroyEvent(pollEvt);
+                return false;
+            }
+        }
+        return true;
+    }
+    if (aclrtSynchronizeStream(stream) != ACL_SUCCESS) {
+        // issue #605: 同步失败时本轮数据无效
+        ADD_FAILURE() << "perf aclrtSynchronizeStream failed";
+        return false;
+    }
+    return true;
+}
+
 // Steady-state kernel sampling. Returns the per-sample
 // average microseconds over warmup + timed direct aclblasCsymm launches.
 static inline double CsymmPerfSampleLoop(
@@ -383,20 +453,12 @@ static inline double CsymmPerfSampleLoop(
     const aclblasComplex* dBptr, aclblasComplex* dCptr, aclrtStream stream)
 {
     constexpr int kPfSamples = 30;
-    const char* pfEventEnv = std::getenv("CSYMM_PF_EVENT");
-    const bool pfEventPoll = pfEventEnv && std::atoi(pfEventEnv) == 1;
+    int pfBatch = 0;
+    bool pfEventPoll = false;
     aclrtEvent pollEvt = nullptr;
-    if (pfEventPoll) {
-        if (aclrtCreateEvent(&pollEvt) != ACL_SUCCESS) {
-            ADD_FAILURE() << "perf aclrtCreateEvent failed";
-            return -1.0;
-        }
+    if (!CsymmPerfSetupPoll(pfBatch, pfEventPoll, pollEvt)) {
+        return -1.0;
     }
-    const int pfBatch = [] {
-        const char* e = std::getenv("CSYMM_PF_BATCH");
-        const int v = e ? std::atoi(e) : 64;
-        return (v < 1) ? 1 : v;
-    }();
     int pfDone = 0;
     double pfTotalUs = 0.0;
     while (pfDone < kPfSamples) {
@@ -415,31 +477,7 @@ static inline double CsymmPerfSampleLoop(
                 return -1.0;
             }
         }
-        if (pfEventPoll) {
-            if (aclrtRecordEvent(pollEvt, stream) != ACL_SUCCESS) {
-                ADD_FAILURE() << "perf aclrtRecordEvent failed, sample data invalid";
-                aclrtDestroyEvent(pollEvt);
-                return -1.0;
-            }
-            aclrtEventStatus evtStatus = ACL_EVENT_STATUS_NOT_READY;
-            while (evtStatus != ACL_EVENT_STATUS_COMPLETE) {
-#if defined(__x86_64__) || defined(__i386__)
-                __builtin_ia32_pause();
-#else
-                __asm__ __volatile__("yield");
-#endif
-                if (aclrtQueryEvent(pollEvt, &evtStatus) != ACL_SUCCESS) {
-                    ADD_FAILURE() << "perf aclrtQueryEvent failed, sample data invalid";
-                    aclrtDestroyEvent(pollEvt);
-                    return -1.0;
-                }
-            }
-        } else if (aclrtSynchronizeStream(stream) != ACL_SUCCESS) {
-            // issue #605: 同步失败时本轮数据无效
-            ADD_FAILURE() << "perf aclrtSynchronizeStream failed";
-            if (pfEventPoll) {
-                aclrtDestroyEvent(pollEvt);
-            }
+        if (!CsymmPerfWaitBatch(pfEventPoll, pollEvt, stream)) {
             return -1.0;
         }
         const auto t1 = std::chrono::steady_clock::now();
@@ -681,7 +719,9 @@ TEST_F(CsymmArch35Test, PerfTaskBookCases)
     };
     // CSYMM_PERF_ONLY=0/1/2 runs a single case for pollution isolation.
     const char* perfOnlyEnv = std::getenv("CSYMM_PERF_ONLY");
-    const int perfOnly = perfOnlyEnv ? std::atoi(perfOnlyEnv) : -1;
+    int perfOnly = -1;
+    const bool perfOnlyOk = perfOnlyEnv == nullptr || ParseEnvIntStrict(perfOnlyEnv, perfOnly);
+    ASSERT_TRUE(perfOnlyOk) << "invalid CSYMM_PERF_ONLY: non-numeric or out-of-int values are rejected";
     for (int ci = 0; ci < static_cast<int>(sizeof(cases) / sizeof(cases[0])); ci++) {
         if (perfOnly >= 0 && perfOnly != ci)
             continue;
