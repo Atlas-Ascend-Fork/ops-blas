@@ -44,13 +44,17 @@ Ascend 310P 对应 `arch20`。本节 scopy 的算子与测试使用 `arch22` 或
 ```bash
 Self-extractable archive "cann-<芯片名>-ops-blas_${cann_version}_linux-${arch}.run" successfully created.
 ```
-编译成功后，run包存放于项目根目录的build_out目录下。文件名中的 <芯片名> 随 --soc 参数变化（如 ascend910b 对应 910b、ascend950 对应 950），可直接用通配 cann-*-ops-blas_*.run 定位安装包。注意 `${cann_version}` 取自仓库 `cmake/version.cmake` 的 `OPS_BLAS_RUN_VERSION`（当前固定为 9.0.0），与本地安装的 CANN toolkit 版本无关（issue #846 修正口径）。
+编译成功后，run 包存放于项目根目录的 `build_out` 目录下。文件名中的芯片名随 `--soc` 参数变化（如 `ascend910b` 对应 `910b`、`ascend950` 对应 `950`）。`${cann_version}` 取自仓库 `cmake/version.cmake` 的 `OPS_BLAS_RUN_VERSION`（当前固定为 9.0.0），与本地安装的 CANN toolkit 版本无关。
 
 ### 2. 安装scopy算子包
 
 > **说明**：run包必须通过`--install`参数执行安装，不带参数仅显示帮助信息不会安装。可通过`--install-path=<路径>`指定安装目录，默认安装路径：root用户为`/usr/local/Ascend`，普通用户为`~/Ascend`。
+
+用本次编译成功日志中的完整文件名设置 `ops_blas_run`，不要使用通配符（如 `cann-*-ops-blas_*.run`）定位安装包：如果 `build_out/` 目录中保留了其他芯片或版本的多个 run 包，Bash 会将通配符展开出的多个文件分别当作命令和参数执行，导致安装失败（显示帮助信息、退出码为 1）。下面以 Ascend 950 的 aarch64 安装包为例。
+
 ```bash
-./build_out/cann-*-ops-blas_*.run --install --quiet
+ops_blas_run='./build_out/cann-950-ops-blas_9.0.0_linux-aarch64.run'
+"$ops_blas_run" --install --quiet
 ```
 
 ### 3. 快速验证：运行算子样例
@@ -128,9 +132,10 @@ __aicore__ inline void CopyAIV<T>::SingleIterationAligned(uint32_t curOffset, ui
     bash build.sh --pkg --soc=${soc_version} --ops=scopy
     ```
 
-2. **重新安装**：
+2. **重新安装**：按本次编译成功日志更新 `ops_blas_run`。
     ```bash
-    ./build_out/cann-*-ops-blas_*.run --install --quiet
+    ops_blas_run='./build_out/cann-950-ops-blas_9.0.0_linux-aarch64.run'
+    "$ops_blas_run" --install --quiet
     ```
 
 3. **重新验证**：

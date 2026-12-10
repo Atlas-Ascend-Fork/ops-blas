@@ -26,11 +26,12 @@
 
 <a id="安装-run-包"></a>
 
-2. 安装 run 包。
+2. 安装 run 包。用本次编译成功日志中的完整文件名设置 `ops_blas_run`。以下以 Ascend 950 的 aarch64 安装包为例。
 
     ```bash
+    ops_blas_run='./build_out/cann-950-ops-blas_9.0.0_linux-aarch64.run'
     # 赋予可执行权限
-    chmod +x build_out/cann-950-ops-blas_*.run
+    chmod +x "$ops_blas_run"
     # 未指定安装路径时，root 用户默认安装到 /usr/local/Ascend，普通用户默认安装到 ~/Ascend
     if [ -z "${install_path:-}" ]; then
         if [ "$(id -u)" -eq 0 ]; then
@@ -39,9 +40,10 @@
             install_path="${HOME}/Ascend"
         fi
     fi
-    ./build_out/cann-950-ops-blas_*.run --install --quiet --install-path="${install_path}"
+    "$ops_blas_run" --install --quiet --install-path="${install_path}"
     ```
     - `${install_path}`：表示指定安装路径；未设置时，root 用户默认安装在 `/usr/local/Ascend`，普通用户默认安装在 `~/Ascend` 目录。
+    - 请使用本次编译成功日志中输出的完整文件名设置 `ops_blas_run`，不要用通配符（如 `cann-950-ops-blas_*.run`）定位安装包：`build_out/` 目录下若保留了多个 run 包，Bash 会把通配符展开出的多个文件分别当作命令和参数执行，导致安装失败（显示帮助信息、退出码为 1）。
 
     安装后，ops-blas 的头文件和库文件会安装到 CANN 安装目录下：
 
