@@ -409,8 +409,19 @@ protected:
 
     void processElement(float outVal, float goldVal) override
     {
-        if (static_cast<int64_t>(outVal) != static_cast<int64_t>(goldVal))
+        // Index-class results (isamax/isamin/icamax/icamin family) are finite
+        // integers by definition. A non-finite bit pattern, or a finite value
+        // outside the int64 representable range [-2^63, 2^63) (e.g. 1e20f),
+        // means the buffer was not fully written or holds garbage; count it as
+        // a mismatch instead of relying on the UB float->int conversion
+        // ([conv.fpint], issue #1823).
+        constexpr float kInt64Low = -9223372036854775808.0f; // -2^63, inclusive
+        constexpr float kInt64High = 9223372036854775808.0f; // 2^63, exclusive upper
+        const bool inRange = std::isfinite(outVal) && outVal >= kInt64Low && outVal < kInt64High &&
+                             std::isfinite(goldVal) && goldVal >= kInt64Low && goldVal < kInt64High;
+        if (!inRange || static_cast<int64_t>(outVal) != static_cast<int64_t>(goldVal)) {
             failCount_++;
+        }
     }
 
     bool reportResult(size_t count, size_t /*skippedCount*/, const std::string& caseId) override

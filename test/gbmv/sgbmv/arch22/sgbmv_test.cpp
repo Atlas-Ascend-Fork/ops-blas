@@ -35,6 +35,45 @@ INSTANTIATE_TEST_SUITE_P(
     Gbmv, SgbmvTest, ::testing::ValuesIn(GetCasesFromCsv<GbmvParam>(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<GbmvParam>);
 
+// issue #1823: 框架级用例——IntegerStrategy 对非有限值不得走 float->int 的 UB 转换
+// （[conv.fpint]），任一侧非有限一律判失配；有限值保持精确相等语义。
+// 检视补充（!2066 [Major]）：有限但超出 int64 表示范围的值（如 1e20f）同样
+// 是 UB 转换，必须先做 [-2^63, 2^63) 范围门控再转换。
+// 挂载于 sgbmv（本二进制已直接消费 verify.h 框架策略）。
+TEST_F(SgbmvTest, VerifyFrameIntegerStrategyRejectsNonFinite)
+{
+    VerifyConfig cfg;
+    cfg.mode = PrecisionMode::INTEGER;
+    const float nanV = std::numeric_limits<float>::quiet_NaN();
+    const float infV = std::numeric_limits<float>::infinity();
+
+    // 单侧非有限：计失败而非 UB 转换值巧合相等
+    const float oneSidedOut[2] = {nanV, infV};
+    const float finiteGold[2] = {1.0f, 3.0f};
+    EXPECT_FALSE(Verifier::verifyVector(oneSidedOut, finiteGold, 2, 1, cfg, "frame-integer-nan-inf"));
+
+    // NaN vs NaN：修复前双方 UB 转换均为 INT_MIN 会漏判相等，修复后必须判失败
+    const float nanGold[1] = {nanV};
+    EXPECT_FALSE(Verifier::verifyVector(oneSidedOut, nanGold, 1, 1, cfg, "frame-integer-nan-nan"));
+
+    // 有限但超出 int64 表示范围（isfinite 为真）：计失败而非 UB 转换
+    const float hugeOut[2] = {1e20f, -1e30f};
+    const float int64RangeGold[2] = {1.0f, 1.0f};
+    EXPECT_FALSE(Verifier::verifyVector(hugeOut, int64RangeGold, 2, 1, cfg, "frame-integer-finite-overflow"));
+
+    // int64 可表示边界语义不变：-2^63（float 精确表示）两侧相等通过
+    const float edgeOut[1] = {-9223372036854775808.0f};
+    const float edgeGold[1] = {-9223372036854775808.0f};
+    EXPECT_TRUE(Verifier::verifyVector(edgeOut, edgeGold, 1, 1, cfg, "frame-integer-int64-min-equal"));
+
+    // 有限整数结果行为不变：相等通过、不等失败
+    const float finiteOut[2] = {2.0f, -1.0f};
+    const float finiteEqualGold[2] = {2.0f, -1.0f};
+    const float finiteDiffGold[2] = {2.0f, -2.0f};
+    EXPECT_TRUE(Verifier::verifyVector(finiteOut, finiteEqualGold, 2, 1, cfg, "frame-integer-finite-equal"));
+    EXPECT_FALSE(Verifier::verifyVector(finiteOut, finiteDiffGold, 2, 1, cfg, "frame-integer-finite-diff"));
+}
+
 // issue #818: 框架级用例——默认策略与 MERE_MARE 不得把异号 Inf 判为通过。
 // 挂载于 sgbmv（本二进制已直接消费 verify.h 框架策略）。
 TEST_F(SgbmvTest, VerifyFrameRejectsOppositeSignInf)
