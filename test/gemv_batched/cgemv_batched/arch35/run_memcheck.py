@@ -131,7 +131,7 @@ def build_group_cmd(test_bin, group, mssanitizer, skip_tool, extra_args):
     return cmd, run_dir
 
 
-def classify_group(exit_code, output):
+def classify_group(exit_code, output, skip_tool=False):
     """Return (group_ok, ran_any, result_dict) for one finished group."""
     # mssanitizer prints "ERROR: ..." / "SUMMARY: ..." lines on a finding, and a
     # clean run ends with "No error detected." style output.
@@ -140,7 +140,7 @@ def classify_group(exit_code, output):
     # gtest prints one "[       OK ] ..." line per executed instance.
     ran_any = ("[ RUN " in output) or ("[ OK " in output) or ("[perfreg] " in output)
 
-    group_ok = (exit_code == 0) and (not sanitizer_error) and ran_any
+    group_ok = (exit_code == 0) and (not sanitizer_error) and ran_any and (skip_tool or clean_marker)
     result = {
         "exit_code": exit_code,
         "sanitizer_error": sanitizer_error,
@@ -176,7 +176,7 @@ def run_groups(test_bin, groups, mssanitizer, skip_tool, extra_args):
         env["BLAS_TEST_CASES"] = "%s:%s" % (common.OP_NAME, ",".join(hints))
         exit_code, output = common.run_captured(cmd, run_dir, env)
 
-        group_ok, ran_any, result = classify_group(exit_code, output)
+        group_ok, ran_any, result = classify_group(exit_code, output, skip_tool=skip_tool)
         results[group] = result
         # "started" tracks whether this group actually executed test cases, so
         # the vacuous-gate check stays meaningful even when the group is dirty:
