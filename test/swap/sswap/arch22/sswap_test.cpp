@@ -224,14 +224,23 @@ int32_t main(int32_t argc, char* argv[])
     std::vector<float> y(totalLength, valueY);
 
     aclInit(nullptr);
-    aclrtSetDevice(deviceId);
+    aclError aclRet = aclrtSetDevice(deviceId);
+    if (aclRet != ACL_SUCCESS) {
+        LOG_PRINT("aclrtSetDevice failed. ERROR: %d\n", aclRet);
+        aclFinalize();
+        return aclRet;
+    }
 
     aclblasHandle_t handle = nullptr;
     auto ret = aclblasCreate(&handle);
     CHECK_RET(ret == ACLBLAS_STATUS_SUCCESS, LOG_PRINT("aclblasCreate failed. ERROR: %d\n", ret); return ret);
 
     aclrtStream stream = nullptr;
-    aclrtCreateStream(&stream);
+    aclRet = aclrtCreateStream(&stream);
+    if (aclRet != ACL_SUCCESS) {
+        LOG_PRINT("aclrtCreateStream failed. ERROR: %d\n", aclRet);
+        return aclRet;
+    }
     ret = aclblasSetStream(handle, stream);
     CHECK_RET(ret == ACLBLAS_STATUS_SUCCESS, LOG_PRINT("aclblasSetStream failed. ERROR: %d\n", ret); return ret);
 
