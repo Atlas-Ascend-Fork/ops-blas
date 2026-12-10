@@ -16,6 +16,7 @@
 #include "verify.h"
 #include "blas_test.h"
 #include "csv_loader.h"
+#include "device.h"
 #include "fill.h"
 #include "strmv_param.h"
 #include "strmv_golden.h"
@@ -30,6 +31,20 @@ INSTANTIATE_TEST_SUITE_P(
 
 TEST_P(StrmvArch35Test, CsvDriven) {
     const auto& p = GetParam();
+
+    if (p.n == 0 && p.expectResult == ACLBLAS_STATUS_SUCCESS) {
+        DeviceBuffer a(sizeof(float));
+        DeviceBuffer x(sizeof(float));
+        EXPECT_EQ(aclblasStrmv_npu(StrmvArch35Test::handle_, p.uplo, p.trans, p.diag, p.n,
+                                  static_cast<const float*>(a.ptr()), p.lda, static_cast<float*>(x.ptr()), p.incx),
+                  ACLBLAS_STATUS_SUCCESS);
+        EXPECT_EQ(aclblasStrmv_npu(StrmvArch35Test::handle_, p.uplo, p.trans, p.diag, p.n,
+                                  nullptr, p.lda, static_cast<float*>(x.ptr()), p.incx), ACLBLAS_STATUS_INVALID_VALUE);
+        EXPECT_EQ(aclblasStrmv_npu(StrmvArch35Test::handle_, p.uplo, p.trans, p.diag, p.n,
+                                  static_cast<const float*>(a.ptr()), p.lda, nullptr, p.incx),
+                  ACLBLAS_STATUS_INVALID_VALUE);
+        return;
+    }
 
     bool isUpper = (p.uplo == ACLBLAS_UPPER);
     std::string matFill = isUpper ? "RANDOM_UPPER" : "RANDOM_LOWER";

@@ -95,12 +95,15 @@ TEST_P(TrsvArch35Test, CsvDriven)
     // ── Save golden copy before NPU modifies xHost in-place ──
     std::vector<float> golden = xHost;
 
-    // ── Allocate device buffers (skip for nullptr data or n<=0) ──
+    const bool validEmpty = p.n == 0 && p.expectResult == ACLBLAS_STATUS_SUCCESS;
+    constexpr size_t emptyBufferBytes = sizeof(float);
+
+    // Allocate device buffers unconditionally; empty payloads reserve one float.
     const bool needDevA = !aHost.empty() && p.n > 0;
     const bool needDevX = !xHost.empty() && p.n > 0;
 
     size_t aBytes =
-        needDevA ? (static_cast<size_t>(allocLda) * static_cast<size_t>(allocN) * sizeof(float)) : sizeof(float);
+        needDevA ? (static_cast<size_t>(allocLda) * static_cast<size_t>(allocN) * sizeof(float)) : emptyBufferBytes;
     DeviceBuffer aDev(aBytes);
     if (needDevA) {
         aDev.copyFromHost(aHost.data(), aBytes);
@@ -109,15 +112,26 @@ TEST_P(TrsvArch35Test, CsvDriven)
     size_t xBytes =
         needDevX ? ((static_cast<size_t>(std::abs(p.incx)) * static_cast<size_t>(std::max(int64_t(1), p.n) - 1) + 1) *
                     sizeof(float)) :
-                   sizeof(float);
+                   emptyBufferBytes;
     DeviceBuffer xDev(xBytes);
     if (needDevX) {
         xDev.copyFromHost(xHost.data(), xBytes);
     }
 
-    // ── Determine pointers: pass nullptr for null data or n<=0 ──
-    const float* aDevPtr = needDevA ? static_cast<const float*>(aDev.ptr()) : nullptr;
-    float* xDevPtr = needDevX ? static_cast<float*>(xDev.ptr()) : nullptr;
+    if (validEmpty) {
+        const float emptyValue = 0.0f;
+        aDev.copyFromHost(&emptyValue, sizeof(emptyValue));
+        xDev.copyFromHost(&emptyValue, sizeof(emptyValue));
+    }
+
+    // Successful empty operations still require non-null device pointers.
+    const float* aDevPtr = (needDevA || validEmpty) ? static_cast<const float*>(aDev.ptr()) : nullptr;
+    float* xDevPtr = (needDevX || validEmpty) ? static_cast<float*>(xDev.ptr()) : nullptr;
+
+    if (validEmpty) {
+        ASSERT_NE(aDevPtr, nullptr);
+        ASSERT_NE(xDevPtr, nullptr);
+    }
 
     // ── Execute NPU ──
     aclblasStatus_t ret =
@@ -130,6 +144,14 @@ TEST_P(TrsvArch35Test, CsvDriven)
     }
     ASSERT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_SUCCESS))
         << "Unexpected NPU error code: " << static_cast<int>(ret);
+
+    if (validEmpty) {
+        EXPECT_EQ(aclblasStrsv_npu(TrsvArch35Test::handle_, p.uplo, p.trans, p.diag, p.n,
+                                  nullptr, p.lda, xDevPtr, p.incx), ACLBLAS_STATUS_INVALID_VALUE);
+        EXPECT_EQ(aclblasStrsv_npu(TrsvArch35Test::handle_, p.uplo, p.trans, p.diag, p.n,
+                                  aDevPtr, p.lda, nullptr, p.incx), ACLBLAS_STATUS_INVALID_VALUE);
+        return;
+    }
 
     // Copy x result back from device to host
     if (needDevX) {

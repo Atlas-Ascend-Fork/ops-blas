@@ -14,6 +14,7 @@
 #include "verify.h"
 #include "blas_test.h"
 #include "csv_loader.h"
+#include "device.h"
 #include "fill.h"
 #include "stpmv_param.h"
 #include "stpmv_golden.h"
@@ -33,9 +34,54 @@ INSTANTIATE_TEST_SUITE_P(
     Stpmv, StpmvArch35Test, ::testing::ValuesIn(GetCasesFromCsv<StpmvParam>(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<StpmvParam>);
 
+static void CheckEmptyPointers(aclblasHandle_t handle, const StpmvParam& p)
+{
+    DeviceBuffer ap(sizeof(float));
+    DeviceBuffer x(sizeof(float));
+    const float* apPtr = static_cast<const float*>(ap.ptr());
+    float* xPtr = static_cast<float*>(x.ptr());
+    // clang-format off
+    const aclblasStatus_t valid = aclblasStpmv_npu(
+        handle,
+        p.uplo,
+        p.trans,
+        p.diag,
+        p.n,
+        apPtr,
+        xPtr,
+        p.incx);
+    const aclblasStatus_t nullAp = aclblasStpmv_npu(
+        handle,
+        p.uplo,
+        p.trans,
+        p.diag,
+        p.n,
+        nullptr,
+        xPtr,
+        p.incx);
+    const aclblasStatus_t nullX = aclblasStpmv_npu(
+        handle,
+        p.uplo,
+        p.trans,
+        p.diag,
+        p.n,
+        apPtr,
+        nullptr,
+        p.incx);
+    // clang-format on
+    EXPECT_EQ(valid, ACLBLAS_STATUS_SUCCESS);
+    EXPECT_EQ(nullAp, ACLBLAS_STATUS_INVALID_VALUE);
+    EXPECT_EQ(nullX, ACLBLAS_STATUS_INVALID_VALUE);
+}
+
 TEST_P(StpmvArch35Test, CsvDriven)
 {
     const auto& p = GetParam();
+
+    if (p.n == 0 && p.expectResult == ACLBLAS_STATUS_SUCCESS) {
+        CheckEmptyPointers(StpmvArch35Test::handle_, p);
+        return;
+    }
 
     // Step 1: Generate input data
     // For error-path tests, skip data allocation (use nullptr) to avoid huge memory
