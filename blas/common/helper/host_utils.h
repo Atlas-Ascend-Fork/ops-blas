@@ -162,3 +162,26 @@ inline aclblasStatus_t ReadScalarFromHostOrDevice(const T* ptr, aclrtStream stre
     }
     return ACLBLAS_STATUS_SUCCESS;
 }
+
+// ==========================================================================
+//  ReadScalarsFromHostOrDevice — read the alpha/beta scalar pair through
+//  ReadScalarFromHostOrDevice (host pointer dereferenced directly, device
+//  pointer read D2H + stream synced) and log per-scalar failures with the
+//  caller's op tag. Shared by the sgemm/hgemm host paths (issue #1799).
+// ==========================================================================
+template <typename T>
+inline aclblasStatus_t ReadScalarsFromHostOrDevice(
+    const T* alpha, const T* beta, aclrtStream stream, T& alphaValue, T& betaValue, const char* opTag)
+{
+    const aclblasStatus_t alphaRet = ReadScalarFromHostOrDevice(alpha, stream, alphaValue);
+    if (alphaRet != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(opTag, "read alpha failed, ret=%d", static_cast<int>(alphaRet));
+        return alphaRet;
+    }
+    const aclblasStatus_t betaRet = ReadScalarFromHostOrDevice(beta, stream, betaValue);
+    if (betaRet != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(opTag, "read beta failed, ret=%d", static_cast<int>(betaRet));
+        return betaRet;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}

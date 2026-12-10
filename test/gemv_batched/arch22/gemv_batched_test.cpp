@@ -195,6 +195,44 @@ TEST_F(GemvBatchedTest, NullHandle)
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_HANDLE_IS_NULLPTR));
 }
 
+TEST_F(GemvBatchedTest, DeviceScalarsMatchHostCall)
+{
+    // issue #1800: alpha/beta 位于 Device 时不再被主机解引用，走探测路径读取，
+    // 结果须与 Host 标量调用一致
+    const int m = 8;
+    const int n = 4;
+    const int lda = 8;
+    const int batchCount = 2;
+    const float alpha = 1.5F;
+    const float beta = 2.0F;
+    std::vector<float> a(static_cast<size_t>(batchCount) * lda * n);
+    std::vector<float> x(static_cast<size_t>(batchCount) * n);
+    std::vector<float> y(static_cast<size_t>(batchCount) * m, 0.0F);
+    for (size_t i = 0; i < a.size(); ++i) {
+        a[i] = static_cast<float>((i * 7 + 3) % 11) * 0.25F;
+    }
+    for (size_t i = 0; i < x.size(); ++i) {
+        x[i] = static_cast<float>((i * 5 + 1) % 9) * 0.5F;
+    }
+    std::vector<float> golden(y.size(), 0.0F);
+    ASSERT_EQ(
+        aclblasGemvBatched_cpu(
+            handle_, ACLBLAS_OP_N, m, n, &alpha, a.data(), lda, x.data(), 1, &beta, golden.data(), 1, batchCount),
+        ACLBLAS_STATUS_SUCCESS);
+
+    DeviceBuffer dAlpha(sizeof(float));
+    DeviceBuffer dBeta(sizeof(float));
+    dAlpha.copyFromHost(&alpha, sizeof(float));
+    dBeta.copyFromHost(&beta, sizeof(float));
+    const aclblasStatus_t ret = aclblasGemvBatchedS_npu(
+        handle_, ACLBLAS_OP_N, m, n, static_cast<const float*>(dAlpha.ptr()), a.data(), lda, x.data(), 1,
+        static_cast<const float*>(dBeta.ptr()), y.data(), 1, batchCount);
+    ASSERT_EQ(ret, ACLBLAS_STATUS_SUCCESS);
+    for (size_t i = 0; i < y.size(); ++i) {
+        EXPECT_NEAR(y[i], golden[i], 1.0e-4F) << "i=" << i;
+    }
+}
+
 INSTANTIATE_TEST_SUITE_P(
     GemvBatched, GemvBatchedTest,
     ::testing::ValuesIn(GetCasesFromCsv<GemvBatchedParam>(ReplaceFileExtension2Csv(__FILE__))),

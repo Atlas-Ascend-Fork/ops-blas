@@ -208,6 +208,60 @@ INSTANTIATE_TEST_SUITE_P(
     Arch22, Arch22SgemmCsvTest, ::testing::ValuesIn(GetCasesFromCsv<GemmParam>(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<GemmParam>);
 
+TEST_F(Arch22SgemmTest, DeviceScalarsMatchHostCall)
+{
+    // issue #1799: alpha/beta 位于 Device 时不再被主机解引用，走探测路径读取，
+    // 结果须与 Host 标量调用一致
+    const int m = 32;
+    const int n = 24;
+    const int k = 16;
+    const float alpha = 1.5f;
+    const float beta = 2.5f;
+    std::vector<float> a(static_cast<size_t>(m) * k);
+    std::vector<float> b(static_cast<size_t>(k) * n);
+    std::vector<float> c(static_cast<size_t>(m) * n, 0.0f);
+    for (size_t i = 0; i < a.size(); ++i) {
+        a[i] = Pattern(static_cast<int>(i));
+    }
+    for (size_t i = 0; i < b.size(); ++i) {
+        b[i] = Pattern(static_cast<int>(i) + 101);
+    }
+    std::vector<float> golden = c;
+    ASSERT_EQ(
+        aclblasSgemm_cpu(
+            handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, m, n, k, alpha, a.data(), m, b.data(), k, beta, golden.data(), m),
+        ACLBLAS_STATUS_SUCCESS);
+
+    void* dAlpha = nullptr;
+    void* dBeta = nullptr;
+    ASSERT_EQ(GemmAllocAndCopy(&dAlpha, &alpha, sizeof(alpha)), ACLBLAS_STATUS_SUCCESS);
+    ASSERT_EQ(GemmAllocAndCopy(&dBeta, &beta, sizeof(beta)), ACLBLAS_STATUS_SUCCESS);
+    GemmDeviceBuf dev;
+    const size_t aBytes = static_cast<size_t>(m) * k * sizeof(float);
+    const size_t bBytes = static_cast<size_t>(k) * n * sizeof(float);
+    const size_t cBytes = static_cast<size_t>(m) * n * sizeof(float);
+    ASSERT_EQ(GemmAllocDevice(dev, k, a.data(), b.data(), c.data(), aBytes, bBytes, cBytes), ACLBLAS_STATUS_SUCCESS);
+
+    const aclblasStatus_t ret = aclblasSgemm(
+        handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, m, n, k, static_cast<const float*>(dAlpha),
+        static_cast<const float*>(dev.dA), m, static_cast<const float*>(dev.dB), k, static_cast<const float*>(dBeta),
+        static_cast<float*>(dev.dC), m);
+    EXPECT_EQ(ret, ACLBLAS_STATUS_SUCCESS);
+    ASSERT_EQ(aclrtSynchronizeDevice(), ACL_SUCCESS);
+    ASSERT_EQ(
+        aclrtMemcpy(c.data(), c.size() * sizeof(float), dev.dC, c.size() * sizeof(float), ACL_MEMCPY_DEVICE_TO_HOST),
+        ACL_SUCCESS);
+    GemmFreeBuffers(dev.dA, dev.dB, dev.dC);
+    aclrtFree(dAlpha);
+    aclrtFree(dBeta);
+    for (int col = 0; col < n; ++col) {
+        for (int row = 0; row < m; ++row) {
+            const size_t pos = static_cast<size_t>(row) + static_cast<size_t>(col) * m;
+            EXPECT_NEAR(c[pos], golden[pos], 1.0e-4f) << "row=" << row << " col=" << col;
+        }
+    }
+}
+
 TEST_F(Arch22SgemmTest, DenseNnProduct)
 {
     RunSgemmCase(handle_, {ACLBLAS_OP_N, ACLBLAS_OP_N, 128, 128, 128, 128, 128, 128, 1.0f, 0.0f});

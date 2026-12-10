@@ -237,8 +237,23 @@ aclblasStatus_t aclblasCgemvBatched(
     uint32_t maxPerCore = CalcBatchPerCore(coreNum, batchCountU, outSizeCalc);
     uint32_t usedCoreNum = (maxPerCore > 0) ? ((totalWork + maxPerCore - 1) / maxPerCore) : 0;
 
+    // issue #1800: alpha/beta 支持 Host/Device 两种位置，解析出 host 副本再写 tiling
+    // （对齐 cgemm_host.cpp ReadCgemmScalars 口径），Device 标量不再被主机解引用
+    aclblasComplex alphaValue{};
+    aclblasComplex betaValue{};
+    aclblasStatus_t scalarRet = ReadScalarFromHostOrDevice(alpha, useStream, alphaValue);
+    if (scalarRet != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasCgemvBatched", "read alpha failed, ret=%d", static_cast<int>(scalarRet));
+        return scalarRet;
+    }
+    scalarRet = ReadScalarFromHostOrDevice(beta, useStream, betaValue);
+    if (scalarRet != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasCgemvBatched", "read beta failed, ret=%d", static_cast<int>(scalarRet));
+        return scalarRet;
+    }
+
     CgemvBatchedTilingData tiling = CalTilingData(
-        batchCountU, static_cast<uint32_t>(m), static_cast<uint32_t>(n), transUint, *alpha, *beta,
+        batchCountU, static_cast<uint32_t>(m), static_cast<uint32_t>(n), transUint, alphaValue, betaValue,
         static_cast<int32_t>(lda), incx, incy, coreNum, usedCoreNum, maxPerCore);
 
     ApplyColSplit2D(tiling, coreNum, batchCountU);

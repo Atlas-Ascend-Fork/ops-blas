@@ -275,8 +275,22 @@ static aclblasStatus_t GemvBatchedImpl(
     uint32_t maxPerCore = (batchCount + coreNum - 1) / coreNum;
     uint32_t usedCoreNum = (maxPerCore > 0) ? ((batchCount + maxPerCore - 1) / maxPerCore) : 0;
     uint32_t transUint = (trans == ACLBLAS_OP_N) ? 0 : 1;
+    // issue #1800: alpha/beta 支持 Host/Device 两种位置，解析出 host 副本再写 tiling
+    // （对齐 cgemm_host.cpp ReadCgemmScalars 口径），Device 标量不再被主机解引用
+    float alphaValue = 0.0f;
+    float betaValue = 0.0f;
+    aclblasStatus_t scalarRet = ReadScalarFromHostOrDevice(alpha, useStream, alphaValue);
+    if (scalarRet != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasGemvBatched", "read alpha failed, ret=%d", static_cast<int>(scalarRet));
+        return scalarRet;
+    }
+    scalarRet = ReadScalarFromHostOrDevice(beta, useStream, betaValue);
+    if (scalarRet != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasGemvBatched", "read beta failed, ret=%d", static_cast<int>(scalarRet));
+        return scalarRet;
+    }
     GemvBatchedTilingData tiling = CalTilingData(
-        (uint32_t)batchCount, (uint32_t)m, (uint32_t)n, dtype, transUint, *alpha, *beta, coreNum, usedCoreNum,
+        (uint32_t)batchCount, (uint32_t)m, (uint32_t)n, dtype, transUint, alphaValue, betaValue, coreNum, usedCoreNum,
         maxPerCore, (int32_t)lda, (int32_t)incx, (int32_t)incy);
 
     const aclError launchRet = gemv_batched_kernel_do(

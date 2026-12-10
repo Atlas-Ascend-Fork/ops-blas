@@ -519,6 +519,47 @@ TEST_F(CgemvBatchedTest, OversizeShapeSpanRejected)
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
 }
 
+// issue #1800: alpha/beta 位于 Device 时与 Host 标量调用结果一致
+TEST_F(CgemvBatchedTest, DeviceScalarsMatchHostCall)
+{
+    const int m = 8;
+    const int n = 4;
+    const int lda = 8;
+    const int batchCount = 2;
+    const aclblasComplex alpha{1.5f, 0.25f};
+    const aclblasComplex beta{2.0f, -0.5f};
+    std::vector<aclblasComplex> a(static_cast<size_t>(batchCount) * lda * n, {0.0f, 0.0f});
+    std::vector<aclblasComplex> x(static_cast<size_t>(batchCount) * n, {0.0f, 0.0f});
+    std::vector<aclblasComplex> yHost(static_cast<size_t>(batchCount) * m, {0.0f, 0.0f});
+    std::vector<aclblasComplex> yDevice(static_cast<size_t>(batchCount) * m, {0.0f, 0.0f});
+    for (size_t i = 0; i < a.size(); ++i) {
+        a[i] = {static_cast<float>((i * 7 + 3) % 11) * 0.25f, static_cast<float>((i * 3 + 1) % 7) * 0.125f};
+    }
+    for (size_t i = 0; i < x.size(); ++i) {
+        x[i] = {static_cast<float>((i * 5 + 1) % 9) * 0.5f, static_cast<float>((i * 2 + 2) % 5) * 0.25f};
+    }
+
+    DeviceBuffer dAlpha(sizeof(aclblasComplex));
+    DeviceBuffer dBeta(sizeof(aclblasComplex));
+    dAlpha.copyFromHost(&alpha, sizeof(alpha));
+    dBeta.copyFromHost(&beta, sizeof(beta));
+
+    ASSERT_EQ(
+        aclblasCgemvBatched_npu(
+            handle_, stream_, ACLBLAS_OP_N, m, n, &alpha, a.data(), lda, x.data(), 1, &beta, yHost.data(), 1,
+            batchCount),
+        ACLBLAS_STATUS_SUCCESS);
+    ASSERT_EQ(
+        aclblasCgemvBatched_npu(
+            handle_, stream_, ACLBLAS_OP_N, m, n, static_cast<const aclblasComplex*>(dAlpha.ptr()), a.data(), lda,
+            x.data(), 1, static_cast<const aclblasComplex*>(dBeta.ptr()), yDevice.data(), 1, batchCount),
+        ACLBLAS_STATUS_SUCCESS);
+    for (size_t i = 0; i < yHost.size(); ++i) {
+        EXPECT_EQ(yHost[i].real, yDevice[i].real) << "i=" << i;
+        EXPECT_EQ(yHost[i].imag, yDevice[i].imag) << "i=" << i;
+    }
+}
+
 INSTANTIATE_TEST_SUITE_P(
     CgemvBatched, CgemvBatchedTest,
     ::testing::ValuesIn(LoadCgemvBatchedCasesWithAssert(ReplaceFileExtension2Csv(__FILE__))),

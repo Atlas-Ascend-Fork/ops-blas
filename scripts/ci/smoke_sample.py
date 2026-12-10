@@ -21,6 +21,12 @@ BLAS_TEST_MODE=smoke 时把每个算子的 CSV 用例做确定性抽样，
      大组保 max(4, size/8) 上限 24，边界样本（首/尾）必留；
   4. 找不到 CSV 或解析失败的算子回退全量。混合抽样时发出 op:ALL，
      让合并测试运行器也运行该算子；所有算子均未抽样时输出为空。
+  5. 形状上限：golden 走参考 BLAS（单线程实现），巨型形状的 CPU golden
+     分钟级（如 4095^3 sgemm ≈ 137 GFLOP，CI runner 实测 ~380s/例），全仓
+     冒烟因此超时。正例按 2*m*n*k*batch 估算 golden 规模（n/k 齐备而无 m
+     的 herk/syrk 族按 4*n*n*k*batch），超过 BLAS_SMOKE_MAX_GFLOP（默认 4，
+     0 关闭）的剔除；负例与无形状列的算子不受影响；全量回归
+     （RUN_FLAGS=--no-smoke）不受影响。剔除清单输出到 stderr 供 CI 排查。
 
 用法：
     python3 smoke_sample.py <soc_arch> <op1> [op2 ...]
@@ -28,7 +34,7 @@ BLAS_TEST_MODE=smoke 时把每个算子的 CSV 用例做确定性抽样，
     "op:case1,case2;op2:...;" 格式（BLAS_TEST_CASES 协议）。
 
 CSV 与 C++ 读取器一致：接受 UTF-8 BOM，跳过空行和 # 注释，去除表头两端空白。
-Host 回归：python3 -m unittest discover -s scripts/ci/tests -p test_csv_input_formats.py
+Host 回归：python3 -m unittest discover -s scripts/ci/tests -p "test_*.py"
 """
 
 import csv
@@ -41,7 +47,51 @@ SMALL_GROUP_KEEP = 12
 LARGE_GROUP_KEEP = 24
 LARGE_GROUP_STEP_DIVISOR = 8
 
+# 冒烟 golden 规模上限（实数等效 GFLOP），env BLAS_SMOKE_MAX_GFLOP 可覆盖，0 关闭
+DEFAULT_MAX_GOLDEN_GFLOP = 4.0
+
 SUCCESS_MARKERS = ("SUCCESS", "ACLBLAS_STATUS_SUCCESS")
+
+
+def smoke_golden_cap():
+    raw = os.environ.get("BLAS_SMOKE_MAX_GFLOP", "").strip()
+    value = DEFAULT_MAX_GOLDEN_GFLOP
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            value = DEFAULT_MAX_GOLDEN_GFLOP
+    return max(value, 0.0) * 1e9
+
+
+def golden_flop_estimate(row):
+    """估算用例的 golden 计算规模（实数等效 FLOP）；无形状列时返回 None。
+
+    gemm 族按 2*m*n*k*batch；无 m 而 n/k 齐备的 herk/syrk 族按
+    4*n*n*k*batch（herk 4n^2k 与 her2k 8n^2k 的折中下界）。估算偏低
+    （复数算子约 4 倍）只会让个别用例留在冒烟，不影响正确性。
+    """
+    def number(key):
+        try:
+            return float((row.get(key) or "").strip())
+        except ValueError:
+            return None
+
+    m, n, k = number("m"), number("n"), number("k")
+    batch = number("batchCount") or 1.0
+    if None not in (m, n, k):
+        return 2 * m * n * k * batch
+    if None not in (n, k):
+        return 4 * n * n * k * batch
+    return None
+
+
+def positive_by_flop(positive, row_by_name):
+    """全部正例的 (估算 FLOP, 用例名)；无形状列按 0 计（视为规模最小）。"""
+    for names in positive.values():
+        for name in names:
+            flop = golden_flop_estimate(row_by_name.get(name))
+            yield (flop if flop is not None else 0.0, name)
 
 
 def is_negative(row):
@@ -99,10 +149,8 @@ def find_csv(op, soc_arch):
     return None
 
 
-def sample_op(op, soc_arch):
-    csv_path = find_csv(op, soc_arch)
-    if not csv_path:
-        return None
+def read_csv_rows(csv_path):
+    """读取 CSV 全部行；空文件或解析失败返回 None（调用方回退全量）。"""
     try:
         with open(csv_path, encoding="utf-8-sig", newline="") as f:
             lines = (line for line in f if line.strip() and not line.lstrip().startswith("#"))
@@ -112,11 +160,14 @@ def sample_op(op, soc_arch):
             rows = list(reader)
     except (OSError, UnicodeError, csv.Error):
         return None
-    if not rows:
-        return None
+    return rows or None
 
+
+def split_cases(op, soc_arch, rows):
+    """按 expect_result 把用例分为正例组（按前缀分组）与负例全量清单。"""
     positive = {}
     negatives = []
+    row_by_name = {}
     for row in rows:
         name = (row.get("case_name") or "").strip()
         if not name:
@@ -124,14 +175,52 @@ def sample_op(op, soc_arch):
         # The arch22 TC_PF family is for full runs or explicitly requested CSV deltas.
         if op == "blasLtMatmul" and soc_arch == "arch22" and name.startswith("TC_PF_"):
             continue
+        row_by_name[name] = row
         if is_negative(row):
             negatives.append(name)
         else:
             positive.setdefault(group_prefix(name), []).append(name)
+    return positive, negatives, row_by_name
+
+
+def drop_oversized(op, picked, positive, negatives, row_by_name, cap):
+    """按 golden 规模上限剔除正例（负例不受影响）；正例全被剔除时兜底保留最小正例。"""
+    if cap <= 0 or not positive:
+        return
+    oversized = set()
+    for name in sorted(picked - set(negatives)):
+        flop = golden_flop_estimate(row_by_name.get(name))
+        if flop is not None and flop > cap:
+            print(
+                f"smoke_sample: drop {op}/{name} (golden ~{flop / 1e9:.1f} GFLOP > cap {cap / 1e9:.1f})",
+                file=sys.stderr,
+            )
+            oversized.add(name)
+    picked -= oversized
+    # 极端兜底：算子所有正例均超上限时，保留规模最小的一个正例，
+    # 保证该算子在冒烟中仍至少执行一个正确性用例而不是整体缺席
+    # （picked 可能仍含负例，必须单独检查正例是否为空）
+    if not (picked - set(negatives)) and positive:
+        keep_name = min(positive_by_flop(positive, row_by_name))[1]
+        picked.add(keep_name)
+        print(f"smoke_sample: keep smallest {op}/{keep_name} (all positives over cap)", file=sys.stderr)
+
+
+def sample_op(op, soc_arch):
+    csv_path = find_csv(op, soc_arch)
+    if not csv_path:
+        return None
+    rows = read_csv_rows(csv_path)
+    if not rows:
+        return None
+
+    positive, negatives, row_by_name = split_cases(op, soc_arch, rows)
 
     picked = set(negatives)
     for prefix in sorted(positive):
         picked.update(sample_group(sorted(positive[prefix])))
+
+    drop_oversized(op, picked, positive, negatives, row_by_name, smoke_golden_cap())
 
     if not picked:
         return None

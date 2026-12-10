@@ -11,10 +11,13 @@
 #include <cstdint>
 #include <limits>
 
+#include "log/log.h"
 #include "cann_ops_blas.h"
 #include "common/helper/aclblas_handle_internal.h"
 #include "common/helper/host_utils.h"
 #include "gemm_kernel.h"
+
+constexpr const char* OP_TAG = "aclblasSgemm";
 
 namespace {
 constexpr int32_t kMatmulTileM = 1024;
@@ -342,9 +345,7 @@ aclblasStatus_t ValidateSgemm(
         return ACLBLAS_STATUS_INVALID_VALUE;
     if (!ValidSgemmLeadingDims(transa, transb, m, n, k, lda, ldb, ldc))
         return ACLBLAS_STATUS_INVALID_VALUE;
-    if (m == 0 || n == 0)
-        return ACLBLAS_STATUS_SUCCESS;
-    return ValidSgemmOperands(k, *alpha, a, b, c) ? ACLBLAS_STATUS_SUCCESS : ACLBLAS_STATUS_INVALID_VALUE;
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 // Selects the row-owner matmul kernel from the raw transpose combination of
@@ -543,6 +544,20 @@ aclblasStatus_t RunTiledProduct(_aclblas_handle* h, GemmArch22Tiling tiling, con
     }
     return ACLBLAS_STATUS_SUCCESS;
 }
+
+// Tiny problems and amplified-alpha cases run a dedicated small kernel that
+// keeps extra product and sum bits for tolerance near cancellation.
+aclblasStatus_t TrySmallSgemmKernel(
+    _aclblas_handle* h, const GemmArch22Tiling& tiling, int m, int n, const float* a, const float* b, float* c)
+{
+    const uint32_t blocks = ClampBlocks(static_cast<uint64_t>(n) * CeilDiv<uint64_t>(m, 8), GetAivCoreCount());
+    if (blocks == 0)
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    sgemm_arch22_small_do(
+        blocks, h->stream, reinterpret_cast<uint8_t*>(const_cast<float*>(a)),
+        reinterpret_cast<uint8_t*>(const_cast<float*>(b)), reinterpret_cast<uint8_t*>(c), tiling);
+    return LastLaunchStatus();
+}
 } // namespace
 
 extern "C" aclblasStatus_t aclblasSgemm(
@@ -550,16 +565,31 @@ extern "C" aclblasStatus_t aclblasSgemm(
     const float* alpha, const float* a, int lda, const float* b, int ldb, const float* beta, float* c, int ldc)
 {
     aclblasStatus_t status = ValidateSgemm(handle, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
-    if (status != ACLBLAS_STATUS_SUCCESS || m == 0 || n == 0)
+    if (status != ACLBLAS_STATUS_SUCCESS)
         return status;
+    if (m == 0 || n == 0)
+        return ACLBLAS_STATUS_SUCCESS;
     auto* h = reinterpret_cast<_aclblas_handle*>(handle);
-    const bool scaleOnly = k == 0 || *alpha == 0.0f;
-    if (scaleOnly && *beta == 1.0f)
+    // Scalar-independent illegal calls (C null) fail fast before the Device
+    // scalar D2H + stream sync cost in the scalar reads below.
+    if (c == nullptr)
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    float alphaValue = 0.0f;
+    float betaValue = 0.0f;
+    // issue #1799: alpha/beta 支持 Host/Device 两种位置，解析出 host 副本再使用
+    status = ReadScalarsFromHostOrDevice(alpha, beta, h->stream, alphaValue, betaValue, OP_TAG);
+    if (status != ACLBLAS_STATUS_SUCCESS)
+        return status;
+    // ValidSgemmOperands 依赖标量解析结果（k>0 且 alpha!=0 才要求 A/B 非空），必须在标量解析之后
+    if (!ValidSgemmOperands(k, alphaValue, a, b, c))
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    const bool scaleOnly = k == 0 || alphaValue == 0.0f;
+    if (scaleOnly && betaValue == 1.0f)
         return ACLBLAS_STATUS_SUCCESS;
     // Isolate synchronous launch failures from stale thread-local errors.
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (scaleOnly) {
-        return ScaleLogicalC(h, m, n, ldc, *beta, c);
+        return ScaleLogicalC(h, m, n, ldc, betaValue, c);
     }
 
     GemmArch22Tiling tiling{};
@@ -571,19 +601,13 @@ extern "C" aclblasStatus_t aclblasSgemm(
     tiling.ldc = ldc;
     tiling.transA = IsTranspose(transa) ? 1 : 0;
     tiling.transB = IsTranspose(transb) ? 1 : 0;
-    tiling.alpha = *alpha;
-    tiling.beta = *beta;
+    tiling.alpha = alphaValue;
+    tiling.beta = betaValue;
     // Amplifying the rounded FP32 dot product can exceed the absolute
     // tolerance near cancellation. Keep additional product and sum bits.
     const bool amplified = tiling.alpha > 64.0f || tiling.alpha < -64.0f;
     if ((m <= 16 && n <= 16 && k <= 16) || amplified) {
-        const uint32_t blocks = ClampBlocks(static_cast<uint64_t>(n) * CeilDiv<uint64_t>(m, 8), GetAivCoreCount());
-        if (blocks == 0)
-            return ACLBLAS_STATUS_INTERNAL_ERROR;
-        sgemm_arch22_small_do(
-            blocks, h->stream, reinterpret_cast<uint8_t*>(const_cast<float*>(a)),
-            reinterpret_cast<uint8_t*>(const_cast<float*>(b)), reinterpret_cast<uint8_t*>(c), tiling);
-        return LastLaunchStatus();
+        return TrySmallSgemmKernel(h, tiling, m, n, a, b, c);
     }
     tiling.cubeBlocks = GetAicCoreCount();
     if (tiling.cubeBlocks == 0)

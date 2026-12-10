@@ -217,13 +217,24 @@ extern "C" aclblasStatus_t aclblasHgemm(
     }
     if (!m || !n)
         return ACLBLAS_STATUS_SUCCESS;
+    // C 非空与标量值无关，提前校验，避免明显非法调用付出 Device 标量 D2H + 流同步代价
+    if (!c) {
+        OP_LOGE(OP_TAG, "c is nullptr");
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    aclblasHalf alphaValue{};
+    aclblasHalf betaValue{};
+    // issue #1799: alpha/beta 支持 Host/Device 两种位置，解析出 host 副本再使用
+    const aclblasStatus_t scalarRet =
+        ReadScalarsFromHostOrDevice(alpha, beta, handle->stream, alphaValue, betaValue, OP_TAG);
+    if (scalarRet != ACLBLAS_STATUS_SUCCESS) {
+        return scalarRet;
+    }
     const HgemmLayout t{
-        m, n, k, lda, ldb, ldc, ta, tb, blas_common::HalfToFloat(*alpha), blas_common::HalfToFloat(*beta)};
+        m, n, k, lda, ldb, ldc, ta, tb, blas_common::HalfToFloat(alphaValue), blas_common::HalfToFloat(betaValue)};
     const bool multiply = k && t.alpha != 0.0f;
-    if (!c || (multiply && (!a || !b))) {
-        OP_LOGE(
-            OP_TAG, "missing matrix: multiply=%d aNull=%d bNull=%d cNull=%d", multiply, a == nullptr, b == nullptr,
-            c == nullptr);
+    if (multiply && (!a || !b)) {
+        OP_LOGE(OP_TAG, "missing matrix: aNull=%d bNull=%d", a == nullptr, b == nullptr);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     auto* out = reinterpret_cast<uint8_t*>(c);
