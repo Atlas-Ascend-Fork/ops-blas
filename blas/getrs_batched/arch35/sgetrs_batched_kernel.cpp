@@ -21,7 +21,7 @@
 
 using namespace AscendC;
 
-constexpr uint32_t GETRS_SIMT_MAX_THREADS = 256;
+constexpr uint32_t GETRS_SIMT_MAX_THREADS = GETRS_RHS_TILE;
 static_assert(
     (GETRS_SIMT_MAX_THREADS & (GETRS_SIMT_MAX_THREADS - 1)) == 0, "GETRS_SIMT_MAX_THREADS must be a power of 2");
 
@@ -46,7 +46,7 @@ __simt_callee__ __aicore__ inline void LoadBToRegs(
     if (threadIdx.x < nrhs) {
         uint32_t col = threadIdx.x;
         for (uint32_t i = 0; i < n; i++) {
-            regs[i] = B[i + col * ldb];
+            regs[i] = B[i + static_cast<uint64_t>(col) * ldb];
         }
     }
 }
@@ -58,18 +58,23 @@ __simt_callee__ __aicore__ inline void StoreRegsToB(
     if (threadIdx.x < nrhs) {
         uint32_t col = threadIdx.x;
         for (uint32_t i = 0; i < n; i++) {
-            B[i + col * ldb] = regs[i];
+            B[i + static_cast<uint64_t>(col) * ldb] = regs[i];
         }
     }
     asc_syncthreads();
 }
 
-// Helper: read A, B pointers and pivot offset for one batch (shared by all VF functions).
-__simt_callee__ __aicore__ inline void ReadBatchPtrs(
-    GM_ADDR aarrayBase, GM_ADDR barrayBase, uint32_t batchIdx, __gm__ float*& A, __gm__ float*& B)
+// One work unit owns at most 256 RHS columns of one batch; no matrix scratch is replicated.
+__simt_callee__ __aicore__ inline uint32_t ReadWorkPtrs(
+    GM_ADDR aarrayBase, GM_ADDR barrayBase, uint64_t work, uint32_t nrhs, uint32_t rhsTiles, uint32_t ldb,
+    __gm__ float*& A, __gm__ float*& B, uint32_t& tileRhs)
 {
+    const uint32_t batchIdx = static_cast<uint32_t>(work / rhsTiles);
+    const uint32_t colStart = static_cast<uint32_t>(work % rhsTiles) * GETRS_RHS_TILE;
+    tileRhs = nrhs - colStart < GETRS_RHS_TILE ? nrhs - colStart : GETRS_RHS_TILE;
     A = ReadPtrFromArray(aarrayBase, batchIdx);
-    B = ReadPtrFromArray(barrayBase, batchIdx);
+    B = ReadPtrFromArray(barrayBase, batchIdx) + static_cast<uint64_t>(colStart) * ldb;
+    return batchIdx;
 }
 
 __simt_callee__ __aicore__ inline __gm__ int* ReadPivotPtr(__gm__ int* pivotArray, uint32_t batchIdx, uint32_t n)
@@ -87,7 +92,7 @@ __simt_callee__ __aicore__ inline void ApplyPermutationNrhs(
             uint32_t col = threadIdx.x;
             float regs[GETRS_REG_TILE_N] = {};
             for (uint32_t i = 0; i < n; i++) {
-                regs[i] = B[i + col * ldb];
+                regs[i] = B[i + static_cast<uint64_t>(col) * ldb];
             }
             for (uint32_t k = 0; k < n; k++) {
                 int pivotRow = piv[k] - 1;
@@ -99,7 +104,7 @@ __simt_callee__ __aicore__ inline void ApplyPermutationNrhs(
                 }
             }
             for (uint32_t i = 0; i < n; i++) {
-                B[i + col * ldb] = regs[i];
+                B[i + static_cast<uint64_t>(col) * ldb] = regs[i];
             }
         }
         asc_syncthreads();
@@ -108,9 +113,10 @@ __simt_callee__ __aicore__ inline void ApplyPermutationNrhs(
             int pivotRow = piv[k] - 1;
             if (pivotRow >= 0 && pivotRow < static_cast<int>(n) && pivotRow != static_cast<int>(k)) {
                 if (threadIdx.x < nrhs) {
-                    float tmp = B[k + threadIdx.x * ldb];
-                    B[k + threadIdx.x * ldb] = B[static_cast<uint32_t>(pivotRow) + threadIdx.x * ldb];
-                    B[static_cast<uint32_t>(pivotRow) + threadIdx.x * ldb] = tmp;
+                    float tmp = B[k + static_cast<uint64_t>(threadIdx.x) * ldb];
+                    B[k + static_cast<uint64_t>(threadIdx.x) * ldb] =
+                        B[static_cast<uint32_t>(pivotRow) + static_cast<uint64_t>(threadIdx.x) * ldb];
+                    B[static_cast<uint32_t>(pivotRow) + static_cast<uint64_t>(threadIdx.x) * ldb] = tmp;
                 }
             }
             asc_syncthreads();
@@ -127,7 +133,7 @@ __simt_callee__ __aicore__ inline void ApplyInversePermutationNrhs(
             uint32_t col = threadIdx.x;
             float regs[GETRS_REG_TILE_N] = {};
             for (uint32_t i = 0; i < n; i++) {
-                regs[i] = B[i + col * ldb];
+                regs[i] = B[i + static_cast<uint64_t>(col) * ldb];
             }
             for (int32_t k = static_cast<int32_t>(n) - 1; k >= 0; k--) {
                 int pivotRow = piv[k] - 1;
@@ -140,7 +146,7 @@ __simt_callee__ __aicore__ inline void ApplyInversePermutationNrhs(
                 }
             }
             for (uint32_t i = 0; i < n; i++) {
-                B[i + col * ldb] = regs[i];
+                B[i + static_cast<uint64_t>(col) * ldb] = regs[i];
             }
         }
         asc_syncthreads();
@@ -151,9 +157,9 @@ __simt_callee__ __aicore__ inline void ApplyInversePermutationNrhs(
                 uint32_t pr = static_cast<uint32_t>(pivotRow);
                 uint32_t uk = static_cast<uint32_t>(k);
                 if (threadIdx.x < nrhs) {
-                    float tmp = B[uk + threadIdx.x * ldb];
-                    B[uk + threadIdx.x * ldb] = B[pr + threadIdx.x * ldb];
-                    B[pr + threadIdx.x * ldb] = tmp;
+                    float tmp = B[uk + static_cast<uint64_t>(threadIdx.x) * ldb];
+                    B[uk + static_cast<uint64_t>(threadIdx.x) * ldb] = B[pr + static_cast<uint64_t>(threadIdx.x) * ldb];
+                    B[pr + static_cast<uint64_t>(threadIdx.x) * ldb] = tmp;
                 }
             }
             asc_syncthreads();
@@ -171,16 +177,16 @@ __simt_callee__ __aicore__ inline void ForwardSolveNrhs(
             uint32_t col = threadIdx.x;
             float regs[GETRS_REG_TILE_N] = {};
             for (uint32_t i = 0; i < n; i++) {
-                regs[i] = B[i + col * ldb];
+                regs[i] = B[i + static_cast<uint64_t>(col) * ldb];
             }
             for (uint32_t j = 0; j < n; j++) {
                 float bJC = regs[j];
                 for (uint32_t i = j + 1; i < n; i++) {
-                    regs[i] -= A[i + j * lda] * bJC;
+                    regs[i] -= A[i + static_cast<uint64_t>(j) * lda] * bJC;
                 }
             }
             for (uint32_t i = 0; i < n; i++) {
-                B[i + col * ldb] = regs[i];
+                B[i + static_cast<uint64_t>(col) * ldb] = regs[i];
             }
         }
         asc_syncthreads();
@@ -188,11 +194,11 @@ __simt_callee__ __aicore__ inline void ForwardSolveNrhs(
         for (uint32_t j = 0; j < n; j++) {
             float bJC = 0.0f;
             if (threadIdx.x < nrhs) {
-                bJC = B[j + threadIdx.x * ldb];
+                bJC = B[j + static_cast<uint64_t>(threadIdx.x) * ldb];
             }
             if (threadIdx.x < nrhs) {
                 for (uint32_t i = j + 1; i < n; i++) {
-                    B[i + threadIdx.x * ldb] -= A[i + j * lda] * bJC;
+                    B[i + static_cast<uint64_t>(threadIdx.x) * ldb] -= A[i + static_cast<uint64_t>(j) * lda] * bJC;
                 }
             }
             asc_syncthreads();
@@ -208,12 +214,12 @@ __simt_callee__ __aicore__ inline void BackwardSolveNrhsReg(
     LoadBToRegs(B, ldb, n, nrhs, regs);
     for (int32_t j = static_cast<int32_t>(n) - 1; j >= 0; j--) {
         uint32_t uj = static_cast<uint32_t>(j);
-        float ujj = A[uj + uj * lda];
+        float ujj = A[uj + static_cast<uint64_t>(uj) * lda];
         if (threadIdx.x < nrhs) {
             float bJC = regs[uj] / ujj;
             regs[uj] = bJC;
             for (uint32_t i = 0; i < uj; i++) {
-                regs[i] -= A[i + uj * lda] * bJC;
+                regs[i] -= A[i + static_cast<uint64_t>(uj) * lda] * bJC;
             }
         }
         asc_syncthreads();
@@ -227,16 +233,16 @@ __simt_callee__ __aicore__ inline void BackwardSolveNrhsGeneral(
 {
     for (int32_t j = static_cast<int32_t>(n) - 1; j >= 0; j--) {
         uint32_t uj = static_cast<uint32_t>(j);
-        float ujj = A[uj + uj * lda];
+        float ujj = A[uj + static_cast<uint64_t>(uj) * lda];
         float bJC = 0.0f;
         if (threadIdx.x < nrhs) {
-            bJC = B[uj + threadIdx.x * ldb] / ujj;
-            B[uj + threadIdx.x * ldb] = bJC;
+            bJC = B[uj + static_cast<uint64_t>(threadIdx.x) * ldb] / ujj;
+            B[uj + static_cast<uint64_t>(threadIdx.x) * ldb] = bJC;
         }
         asc_syncthreads();
         if (threadIdx.x < nrhs) {
             for (uint32_t i = 0; i < uj; i++) {
-                B[i + threadIdx.x * ldb] -= A[i + uj * lda] * bJC;
+                B[i + static_cast<uint64_t>(threadIdx.x) * ldb] -= A[i + static_cast<uint64_t>(uj) * lda] * bJC;
             }
         }
         asc_syncthreads();
@@ -262,12 +268,12 @@ __simt_callee__ __aicore__ inline void BackwardSolveTNrhsReg(
     float regs[GETRS_REG_TILE_N] = {};
     LoadBToRegs(B, ldb, n, nrhs, regs);
     for (uint32_t j = 0; j < n; j++) {
-        float ujj = A[j + j * lda];
+        float ujj = A[j + static_cast<uint64_t>(j) * lda];
         if (threadIdx.x < nrhs) {
             float bJC = regs[j] / ujj;
             regs[j] = bJC;
             for (uint32_t i = j + 1; i < n; i++) {
-                regs[i] -= A[j + i * lda] * bJC;
+                regs[i] -= A[j + static_cast<uint64_t>(i) * lda] * bJC;
             }
         }
         asc_syncthreads();
@@ -280,16 +286,16 @@ __simt_callee__ __aicore__ inline void BackwardSolveTNrhsGeneral(
     __gm__ float* A, uint32_t lda, __gm__ float* B, uint32_t ldb, uint32_t n, uint32_t nrhs)
 {
     for (uint32_t j = 0; j < n; j++) {
-        float ujj = A[j + j * lda];
+        float ujj = A[j + static_cast<uint64_t>(j) * lda];
         float bJC = 0.0f;
         if (threadIdx.x < nrhs) {
-            bJC = B[j + threadIdx.x * ldb] / ujj;
-            B[j + threadIdx.x * ldb] = bJC;
+            bJC = B[j + static_cast<uint64_t>(threadIdx.x) * ldb] / ujj;
+            B[j + static_cast<uint64_t>(threadIdx.x) * ldb] = bJC;
         }
         asc_syncthreads();
         if (threadIdx.x < nrhs) {
             for (uint32_t i = j + 1; i < n; i++) {
-                B[i + threadIdx.x * ldb] -= A[j + i * lda] * bJC;
+                B[i + static_cast<uint64_t>(threadIdx.x) * ldb] -= A[j + static_cast<uint64_t>(i) * lda] * bJC;
             }
         }
         asc_syncthreads();
@@ -318,7 +324,7 @@ __simt_callee__ __aicore__ inline void ForwardSolveTNrhsReg(
         uint32_t uj = static_cast<uint32_t>(j);
         if (threadIdx.x < nrhs) {
             for (uint32_t i = uj + 1; i < n; i++) {
-                regs[uj] -= A[i + uj * lda] * regs[i];
+                regs[uj] -= A[i + static_cast<uint64_t>(uj) * lda] * regs[i];
             }
         }
         asc_syncthreads();
@@ -333,11 +339,11 @@ __simt_callee__ __aicore__ inline void ForwardSolveTNrhsGeneral(
     for (int32_t j = static_cast<int32_t>(n) - 1; j >= 0; j--) {
         uint32_t uj = static_cast<uint32_t>(j);
         if (threadIdx.x < nrhs) {
-            float bJC = B[uj + threadIdx.x * ldb];
+            float bJC = B[uj + static_cast<uint64_t>(threadIdx.x) * ldb];
             for (uint32_t i = uj + 1; i < n; i++) {
-                bJC -= A[i + uj * lda] * B[i + threadIdx.x * ldb];
+                bJC -= A[i + static_cast<uint64_t>(uj) * lda] * B[i + static_cast<uint64_t>(threadIdx.x) * ldb];
             }
-            B[uj + threadIdx.x * ldb] = bJC;
+            B[uj + static_cast<uint64_t>(threadIdx.x) * ldb] = bJC;
         }
         asc_syncthreads();
     }
@@ -356,45 +362,45 @@ __simt_callee__ __aicore__ inline void ForwardSolveTNrhs(
 
 // SIMT VF: with pivot (dispatches N vs T/C inside batch loop).
 __simt_vf__ __aicore__ LAUNCH_BOUND(GETRS_SIMT_MAX_THREADS) inline void GetrsSimtPivot(
-    uint32_t n, uint32_t nrhs, uint32_t lda, uint32_t ldb, uint32_t numBatch, uint32_t startBatch, GM_ADDR aarrayBase,
-    GM_ADDR barrayBase, __gm__ int* pivotArray, uint32_t trans)
+    uint32_t n, uint32_t nrhs, uint32_t lda, uint32_t ldb, uint64_t numWork, uint64_t startWork, uint32_t rhsTiles,
+    GM_ADDR aarrayBase, GM_ADDR barrayBase, __gm__ int* pivotArray, uint32_t trans)
 {
-    for (uint32_t b = 0; b < numBatch; b++) {
-        uint32_t batchIdx = startBatch + b;
+    for (uint64_t work = startWork; work < startWork + numWork; work++) {
         __gm__ float* A;
         __gm__ float* B;
-        ReadBatchPtrs(aarrayBase, barrayBase, batchIdx, A, B);
+        uint32_t tileRhs;
+        const uint32_t batchIdx = ReadWorkPtrs(aarrayBase, barrayBase, work, nrhs, rhsTiles, ldb, A, B, tileRhs);
         __gm__ int* piv = ReadPivotPtr(pivotArray, batchIdx, n);
 
         if (trans == GETRS_TRANS_N) {
-            ApplyPermutationNrhs(B, ldb, n, nrhs, piv);
-            ForwardSolveNrhs(A, lda, B, ldb, n, nrhs);
-            BackwardSolveNrhs(A, lda, B, ldb, n, nrhs);
+            ApplyPermutationNrhs(B, ldb, n, tileRhs, piv);
+            ForwardSolveNrhs(A, lda, B, ldb, n, tileRhs);
+            BackwardSolveNrhs(A, lda, B, ldb, n, tileRhs);
         } else {
-            BackwardSolveTNrhs(A, lda, B, ldb, n, nrhs);
-            ForwardSolveTNrhs(A, lda, B, ldb, n, nrhs);
-            ApplyInversePermutationNrhs(B, ldb, n, nrhs, piv);
+            BackwardSolveTNrhs(A, lda, B, ldb, n, tileRhs);
+            ForwardSolveTNrhs(A, lda, B, ldb, n, tileRhs);
+            ApplyInversePermutationNrhs(B, ldb, n, tileRhs, piv);
         }
     }
 }
 
 // SIMT VF: without pivot (dispatches N vs T/C inside batch loop).
 __simt_vf__ __aicore__ LAUNCH_BOUND(GETRS_SIMT_MAX_THREADS) inline void GetrsSimtNoPivot(
-    uint32_t n, uint32_t nrhs, uint32_t lda, uint32_t ldb, uint32_t numBatch, uint32_t startBatch, GM_ADDR aarrayBase,
-    GM_ADDR barrayBase, uint32_t trans)
+    uint32_t n, uint32_t nrhs, uint32_t lda, uint32_t ldb, uint64_t numWork, uint64_t startWork, uint32_t rhsTiles,
+    GM_ADDR aarrayBase, GM_ADDR barrayBase, uint32_t trans)
 {
-    for (uint32_t b = 0; b < numBatch; b++) {
-        uint32_t batchIdx = startBatch + b;
+    for (uint64_t work = startWork; work < startWork + numWork; work++) {
         __gm__ float* A;
         __gm__ float* B;
-        ReadBatchPtrs(aarrayBase, barrayBase, batchIdx, A, B);
+        uint32_t tileRhs;
+        ReadWorkPtrs(aarrayBase, barrayBase, work, nrhs, rhsTiles, ldb, A, B, tileRhs);
 
         if (trans == GETRS_TRANS_N) {
-            ForwardSolveNrhs(A, lda, B, ldb, n, nrhs);
-            BackwardSolveNrhs(A, lda, B, ldb, n, nrhs);
+            ForwardSolveNrhs(A, lda, B, ldb, n, tileRhs);
+            BackwardSolveNrhs(A, lda, B, ldb, n, tileRhs);
         } else {
-            BackwardSolveTNrhs(A, lda, B, ldb, n, nrhs);
-            ForwardSolveTNrhs(A, lda, B, ldb, n, nrhs);
+            BackwardSolveTNrhs(A, lda, B, ldb, n, tileRhs);
+            ForwardSolveTNrhs(A, lda, B, ldb, n, tileRhs);
         }
     }
 }
@@ -413,9 +419,9 @@ extern "C" __global__ __aicore__ void sgetrs_batched_kernel(
         return;
     }
 
-    uint32_t startBatch = static_cast<uint32_t>(static_cast<int64_t>(blockId) * tiling.batchPerCore);
-    uint32_t numBatch = (blockId == tiling.usedCoreNum - 1) ? tiling.batchTail : tiling.batchPerCore;
-    if (numBatch == 0) {
+    uint64_t startWork = static_cast<uint64_t>(blockId) * tiling.workPerCore;
+    uint64_t numWork = (blockId == tiling.usedCoreNum - 1) ? tiling.workTail : tiling.workPerCore;
+    if (numWork == 0) {
         return;
     }
 
@@ -423,12 +429,12 @@ extern "C" __global__ __aicore__ void sgetrs_batched_kernel(
 
     if (tiling.usePivot) {
         asc_vf_call<GetrsSimtPivot>(
-            dim3{GETRS_SIMT_MAX_THREADS, 1, 1}, tiling.n, tiling.nrhs, tiling.lda, tiling.ldb, numBatch, startBatch,
-            aarray, barray, pivots, tiling.trans);
+            dim3{GETRS_SIMT_MAX_THREADS, 1, 1}, tiling.n, tiling.nrhs, tiling.lda, tiling.ldb, numWork, startWork,
+            tiling.rhsTiles, aarray, barray, pivots, tiling.trans);
     } else {
         asc_vf_call<GetrsSimtNoPivot>(
-            dim3{GETRS_SIMT_MAX_THREADS, 1, 1}, tiling.n, tiling.nrhs, tiling.lda, tiling.ldb, numBatch, startBatch,
-            aarray, barray, tiling.trans);
+            dim3{GETRS_SIMT_MAX_THREADS, 1, 1}, tiling.n, tiling.nrhs, tiling.lda, tiling.ldb, numWork, startWork,
+            tiling.rhsTiles, aarray, barray, tiling.trans);
     }
 }
 

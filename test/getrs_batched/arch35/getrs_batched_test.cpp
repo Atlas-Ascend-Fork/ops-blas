@@ -79,7 +79,7 @@ static int GetExpectedErrorInfoValue(const SgetrsBatchedParam& p)
         return -2;
     if (p.n < 0)
         return -3;
-    if (p.nrhs < 0 || p.nrhs > 256)
+    if (p.nrhs < 0)
         return -4;
     if (p.n > 0 && p.nrhs > 0 && p.batchCount > 0 && p.matrixType == GetrsMatrixType::NULLPTR_AARRAY)
         return -5;
@@ -159,6 +159,9 @@ static void TestNoOpPath(const SgetrsBatchedParam& p, aclblasHandle_t handle)
     aclblasStatus_t ret = aclblasSgetrsBatched_npu(
         handle, p.trans, p.n, p.nrhs, aPtr, p.lda, nullptr, bPtr, p.ldb, infoPtr, p.batchCount);
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(p.expectResult));
+    if (infoPtr != nullptr && ret == ACLBLAS_STATUS_SUCCESS) {
+        EXPECT_EQ(info, 0);
+    }
 }
 
 // ---------------------------------------------------------------------------

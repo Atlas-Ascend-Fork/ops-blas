@@ -24,8 +24,6 @@
 #include "common/helper/aclblas_handle_internal.h"
 #include "common/helper/host_utils.h"
 
-static constexpr uint32_t GETRS_SIMT_MAX_THREADS_HOST = 256;
-
 // Parameter position indices (LAPACK convention):
 //   aclblasSgetrsBatched(handle, trans, n, nrhs, Aarray, lda, devIpiv, Barray, ldb, info, batchCount)
 //   Position:                 1       2    3   4     5       6     7       8       9    10    11
@@ -61,8 +59,8 @@ static aclblasStatus_t ValidateSgetrsBatchedParams(
         SetInfo(info, -GETRS_PARAM_N);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (nrhs < 0 || nrhs > static_cast<int>(GETRS_SIMT_MAX_THREADS_HOST)) {
-        OP_LOGE("aclblasSgetrsBatched", "nrhs must be in [0, %u], got %d", GETRS_SIMT_MAX_THREADS_HOST, nrhs);
+    if (nrhs < 0) {
+        OP_LOGE("aclblasSgetrsBatched", "nrhs must be >= 0, got %d", nrhs);
         SetInfo(info, -GETRS_PARAM_NRHS);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
@@ -101,17 +99,19 @@ static SgetrsBatchedTilingData ComputeTiling(
     if (coreNum == 0) {
         return tiling;
     }
-    uint32_t uBatchCount = static_cast<uint32_t>(batchCount);
-    uint32_t batchPerCore = (uBatchCount - 1) / coreNum + 1;
-    uint32_t usedCoreNum = (uBatchCount - 1) / batchPerCore + 1;
+    const uint32_t rhsTiles = (static_cast<uint32_t>(nrhs) - 1U) / GETRS_RHS_TILE + 1U;
+    const uint64_t workCount = static_cast<uint64_t>(batchCount) * rhsTiles;
+    const uint64_t workPerCore = (workCount - 1U) / coreNum + 1U;
+    const uint32_t usedCoreNum = static_cast<uint32_t>((workCount - 1U) / workPerCore + 1U);
 
     tiling.n = static_cast<uint32_t>(n);
     tiling.nrhs = static_cast<uint32_t>(nrhs);
     tiling.lda = static_cast<uint32_t>(lda);
     tiling.ldb = static_cast<uint32_t>(ldb);
     tiling.usedCoreNum = usedCoreNum;
-    tiling.batchPerCore = batchPerCore;
-    tiling.batchTail = uBatchCount - (usedCoreNum - 1) * batchPerCore;
+    tiling.rhsTiles = rhsTiles;
+    tiling.workPerCore = workPerCore;
+    tiling.workTail = workCount - (usedCoreNum - 1U) * workPerCore;
     tiling.usePivot = (devIpiv != nullptr) ? 1u : 0u;
     switch (trans) {
         case ACLBLAS_OP_N:
@@ -144,9 +144,8 @@ static aclblasStatus_t LaunchSgetrsBatchedKernel(
 
     OP_LOGD(
         "aclblasSgetrsBatched",
-        "tiling: n=%u nrhs=%u lda=%u ldb=%u usedCoreNum=%u batchPerCore=%u batchTail=%u usePivot=%u trans=%u", tiling.n,
-        tiling.nrhs, tiling.lda, tiling.ldb, tiling.usedCoreNum, tiling.batchPerCore, tiling.batchTail, tiling.usePivot,
-        tiling.trans);
+        "tiling: n=%u nrhs=%u lda=%u ldb=%u usedCoreNum=%u rhsTiles=%u usePivot=%u trans=%u", tiling.n,
+        tiling.nrhs, tiling.lda, tiling.ldb, tiling.usedCoreNum, tiling.rhsTiles, tiling.usePivot, tiling.trans);
     OP_LOGI(
         "aclblasSgetrsBatched",
         "launching kernel: blocks=%u, cores=%u, n=%u, nrhs=%u, trans=%u, usePivot=%u, batchCount=%d",

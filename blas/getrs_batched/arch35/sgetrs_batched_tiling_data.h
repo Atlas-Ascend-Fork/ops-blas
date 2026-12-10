@@ -20,6 +20,7 @@
 inline constexpr uint32_t GETRS_TRANS_N = 0;
 inline constexpr uint32_t GETRS_TRANS_T = 1;
 inline constexpr uint32_t GETRS_TRANS_C = 2;
+inline constexpr uint32_t GETRS_RHS_TILE = 256;
 
 struct SgetrsBatchedTilingData {
     uint32_t n;            // matrix dimension (square matrix side length)
@@ -27,8 +28,9 @@ struct SgetrsBatchedTilingData {
     uint32_t lda;          // leading dimension of Aarray[i]
     uint32_t ldb;          // leading dimension of Barray[i]
     uint32_t usedCoreNum;  // actually used Core count
-    uint32_t batchPerCore; // batches per core (except last core)
-    uint32_t batchTail;    // batches for the last core
+    uint32_t rhsTiles;     // ceil(nrhs / GETRS_RHS_TILE)
+    uint64_t workPerCore;  // (batch, RHS tile) units per core (except last core)
+    uint64_t workTail;     // work units for the last core
     uint32_t usePivot;     // 1 = use pivoting, 0 = no pivoting (devIpiv == NULL)
     uint32_t trans;        // 0 = OP_N, 1 = OP_T, 2 = OP_C
 };

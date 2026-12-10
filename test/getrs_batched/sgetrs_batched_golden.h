@@ -41,7 +41,7 @@ inline void ValidateGetrsBatchedParams(
         status = ACLBLAS_STATUS_INVALID_ENUM;
         return;
     }
-    if (n < 0 || nrhs < 0 || nrhs > 256 || batchCount < 0) {
+    if (n < 0 || nrhs < 0 || batchCount < 0) {
         status = ACLBLAS_STATUS_INVALID_VALUE;
         return;
     }

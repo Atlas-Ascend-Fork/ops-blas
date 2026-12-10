@@ -39,7 +39,7 @@ aclblasStatus_t aclblasSgetrsBatched(aclblasHandle_t handle, aclblasOperation_t 
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带 stream，Host 内存 |
 | trans | 输入 | aclblasOperation_t | 转置操作类型：ACLBLAS_OP_N（不转置）、ACLBLAS_OP_T（转置）、ACLBLAS_OP_C（共轭转置，实数域等价于转置），Host 内存 |
 | n | 输入 | int | 每个矩阵 Aarray[i] 的行数和列数（方阵边长），n >= 0，Host 内存 |
-| nrhs | 输入 | int | 每个矩阵 Barray[i] 的列数（右端项数量），nrhs >= 0，nrhs <= 256，Host 内存 |
+| nrhs | 输入 | int | 每个矩阵 Barray[i] 的列数（右端项数量），nrhs >= 0，Host 内存 |
 | Aarray | 输入 | const float *const []（FP32） | Device 侧指针数组，每个元素指向 Device 内存中已 LU 分解的 n×n float 矩阵（列主序），Device 内存 |
 | lda | 输入 | int | 每个矩阵 Aarray[i] 的 leading dimension，lda >= max(1, n)，Host 内存 |
 | devIpiv | 输入 | const int* | 大小为 n × batchCount 的数组，存储每个矩阵的主元序列（来自 aclblasSgetrfBatched 输出，按 LAPACK 约定为 1-based），可为 NULL，Device 内存 |
@@ -51,7 +51,7 @@ aclblasStatus_t aclblasSgetrsBatched(aclblasHandle_t handle, aclblasOperation_t 
 #### 约束说明
 
 - n >= 0, nrhs >= 0, batchCount >= 0
-- nrhs <= 256
+- 右端项按每块至多 256 列在同一次内核启动内调度
 - lda >= max(1, n), ldb >= max(1, n)
 - 在 n、nrhs、batchCount、lda、ldb 等结构参数通过校验后，n == 0、nrhs == 0 或 batchCount == 0 时返回成功，不启动 Kernel
 - 矩阵以列主序（Column-major）存储，与 LAPACK 标准一致
