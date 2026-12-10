@@ -1019,9 +1019,8 @@ Level 3 接口在矩阵之间进行运算，典型操作包括对称矩阵乘法
 | [aclblasCsyrkx](../../blas/syrkx/README.md) | 单精度复数对称秩-k 更新扩展（A≠B） |
 | [aclblasCsyrkEx](../../blas/syrk/README.md) | 单精度复数对称秩-k 更新扩展（Atlas 950PR） |
 | [aclblasCherk](../../blas/herk/README.md) | 单精度复数 Hermitian 秩-k 更新 |
-| [aclblasCherk3mEx](../../blas/herk/README.md#aclblascherk3mex) | 950PR 上的 3M Hermitian 秩-k 更新，支持交错 complex-int8 和 complex64 输入 |
+| [aclblasCherk3mEx](../../blas/herk/README.md#aclblascherk3mex) | 单精度复数 3M（三乘法）Hermitian 秩-k 更新（Atlas 950PR），支持交错 complex-int8 和 complex64 输入 |
 | [aclblasCherkx](../../blas/herkx/README.md) | 单精度复数 Hermitian 秩-k 更新扩展（A≠B） |
-| [aclblasCherk3mEx](../../blas/herk/README.md#aclblascherk3mex) | 单精度复数 3M（三乘法）Hermitian 秩-k 更新（Atlas 950PR） |
 | [aclblasCher2k](../../blas/her2k/README.md) | 单精度复数 Hermitian 秩-2k 更新 |
 | [aclblasSsymm](../../blas/symm/README.md) | 单精度浮点对称矩阵乘法 |
 | [aclblasCsymm](../../blas/symm/README.md) | 单精度复数对称矩阵乘法 |
