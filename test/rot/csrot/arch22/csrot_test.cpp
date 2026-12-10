@@ -22,13 +22,6 @@
 #include "cann_ops_blas.h"
 #include "device.h"
 
-#define CHECK_RET(cond, return_expr) \
-    do {                             \
-        if (!(cond)) {               \
-            return_expr;             \
-        }                            \
-    } while (0)
-
 #define LOG_PRINT(message, ...)         \
     do {                                \
         printf(message, ##__VA_ARGS__); \
@@ -182,8 +175,10 @@ static int32_t RunCsrotStrideCase(
                       << " call ret=" << callRet << std::endl;
             return 1;
         }
-        CHECK_RET(aclrtSynchronizeStream(stream) == ACL_SUCCESS, LOG_PRINT("aclrtSynchronizeStream failed\n");
-                  return 1);
+        if (aclrtSynchronizeStream(stream) != ACL_SUCCESS) {
+            LOG_PRINT("aclrtSynchronizeStream failed\n");
+            return 1;
+        }
         xDev.copyToHost(xHost.data(), xDev.size());
         yDev.copyToHost(yHost.data(), yDev.size());
         if (VerifyResult(xHost, yHost, goldenX, goldenY) != 0) {
@@ -234,19 +229,34 @@ int32_t main(int32_t argc, char* argv[])
     std::vector<aclblasComplex> y(n, aclblasComplex{2.0f, -1.0f});
 
     aclInit(nullptr);
-    aclrtSetDevice(deviceId);
 
     aclblasHandle_t handle = nullptr;
     aclrtStream stream = nullptr;
     int32_t ret = 0;
+    aclError aclRet = aclrtSetDevice(deviceId);
+    if (aclRet != ACL_SUCCESS) {
+        LOG_PRINT("aclrtSetDevice failed. ERROR: %d\n", aclRet);
+        aclFinalize();
+        return aclRet;
+    }
     handle = nullptr;
     stream = nullptr;
     ret = aclblasCreate(&handle);
-    CHECK_RET(ret == ACLBLAS_STATUS_SUCCESS, LOG_PRINT("aclblasCreate failed. ERROR: %d\n", ret); aclFinalize();
-              return ret);
-    aclrtCreateStream(&stream);
+    if (ret != ACLBLAS_STATUS_SUCCESS) {
+        LOG_PRINT("aclblasCreate failed. ERROR: %d\n", ret);
+        aclFinalize();
+        return ret;
+    }
+    aclRet = aclrtCreateStream(&stream);
+    if (aclRet != ACL_SUCCESS) {
+        LOG_PRINT("aclrtCreateStream failed. ERROR: %d\n", aclRet);
+        goto cleanup;
+    }
     ret = aclblasSetStream(handle, stream);
-    CHECK_RET(ret == ACLBLAS_STATUS_SUCCESS, LOG_PRINT("aclblasSetStream failed. ERROR: %d\n", ret); goto cleanup);
+    if (ret != ACLBLAS_STATUS_SUCCESS) {
+        LOG_PRINT("aclblasSetStream failed. ERROR: %d\n", ret);
+        goto cleanup;
+    }
 
     {
         // golden 必须基于设备调用前的原始输入计算：csrot 会就地改写 x/y，
@@ -275,11 +285,15 @@ int32_t main(int32_t argc, char* argv[])
         ret = aclblasCsrot(
             handle, n, static_cast<aclblasComplex*>(xDev.ptr()), 1, static_cast<aclblasComplex*>(yDev.ptr()), 1, &c,
             &s);
-        CHECK_RET(ret == ACLBLAS_STATUS_SUCCESS, LOG_PRINT("aclblasCsrot failed. ERROR: %d\n", ret); goto cleanup);
+        if (ret != ACLBLAS_STATUS_SUCCESS) {
+            LOG_PRINT("aclblasCsrot failed. ERROR: %d\n", ret);
+            goto cleanup;
+        }
 
-        CHECK_RET(aclrtSynchronizeStream(stream) == ACL_SUCCESS,
-                  LOG_PRINT("aclrtSynchronizeStream failed. ERROR: %d\n", ret);
-                  goto cleanup);
+        if (aclrtSynchronizeStream(stream) != ACL_SUCCESS) {
+            LOG_PRINT("aclrtSynchronizeStream failed. ERROR: %d\n", ret);
+            goto cleanup;
+        }
         try {
             xDev.copyToHost(x.data(), xDev.size());
             yDev.copyToHost(y.data(), yDev.size());
