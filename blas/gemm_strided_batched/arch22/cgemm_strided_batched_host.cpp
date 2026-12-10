@@ -50,8 +50,8 @@ bool UseCube(const CgemmSbTiling& t, bool small, bool alphaZero)
 }
 
 CgemmSbTiling MakeTiling(
-    aclblasOperation_t transa, aclblasOperation_t transb, int m, int n, int k, const aclblasComplex* alpha, int lda,
-    int64_t strideA, int ldb, int64_t strideB, const aclblasComplex* beta, int ldc, int64_t strideC)
+    aclblasOperation_t transa, aclblasOperation_t transb, int m, int n, int k, const aclblasComplex& alphaValue,
+    const aclblasComplex& betaValue, int lda, int64_t strideA, int ldb, int64_t strideB, int ldc, int64_t strideC)
 {
     CgemmSbTiling tiling{};
     tiling.m = static_cast<uint32_t>(m);
@@ -65,10 +65,10 @@ CgemmSbTiling MakeTiling(
     tiling.ldc = static_cast<uint32_t>(ldc);
     tiling.transA = static_cast<uint32_t>(transa);
     tiling.transB = static_cast<uint32_t>(transb);
-    tiling.alphaReal = alpha->real;
-    tiling.alphaImag = alpha->imag;
-    tiling.betaReal = beta->real;
-    tiling.betaImag = beta->imag;
+    tiling.alphaReal = alphaValue.real;
+    tiling.alphaImag = alphaValue.imag;
+    tiling.betaReal = betaValue.real;
+    tiling.betaImag = betaValue.imag;
     tiling.batchCount = 1U;
     tiling.strideA = strideA;
     tiling.strideB = strideB;
@@ -235,26 +235,32 @@ aclblasStatus_t aclblasCgemmStridedBatched(
     if (m == 0 || n == 0 || batchCount == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
+    auto* h = reinterpret_cast<_aclblas_handle*>(handle);
+    // issue #1810: probe alpha/beta via the shared helper in host_utils.h.
+    aclblasComplex alphaHost{};
+    aclblasComplex betaHost{};
+    const aclblasStatus_t readSt = ResolveAlphaBetaHost(h->stream, kName, alpha, beta, alphaHost, betaHost);
+    if (readSt != ACLBLAS_STATUS_SUCCESS) {
+        return readSt;
+    }
     if (k == 0) {
         // A/B are never read when k == 0, matching the arch35 entry contract.
-        if (beta->real == 1.0f && beta->imag == 0.0f) {
+        if (betaHost.real == 1.0f && betaHost.imag == 0.0f) {
             return ACLBLAS_STATUS_SUCCESS;
         }
         if (C == nullptr) {
             OP_LOGE(kName, "C is nullptr");
             return ACLBLAS_STATUS_INVALID_VALUE;
         }
-        auto* h = reinterpret_cast<_aclblas_handle*>(handle);
         CgemmSbTiling tiling =
-            MakeTiling(transa, transb, m, n, k, alpha, lda, strideA, ldb, strideB, beta, ldc, strideC);
+            MakeTiling(transa, transb, m, n, k, alphaHost, betaHost, lda, strideA, ldb, strideB, ldc, strideC);
         return ScaleOnlyBatches(h, tiling, batchCount, A, B, C);
     }
-    if (C == nullptr || (!IsZero(*alpha) && (A == nullptr || B == nullptr))) {
+    if (C == nullptr || (!IsZero(alphaHost) && (A == nullptr || B == nullptr))) {
         OP_LOGE(kName, "required matrix pointer is nullptr");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    auto* h = reinterpret_cast<_aclblas_handle*>(handle);
     CgemmSbTiling tiling{};
-    tiling = MakeTiling(transa, transb, m, n, k, alpha, lda, strideA, ldb, strideB, beta, ldc, strideC);
+    tiling = MakeTiling(transa, transb, m, n, k, alphaHost, betaHost, lda, strideA, ldb, strideB, ldc, strideC);
     return ExecuteCgemm(h, tiling, batchCount, A, B, C);
 }

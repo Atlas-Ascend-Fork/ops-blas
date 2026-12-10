@@ -171,6 +171,13 @@ aclblasStatus_t aclblasCgeru(
         return ACLBLAS_STATUS_SUCCESS;
     }
 
+    // issue #1810: probe alpha via the shared helper in host_utils.h.
+    aclblasComplex alphaHost{};
+    status = ResolveAlphaHost(static_cast<_aclblas_handle*>(handle)->stream, "aclblasCgeru", alpha, alphaHost);
+    if (status != ACLBLAS_STATUS_SUCCESS) {
+        return status;
+    }
+
     // alpha == (0, 0) 时 A 保持不变，直接快速返回（Netlib cgeru quick return 语义）。
     // 任务书 §2.4：x/y/A 仅在 alpha 非零时才要求判空，故该快返回须早于判空。
     if (alpha->real == 0.0f && alpha->imag == 0.0f) {

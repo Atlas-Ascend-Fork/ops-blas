@@ -34,24 +34,20 @@ aclblasStatus_t ValidateCgbmvParams(
     aclblasOperation_t trans, int m, int n, int kl, int ku, int lda, int incx, int incy, const aclblasComplex* A,
     const aclblasComplex* x, const aclblasComplex* y, bool alphaZero)
 {
-    CHECK_RET(
-        trans == ACLBLAS_OP_N || trans == ACLBLAS_OP_T || trans == ACLBLAS_OP_C,
-        OP_LOGE("aclblasCgbmv", "invalid trans=%d", static_cast<int>(trans));
-        return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        m >= 0 && n >= 0, OP_LOGE("aclblasCgbmv", "invalid m=%d or n=%d", m, n); return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(trans == ACLBLAS_OP_N || trans == ACLBLAS_OP_T || trans == ACLBLAS_OP_C,
+              OP_LOGE("aclblasCgbmv", "invalid trans=%d", static_cast<int>(trans));
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(m >= 0 && n >= 0, OP_LOGE("aclblasCgbmv", "invalid m=%d or n=%d", m, n);
+              return ACLBLAS_STATUS_INVALID_VALUE);
     if (m == 0 || n == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
-    CHECK_RET(
-        kl >= 0 && kl <= m - 1, OP_LOGE("aclblasCgbmv", "invalid kl=%d, m=%d", kl, m);
-        return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        ku >= 0 && ku <= n - 1, OP_LOGE("aclblasCgbmv", "invalid ku=%d, n=%d", ku, n);
-        return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        lda >= kl + ku + 1, OP_LOGE("aclblasCgbmv", "invalid lda=%d, kl=%d, ku=%d", lda, kl, ku);
-        return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(kl >= 0 && kl <= m - 1, OP_LOGE("aclblasCgbmv", "invalid kl=%d, m=%d", kl, m);
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(ku >= 0 && ku <= n - 1, OP_LOGE("aclblasCgbmv", "invalid ku=%d, n=%d", ku, n);
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(lda >= kl + ku + 1, OP_LOGE("aclblasCgbmv", "invalid lda=%d, kl=%d, ku=%d", lda, kl, ku);
+              return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(incx != 0, OP_LOGE("aclblasCgbmv", "incx must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(incy != 0, OP_LOGE("aclblasCgbmv", "incy must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
     if (!alphaZero) {
@@ -312,10 +308,19 @@ aclblasStatus_t aclblasCgbmv(
 {
     auto* h = handle;
     CHECK_RET(h != nullptr, OP_LOGE("aclblasCgbmv", "handle is nullptr"); return ACLBLAS_STATUS_HANDLE_IS_NULLPTR);
-    CHECK_RET(
-        alpha != nullptr, OP_LOGE("aclblasCgbmv", "alpha must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
-    CHECK_RET(
-        beta != nullptr, OP_LOGE("aclblasCgbmv", "beta must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(alpha != nullptr, OP_LOGE("aclblasCgbmv", "alpha must not be nullptr");
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    CHECK_RET(beta != nullptr, OP_LOGE("aclblasCgbmv", "beta must not be nullptr");
+              return ACLBLAS_STATUS_INVALID_VALUE);
+
+    // issue #1810: probe alpha/beta via the shared helper in host_utils.h.
+    aclblasComplex alphaHost{};
+    aclblasComplex betaHost{};
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaBetaHost(h->stream, "aclblasCgbmv", alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
 
     const bool alphaZero = (alpha->real == 0.0f && alpha->imag == 0.0f);
     const bool betaOne = (beta->real == 1.0f && beta->imag == 0.0f);

@@ -293,7 +293,16 @@ aclblasStatus_t aclblasSgemv(
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
 
-    SgemvTilingData tiling = MakeSgemvTiling(trans, m, n, lda, incx, incy, *alpha, *beta, availableCores);
+    // issue #1810: probe alpha/beta via the shared helper in host_utils.h.
+    float alphaHost = 0.0F;
+    float betaHost = 0.0F;
+    const aclblasStatus_t readStatus =
+        ResolveAlphaBetaHost(handle->stream, "aclblasSgemv", alpha, beta, alphaHost, betaHost);
+    if (readStatus != ACLBLAS_STATUS_SUCCESS) {
+        return readStatus;
+    }
+
+    SgemvTilingData tiling = MakeSgemvTiling(trans, m, n, lda, incx, incy, alphaHost, betaHost, availableCores);
     auto* aPtr = reinterpret_cast<uint8_t*>(const_cast<float*>(A));
     auto* xPtr = reinterpret_cast<uint8_t*>(const_cast<float*>(x));
     auto* yPtr = reinterpret_cast<uint8_t*>(y);

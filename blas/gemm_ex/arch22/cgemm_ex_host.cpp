@@ -573,16 +573,41 @@ aclblasStatus_t ExpandedGemm(
     return ExpandedGemmRun(params).Run();
 }
 
-} // namespace
-
-extern "C" aclblasStatus_t aclblasCgemmEx(
-    aclblasHandle_t handle, aclblasOperation_t ta, aclblasOperation_t tb, int m, int n, int k,
-    const aclblasComplex* alpha, const void* a, aclDataType at, int lda, const void* b, aclDataType bt, int ldb,
-    const aclblasComplex* beta, void* c, aclDataType ct, int ldc)
+aclblasStatus_t CgemmExDirectRun(
+    uint32_t cores, aclrtStream stream, aclblasOperation_t ta, aclblasOperation_t tb, int m, int n, int k, int lda,
+    int ldb, int ldc, const void* a, const void* b, uint8_t* out, const aclblasComplex* alpha,
+    const aclblasComplex* beta)
 {
-    auto status = gemm_ex::Validate(
-        handle, ta, tb, m, n, k, alpha, a, at, lda, b, bt, ldb, beta, c, ct, ldc, ACL_COMPLEX64, "aclblasCgemmEx");
-    if (status != ACLBLAS_STATUS_SUCCESS || m == 0 || n == 0 || !c) {
+    CgemmExDirectLayout direct{
+        m,
+        n,
+        k,
+        lda,
+        ldb,
+        ldc,
+        ta == ACLBLAS_OP_N ? 0 : (ta == ACLBLAS_OP_C ? 2 : 1),
+        tb == ACLBLAS_OP_N ? 0 : (tb == ACLBLAS_OP_C ? 2 : 1),
+        alpha->real,
+        alpha->imag,
+        beta->real,
+        beta->imag};
+    cgemm_ex_direct_do(
+        cores, stream, reinterpret_cast<uint8_t*>(const_cast<void*>(a)),
+        reinterpret_cast<uint8_t*>(const_cast<void*>(b)), out, direct);
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+aclblasStatus_t CgemmExEntry(
+    aclblasHandle_t handle, aclblasOperation_t ta, aclblasOperation_t tb, int m, int n, int k,
+    const aclblasComplex* alpha, const void* a, int lda, const void* b, int ldb, const aclblasComplex* beta, void* c,
+    int ldc)
+{
+    // issue #1810: resolve scalars once via the shared helper in host_utils.h;
+    // downstream helpers (planar/raw-transpose/expanded runs) consume host values.
+    aclblasComplex alphaHost{};
+    aclblasComplex betaHost{};
+    auto status = ResolveAlphaBetaHost(handle->stream, "aclblasCgemmEx", alpha, beta, alphaHost, betaHost);
+    if (status != ACLBLAS_STATUS_SUCCESS) {
         return status;
     }
     const bool scale = k == 0 || gemm_ex::IsZero(*alpha);
@@ -601,26 +626,25 @@ extern "C" aclblasStatus_t aclblasCgemmEx(
         return ACLBLAS_STATUS_SUCCESS;
     }
     if (gemm_ex::VolumeAtMost(m, n, k, 32768)) {
-        CgemmExDirectLayout direct{
-            m,
-            n,
-            k,
-            lda,
-            ldb,
-            ldc,
-            ta == ACLBLAS_OP_N ? 0 : (ta == ACLBLAS_OP_C ? 2 : 1),
-            tb == ACLBLAS_OP_N ? 0 : (tb == ACLBLAS_OP_C ? 2 : 1),
-            alpha->real,
-            alpha->imag,
-            beta->real,
-            beta->imag};
-        cgemm_ex_direct_do(
-            cores, handle->stream, reinterpret_cast<uint8_t*>(const_cast<void*>(a)),
-            reinterpret_cast<uint8_t*>(const_cast<void*>(b)), out, direct);
-        return ACLBLAS_STATUS_SUCCESS;
+        return CgemmExDirectRun(cores, handle->stream, ta, tb, m, n, k, lda, ldb, ldc, a, b, out, alpha, beta);
     }
     if (static_cast<uint64_t>(m) * n <= 256) {
         return PlanarGemm(handle, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc, cores);
     }
     return ExpandedGemm(handle, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc, cores);
+}
+
+} // namespace
+
+extern "C" aclblasStatus_t aclblasCgemmEx(
+    aclblasHandle_t handle, aclblasOperation_t ta, aclblasOperation_t tb, int m, int n, int k,
+    const aclblasComplex* alpha, const void* a, aclDataType at, int lda, const void* b, aclDataType bt, int ldb,
+    const aclblasComplex* beta, void* c, aclDataType ct, int ldc)
+{
+    auto status = gemm_ex::Validate(
+        handle, ta, tb, m, n, k, alpha, a, at, lda, b, bt, ldb, beta, c, ct, ldc, ACL_COMPLEX64, "aclblasCgemmEx");
+    if (status != ACLBLAS_STATUS_SUCCESS || m == 0 || n == 0 || !c) {
+        return status;
+    }
+    return CgemmExEntry(handle, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
 }

@@ -13,6 +13,8 @@
 #include <iterator>
 #include "log/log.h"
 #include "cann_ops_blas.h"
+#include "common/helper/aclblas_handle_internal.h"
+#include "common/helper/host_utils.h"
 
 namespace gemm_ex {
 // Dimensions have already passed nonnegative validation. The two-dimensional
@@ -70,6 +72,11 @@ inline aclblasStatus_t Validate(
         OP_LOGE(api, "%s: handle is nullptr", api);
         return ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
     }
+    // The stream is extracted only after the handle null check so a nullptr
+    // handle keeps returning ACLBLAS_STATUS_HANDLE_IS_NULLPTR without
+    // dereferencing it at the call site.
+    auto* internalHandle = static_cast<_aclblas_handle*>(handle);
+    const aclrtStream stream = internalHandle->stream;
     if (!ValidDimensions(ta, tb, m, n, k, lda, ldb, ldc)) {
         OP_LOGE(api, "%s: invalid dimensions m=%d n=%d k=%d lda=%d ldb=%d ldc=%d", api, m, n, k, lda, ldb, ldc);
         return ACLBLAS_STATUS_INVALID_VALUE;
@@ -77,6 +84,13 @@ inline aclblasStatus_t Validate(
     if (!alpha || !beta) {
         OP_LOGE(api, "%s: alpha or beta is nullptr", api);
         return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    // issue #1810: probe alpha/beta via the shared helper in host_utils.h.
+    Scalar alphaVal{};
+    Scalar betaVal{};
+    const aclblasStatus_t scalarStatus = ResolveAlphaBetaHost(stream, api, alpha, beta, alphaVal, betaVal);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
     }
     auto typeStatus = ValidateTypes(at, bt, ct, supported);
     if (typeStatus != ACLBLAS_STATUS_SUCCESS) {
@@ -89,7 +103,7 @@ inline aclblasStatus_t Validate(
         OP_LOGE(api, "%s: invalid operation transA=%d transB=%d", api, static_cast<int>(ta), static_cast<int>(tb));
         return ACLBLAS_STATUS_INVALID_ENUM;
     }
-    if (!ValidPointers(k, *alpha, *beta, a, b, c)) {
+    if (!ValidPointers(k, alphaVal, betaVal, a, b, c)) {
         OP_LOGE(api, "%s: required matrix pointer is nullptr", api);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }

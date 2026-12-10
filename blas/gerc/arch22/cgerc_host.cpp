@@ -226,6 +226,12 @@ aclblasStatus_t aclblasCgerc(
 
     auto* h = handle;
     aclrtStream useStream = h->stream;
+    // issue #1810: probe alpha via the shared helper in host_utils.h.
+    aclblasComplex alphaHost{};
+    const aclblasStatus_t scalarStatus = ResolveAlphaHost(useStream, "aclblasCgerc", alpha, alphaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
     float alphaReal = alpha->real;
     float alphaImag = alpha->imag;
 

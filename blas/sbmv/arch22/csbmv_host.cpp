@@ -193,6 +193,15 @@ aclblasStatus_t aclblasCsbmv(
         return ACLBLAS_STATUS_NOT_INITIALIZED;
     }
 
+    // issue #1810: probe alpha/beta via the shared helper in host_utils.h.
+    aclblasComplex alphaHost{};
+    aclblasComplex betaHost{};
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaBetaHost(h->stream, "aclblasCsbmv", alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+
     // With alpha=0 and beta=1 the BLAS result is exactly the input y. After
     // validation this is a semantic no-op, so avoid an unnecessary launch and
     // avoid touching A, x, or y.

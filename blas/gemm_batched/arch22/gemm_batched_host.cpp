@@ -85,8 +85,8 @@ inline aclblasStatus_t ValidateDimsAndLds(
 template <typename ScalarT, typename PtrT, typename DecodeFn>
 aclblasStatus_t ValidateScalarsAndArrays(
     const char* apiName, int m, int n, int k, const ScalarT* alpha, const PtrT* const Aarray[],
-    const PtrT* const Barray[], const ScalarT* beta, PtrT* const Carray[], int batchCount, DecodeFn decodeScalar,
-    float& alphaVal, float& betaVal, bool& quickReturn, bool& scaleOnly)
+    const PtrT* const Barray[], const ScalarT* beta, PtrT* const Carray[], int batchCount, aclrtStream stream,
+    DecodeFn decodeScalar, float& alphaVal, float& betaVal, bool& quickReturn, bool& scaleOnly)
 {
     quickReturn = false;
     scaleOnly = false;
@@ -98,8 +98,15 @@ aclblasStatus_t ValidateScalarsAndArrays(
         quickReturn = true;
         return ACLBLAS_STATUS_SUCCESS;
     }
-    alphaVal = decodeScalar(*alpha);
-    betaVal = decodeScalar(*beta);
+    // issue #1810: probe alpha/beta via the shared helper in host_utils.h.
+    ScalarT alphaRaw{};
+    ScalarT betaRaw{};
+    const aclblasStatus_t st = ResolveAlphaBetaHost(stream, apiName, alpha, beta, alphaRaw, betaRaw);
+    if (st != ACLBLAS_STATUS_SUCCESS) {
+        return st;
+    }
+    alphaVal = decodeScalar(alphaRaw);
+    betaVal = decodeScalar(betaRaw);
     if (Carray == nullptr) {
         OP_LOGE(apiName, "Carray is nullptr");
         return ACLBLAS_STATUS_INVALID_VALUE;
@@ -671,9 +678,10 @@ aclblasStatus_t DispatchBatchedGemm(
     float betaVal = 0.0f;
     bool quickReturn = false;
     bool scaleOnly = false;
+    auto* h = reinterpret_cast<_aclblas_handle*>(handle);
     st = ValidateScalarsAndArrays(
-        apiName, m, n, k, alpha, Aarray, Barray, beta, Carray, batchCount, decodeScalar, alphaVal, betaVal, quickReturn,
-        scaleOnly);
+        apiName, m, n, k, alpha, Aarray, Barray, beta, Carray, batchCount, h->stream, decodeScalar, alphaVal, betaVal,
+        quickReturn, scaleOnly);
     if (st != ACLBLAS_STATUS_SUCCESS || quickReturn) {
         return st;
     }
@@ -687,7 +695,6 @@ aclblasStatus_t DispatchBatchedGemm(
         OP_LOGE(apiName, "lda/ldb exceed 65535 (arch22 batched compute-path GM stride limit): lda=%d ldb=%d", lda, ldb);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    auto* h = reinterpret_cast<_aclblas_handle*>(handle);
     const uint32_t aivCores = CachedAivCores(h);
     const uint32_t aicCores = CachedAicCores(h);
     if (aivCores == 0U || aicCores == 0U) {

@@ -62,6 +62,15 @@ extern "C" aclblasStatus_t aclblasSgemmEx(
     if (status != ACLBLAS_STATUS_SUCCESS || m == 0 || n == 0 || !c) {
         return status;
     }
+    // issue #1810: resolve scalars once via the shared helper in host_utils.h;
+    // downstream helpers never touch a possibly device address.
+    float alphaHost = 0.0f;
+    float betaHost = 0.0f;
+    const aclblasStatus_t readStatus =
+        ResolveAlphaBetaHost(handle->stream, "aclblasSgemmEx", alpha, beta, alphaHost, betaHost);
+    if (readStatus != ACLBLAS_STATUS_SUCCESS) {
+        return readStatus;
+    }
     return Compute(
         true, handle, ta, tb, m, n, k, alpha, static_cast<const float*>(a), lda, static_cast<const float*>(b), ldb,
         beta, static_cast<float*>(c), ldc);
@@ -87,6 +96,15 @@ extern "C" aclblasStatus_t aclblasGemmEx(
     }
     if (m == 0 || n == 0 || !c) {
         return ACLBLAS_STATUS_SUCCESS;
+    }
+    // issue #1810: resolve scalars once via the shared helper in host_utils.h;
+    // downstream helpers never touch a possibly device address.
+    float alphaHost = 0.0f;
+    float betaHost = 0.0f;
+    const aclblasStatus_t readStatus =
+        ResolveAlphaBetaHost(handle->stream, "aclblasGemmEx", av, bv, alphaHost, betaHost);
+    if (readStatus != ACLBLAS_STATUS_SUCCESS) {
+        return readStatus;
     }
     return Compute(
         false, handle, ta, tb, m, n, k, av, static_cast<const float*>(a), lda, static_cast<const float*>(b), ldb, bv,

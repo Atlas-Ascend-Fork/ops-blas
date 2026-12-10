@@ -95,7 +95,16 @@ aclblasStatus_t aclblasCher2(
     if (st != ACLBLAS_STATUS_SUCCESS) {
         return st;
     }
-    if (n == 0 || (alpha->real == 0.0f && alpha->imag == 0.0f)) {
+    if (n == 0) {
+        return ACLBLAS_STATUS_SUCCESS;
+    }
+    // issue #1810: probe alpha via the shared helper in host_utils.h.
+    aclblasComplex alphaHost{};
+    st = ResolveAlphaHost(handle->stream, OP_TAG, alpha, alphaHost);
+    if (st != ACLBLAS_STATUS_SUCCESS) {
+        return st;
+    }
+    if (alpha->real == 0.0f && alpha->imag == 0.0f) {
         return ACLBLAS_STATUS_SUCCESS;
     }
     if (x == nullptr || y == nullptr || a == nullptr) {

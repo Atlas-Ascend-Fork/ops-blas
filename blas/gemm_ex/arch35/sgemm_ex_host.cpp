@@ -226,24 +226,48 @@ static void LaunchAlphaBetaKernel(
     sgemm_ex_alpha_beta_do(aivCores, h->stream, tempABDevice, cOrigPtr, cOutPtr, abTilingData);
 }
 
+static aclblasStatus_t LaunchSgemmExCubeOrZeroFill(
+    _aclblas_handle* h, const SgemmExTilingData& tilingData, bool isBetaOnly, bool needPostProcess,
+    uint8_t* tempABDevice, const float* A, const float* B, float* C, int m, int n, float alphaVal, float betaVal,
+    bool isTransA, bool isTransB)
+{
+    if (!isBetaOnly) {
+        uint8_t* aDevicePtr = reinterpret_cast<uint8_t*>(const_cast<float*>(B));
+        uint8_t* bDevicePtr = reinterpret_cast<uint8_t*>(const_cast<float*>(A));
+        uint8_t* cDevicePtr = needPostProcess ? tempABDevice : reinterpret_cast<uint8_t*>(C);
+
+        OP_LOGI(
+            "aclblasSgemmEx",
+            "launching cube kernel: blocks=%d, transA=%d, transB=%d, alpha=%.4f, beta=%.4f, "
+            "needPostProcess=%d, lda=%d, ldb=%d, ldc=%d",
+            tilingData.usedCoreNum, isTransA, isTransB, alphaVal, betaVal, needPostProcess, tilingData.lda,
+            tilingData.ldb, tilingData.ldc);
+
+        sgemm_ex_kernel_do(
+            static_cast<uint32_t>(tilingData.usedCoreNum), h->stream, aDevicePtr, bDevicePtr, cDevicePtr, tilingData);
+        return ACLBLAS_STATUS_SUCCESS;
+    }
+    // Zero tempAB to avoid NaN propagation (0 * NaN = NaN in IEEE 754)
+    size_t tempABBytes = static_cast<size_t>(CeilAlign(m, 16)) * static_cast<size_t>(n) * sizeof(float);
+    aclError ret = aclrtMemset(tempABDevice, tempABBytes, 0, tempABBytes);
+    if (ret != ACL_SUCCESS) {
+        OP_LOGE("aclblasSgemmEx", "aclrtMemset tempAB failed, ret=%d", ret);
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 static aclblasStatus_t LaunchSgemmExKernel(
     aclblasHandle_t handle, aclblasOperation_t transA, aclblasOperation_t transB, int m, int n, int k,
     const float* alpha, const float* A, int lda, const float* B, int ldb, const float* beta, float* C, int ldc)
 {
     auto* h = reinterpret_cast<_aclblas_handle*>(handle);
-    // issue #1810: alpha/beta may point to device memory (callers migrated from
-    // contracts that allow device scalars); probe the pointer location and resolve
-    // host copies instead of dereferencing a possibly device address.
+    // issue #1810: probe alpha/beta via the shared helper in host_utils.h.
     float alphaVal = 0.0f;
     float betaVal = 0.0f;
-    aclblasStatus_t scalarStatus = ReadScalarFromHostOrDevice(alpha, h->stream, alphaVal);
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaBetaHost(h->stream, "aclblasSgemmEx", alpha, beta, alphaVal, betaVal);
     if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
-        OP_LOGE("aclblasSgemmEx", "read alpha failed, status=%d", static_cast<int>(scalarStatus));
-        return scalarStatus;
-    }
-    scalarStatus = ReadScalarFromHostOrDevice(beta, h->stream, betaVal);
-    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
-        OP_LOGE("aclblasSgemmEx", "read beta failed, status=%d", static_cast<int>(scalarStatus));
         return scalarStatus;
     }
 
@@ -282,28 +306,10 @@ static aclblasStatus_t LaunchSgemmExKernel(
     SgemmExTilingData abTilingData = tilingData;
     ApplyColumnMajorSwap(tilingData);
 
-    if (!isBetaOnly) {
-        uint8_t* aDevicePtr = reinterpret_cast<uint8_t*>(const_cast<float*>(B));
-        uint8_t* bDevicePtr = reinterpret_cast<uint8_t*>(const_cast<float*>(A));
-        uint8_t* cDevicePtr = needPostProcess ? tempABDevice : reinterpret_cast<uint8_t*>(C);
-
-        OP_LOGI(
-            "aclblasSgemmEx",
-            "launching cube kernel: blocks=%d, transA=%d, transB=%d, alpha=%.4f, beta=%.4f, "
-            "needPostProcess=%d, lda=%d, ldb=%d, ldc=%d",
-            tilingData.usedCoreNum, isTransA, isTransB, alphaVal, betaVal, needPostProcess, tilingData.lda,
-            tilingData.ldb, tilingData.ldc);
-
-        sgemm_ex_kernel_do(
-            static_cast<uint32_t>(tilingData.usedCoreNum), h->stream, aDevicePtr, bDevicePtr, cDevicePtr, tilingData);
-    } else {
-        // Zero tempAB to avoid NaN propagation (0 * NaN = NaN in IEEE 754)
-        size_t tempABBytes = static_cast<size_t>(CeilAlign(m, 16)) * static_cast<size_t>(n) * sizeof(float);
-        aclError ret = aclrtMemset(tempABDevice, tempABBytes, 0, tempABBytes);
-        if (ret != ACL_SUCCESS) {
-            OP_LOGE("aclblasSgemmEx", "aclrtMemset tempAB failed, ret=%d", ret);
-            return ACLBLAS_STATUS_EXECUTION_FAILED;
-        }
+    const aclblasStatus_t launchStatus = LaunchSgemmExCubeOrZeroFill(
+        h, tilingData, isBetaOnly, needPostProcess, tempABDevice, A, B, C, m, n, alphaVal, betaVal, isTransA, isTransB);
+    if (launchStatus != ACLBLAS_STATUS_SUCCESS) {
+        return launchStatus;
     }
 
     if (needPostProcess) {

@@ -18,8 +18,9 @@ namespace {
 
 uint8_t* AsGm(const float* pointer) { return reinterpret_cast<uint8_t*>(const_cast<float*>(pointer)); }
 
-aclblasStatus_t CheckShape(aclblasHandle_t handle, aclblasOperation_t transA, aclblasOperation_t transB, int m, int n,
-    int k, int64_t strideA, int64_t strideB, int64_t strideC, int batchCount, bool& ta, bool& tb)
+aclblasStatus_t CheckShape(
+    aclblasHandle_t handle, aclblasOperation_t transA, aclblasOperation_t transB, int m, int n, int k, int64_t strideA,
+    int64_t strideB, int64_t strideC, int batchCount, bool& ta, bool& tb)
 {
     if (!handle) {
         OP_LOGE("aclblasSgemmStridedBatched", "handle is nullptr");
@@ -29,14 +30,16 @@ aclblasStatus_t CheckShape(aclblasHandle_t handle, aclblasOperation_t transA, ac
         return op == ACLBLAS_OP_N || op == ACLBLAS_OP_T || op == ACLBLAS_OP_C;
     };
     if (!validOp(transA) || !validOp(transB)) {
-        OP_LOGE("aclblasSgemmStridedBatched", "invalid transA=%d or transB=%d", static_cast<int>(transA),
+        OP_LOGE(
+            "aclblasSgemmStridedBatched", "invalid transA=%d or transB=%d", static_cast<int>(transA),
             static_cast<int>(transB));
         return ACLBLAS_STATUS_INVALID_ENUM;
     }
     if (m < 0 || n < 0 || k < 0 || batchCount < 0 || strideA < 0 || strideB < 0 || strideC < 0) {
-        OP_LOGE("aclblasSgemmStridedBatched",
-            "invalid shape or stride: m=%d, n=%d, k=%d, batchCount=%d, strideA=%ld, strideB=%ld, strideC=%ld", m,
-            n, k, batchCount, strideA, strideB, strideC);
+        OP_LOGE(
+            "aclblasSgemmStridedBatched",
+            "invalid shape or stride: m=%d, n=%d, k=%d, batchCount=%d, strideA=%ld, strideB=%ld, strideC=%ld", m, n, k,
+            batchCount, strideA, strideB, strideC);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     ta = transA != ACLBLAS_OP_N;
@@ -45,11 +48,13 @@ aclblasStatus_t CheckShape(aclblasHandle_t handle, aclblasOperation_t transA, ac
 }
 
 // Sets done=true when the call is a legitimate no-op that must return SUCCESS without launching.
-aclblasStatus_t CheckLayout(const float* alpha, const float* A, int lda, const float* B, int ldb, const float* beta,
-    float* C, int ldc, bool ta, bool tb, int m, int n, int k, int batchCount, bool& done)
+aclblasStatus_t CheckLayout(
+    const float* alpha, const float* A, int lda, const float* B, int ldb, const float* beta, float* C, int ldc, bool ta,
+    bool tb, int m, int n, int k, int batchCount, aclrtStream stream, float& alphaVal, float& betaVal, bool& done)
 {
     if (lda < std::max(1, ta ? k : m) || ldb < std::max(1, tb ? n : k) || ldc < std::max(1, m)) {
-        OP_LOGE("aclblasSgemmStridedBatched",
+        OP_LOGE(
+            "aclblasSgemmStridedBatched",
             "invalid leading dimension: lda=%d (min %d), ldb=%d (min %d), ldc=%d (min %d)", lda,
             std::max(1, ta ? k : m), ldb, std::max(1, tb ? n : k), ldc, std::max(1, m));
         return ACLBLAS_STATUS_INVALID_VALUE;
@@ -70,7 +75,13 @@ aclblasStatus_t CheckLayout(const float* alpha, const float* A, int lda, const f
         OP_LOGE("aclblasSgemmStridedBatched", "A and B must not be nullptr when k=%d", k);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    done = (k == 0 || *alpha == 0.0f) && *beta == 1.0f;
+    // issue #1810: probe alpha/beta via the shared helper in host_utils.h.
+    const aclblasStatus_t st =
+        ResolveAlphaBetaHost(stream, "aclblasSgemmStridedBatched", alpha, beta, alphaVal, betaVal);
+    if (st != ACLBLAS_STATUS_SUCCESS) {
+        return st;
+    }
+    done = (k == 0 || alphaVal == 0.0f) && betaVal == 1.0f;
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -92,13 +103,14 @@ bool HasUnitLayout(const GemmSb22Tiling& t)
            t.strideC == plane;
 }
 
-void RunVectorPath(uint32_t vectors, aclblasHandle_t handle, const GemmSb22Tiling& t, const float* A, const float* B,
-    float* C)
+void RunVectorPath(
+    uint32_t vectors, aclblasHandle_t handle, const GemmSb22Tiling& t, const float* A, const float* B, float* C)
 {
     GemmSb22Vector(vectors, handle->stream, AsGm(A), AsGm(B), AsGm(C), nullptr, t, false);
 }
 
-void RunTinyPath(uint32_t vectors, aclblasHandle_t handle, GemmSb22Tiling t, const float* A, const float* B, float* C,
+void RunTinyPath(
+    uint32_t vectors, aclblasHandle_t handle, GemmSb22Tiling t, const float* A, const float* B, float* C,
     int batchCount)
 {
     // Larger groups reduce repeated gather setup for high batch counts.
@@ -109,21 +121,22 @@ void RunTinyPath(uint32_t vectors, aclblasHandle_t handle, GemmSb22Tiling t, con
     GemmSb22Tiny(blocks, handle->stream, AsGm(A), AsGm(B), AsGm(C), t);
 }
 
-void RunBatchCubePath(uint32_t cubes, aclblasHandle_t handle, const GemmSb22Tiling& t, const float* A, const float* B,
-    float* C)
+void RunBatchCubePath(
+    uint32_t cubes, aclblasHandle_t handle, const GemmSb22Tiling& t, const float* A, const float* B, float* C)
 {
     GemmSb22BatchCube(cubes, handle->stream, AsGm(A), AsGm(B), AsGm(C), t);
 }
 
-void RunCubePath(uint32_t cubes, aclblasHandle_t handle, const GemmSb22Tiling& t, const float* A, const float* B,
-    float* C)
+void RunCubePath(
+    uint32_t cubes, aclblasHandle_t handle, const GemmSb22Tiling& t, const float* A, const float* B, float* C)
 {
     GemmSb22Cube(cubes, handle->stream, AsGm(A), AsGm(B), AsGm(C), t);
 }
 
 // Groups whole C planes into the workspace to avoid two host launches per matrix.
-void RunStridedBatchGroups(uint32_t cubes, uint32_t vectors, aclblasHandle_t handle, GemmSb22Tiling t, const float* A,
-    const float* B, float* C, int batchCount)
+void RunStridedBatchGroups(
+    uint32_t cubes, uint32_t vectors, aclblasHandle_t handle, GemmSb22Tiling t, const float* A, const float* B,
+    float* C, int batchCount)
 {
     auto* temp = static_cast<float*>(GetEffectiveWorkspace(handle));
     const uint64_t planeElements = static_cast<uint64_t>(t.tempLd) * t.n;
@@ -142,8 +155,9 @@ void RunStridedBatchGroups(uint32_t cubes, uint32_t vectors, aclblasHandle_t han
 }
 
 // Falls back to per-matrix column strips when even one padded C plane exceeds the workspace.
-void RunColumnStrips(uint32_t cubes, uint32_t vectors, aclblasHandle_t handle, const GemmSb22Tiling& t,
-    const float* A, const float* B, float* C, int batchCount, int strip)
+void RunColumnStrips(
+    uint32_t cubes, uint32_t vectors, aclblasHandle_t handle, const GemmSb22Tiling& t, const float* A, const float* B,
+    float* C, int batchCount, int strip)
 {
     auto* temp = static_cast<float*>(GetEffectiveWorkspace(handle));
     for (int batch = 0; batch < batchCount; ++batch) {
@@ -152,8 +166,8 @@ void RunColumnStrips(uint32_t cubes, uint32_t vectors, aclblasHandle_t handle, c
             slice.batches = 1;
             slice.n = std::min(strip, t.n - col);
             const float* a = A + static_cast<int64_t>(batch) * t.strideA;
-            const float* b = B + static_cast<int64_t>(batch) * t.strideB +
-                             (t.transB ? col : static_cast<int64_t>(col) * t.ldb);
+            const float* b =
+                B + static_cast<int64_t>(batch) * t.strideB + (t.transB ? col : static_cast<int64_t>(col) * t.ldb);
             float* c = C + static_cast<int64_t>(batch) * t.strideC + static_cast<int64_t>(col) * t.ldc;
             GemmSb22Cube(cubes, handle->stream, AsGm(a), AsGm(b), AsGm(temp), slice);
             GemmSb22Vector(vectors, handle->stream, AsGm(a), AsGm(b), AsGm(c), AsGm(temp), slice, true);
@@ -173,8 +187,9 @@ aclblasStatus_t RunWorkspacePath(
     }
     const size_t columnBytes = static_cast<size_t>(paddedM) * sizeof(float);
     if (!GetEffectiveWorkspace(handle) || GetEffectiveWorkspaceSize(handle) < columnBytes) {
-        OP_LOGE("aclblasSgemmStridedBatched", "workspace is unavailable or too small: need=%zu, have=%zu",
-            columnBytes, GetEffectiveWorkspaceSize(handle));
+        OP_LOGE(
+            "aclblasSgemmStridedBatched", "workspace is unavailable or too small: need=%zu, have=%zu", columnBytes,
+            GetEffectiveWorkspaceSize(handle));
         return ACLBLAS_STATUS_ALLOC_FAILED;
     }
     const int strip = static_cast<int>(std::min<size_t>(t.n, GetEffectiveWorkspaceSize(handle) / columnBytes));
@@ -196,20 +211,24 @@ aclblasStatus_t aclblasSgemmStridedBatched(
     const float* beta, float* C, int ldc, int64_t strideC, int batchCount)
 {
     bool ta = false, tb = false;
-    const aclblasStatus_t shape = CheckShape(handle, transA, transB, m, n, k, strideA, strideB, strideC, batchCount, ta, tb);
+    const aclblasStatus_t shape =
+        CheckShape(handle, transA, transB, m, n, k, strideA, strideB, strideC, batchCount, ta, tb);
     if (shape != ACLBLAS_STATUS_SUCCESS)
         return shape;
     bool done = false;
-    const aclblasStatus_t layout = CheckLayout(alpha, A, lda, B, ldb, beta, C, ldc, ta, tb, m, n, k, batchCount, done);
+    float alphaHost = 0.0f;
+    float betaHost = 0.0f;
+    const aclblasStatus_t layout = CheckLayout(
+        alpha, A, lda, B, ldb, beta, C, ldc, ta, tb, m, n, k, batchCount, handle->stream, alphaHost, betaHost, done);
     if (layout != ACLBLAS_STATUS_SUCCESS || done)
         return layout;
-    GemmSb22Tiling t{m, n, k, lda, ldb, ldc, ta, tb, batchCount, ldc, strideA, strideB, strideC, *alpha, *beta};
+    GemmSb22Tiling t{m, n, k, lda, ldb, ldc, ta, tb, batchCount, ldc, strideA, strideB, strideC, alphaHost, betaHost};
     const uint32_t vectors = GetAivCoreCount();
     if (vectors == 0) {
         OP_LOGE("aclblasSgemmStridedBatched", "GetAivCoreCount returned 0");
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
-    if (k == 0 || *alpha == 0.0f || (batchCount < 32 && static_cast<int64_t>(m) * n <= 4096 / std::max(1, k))) {
+    if (k == 0 || alphaHost == 0.0f || (batchCount < 32 && static_cast<int64_t>(m) * n <= 4096 / std::max(1, k))) {
         RunVectorPath(vectors, handle, t, A, B, C);
         return ACLBLAS_STATUS_SUCCESS;
     }

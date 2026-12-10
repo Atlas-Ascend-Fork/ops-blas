@@ -40,6 +40,25 @@ aclblasStatus_t LaunchStatus(aclError error)
     return ACLBLAS_STATUS_EXECUTION_FAILED;
 }
 
+// issue #1810: alpha/beta may point to device memory. Probe the pointer
+// location and resolve host copies instead of dereferencing a possibly device
+// address; host pointer behavior is unchanged.
+aclblasStatus_t ResolveAlphaBetaHost(
+    const aclrtStream stream, const float* alpha, const float* beta, float& alphaHost, float& betaHost)
+{
+    aclblasStatus_t st = ReadScalarFromHostOrDevice(alpha, stream, alphaHost);
+    if (st != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(OP_TAG, "read alpha failed, status=%d", static_cast<int>(st));
+        return st;
+    }
+    st = ReadScalarFromHostOrDevice(beta, stream, betaHost);
+    if (st != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(OP_TAG, "read beta failed, status=%d", static_cast<int>(st));
+        return st;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 aclblasStatus_t AcquireWorkspace(aclblasHandle_t handle, size_t bytes, uint8_t*& workspace)
 {
     const auto status = EnsureDefaultWorkspace(handle, bytes);
@@ -492,8 +511,8 @@ std::optional<aclblasStatus_t> GemvDispatch<TIn, TOut>::TryLongColumns()
     // Four-column reduction has a 2048-element bulk and a single scalar tail.
     // The local strided input window holds 2048 * 16 + 1 elements.
     const bool wideStrideTail = transpose && tiling.lda == m && m == 2049 && n > 0 && n <= 24 &&
-                                (tiling.dtype == 1 || tiling.dtype == 4) && xStep >= 8 && xStep <= 16 &&
-                                yStep >= 8 && yStep <= 32;
+                                (tiling.dtype == 1 || tiling.dtype == 4) && xStep >= 8 && xStep <= 16 && yStep >= 8 &&
+                                yStep <= 32;
     if (wideStrideTail && tiling.batchCount <= 65535 && std::abs(tiling.alpha) < 64 && std::abs(tiling.beta) < 64) {
         const aclError err = LaunchLongTail4(coreNum, handle->stream, matrix, input, result, tiling);
         return LaunchStatus(err);
@@ -501,14 +520,14 @@ std::optional<aclblasStatus_t> GemvDispatch<TIn, TOut>::TryLongColumns()
     // Eight 1024-element columns share an 8192-element bank. At larger batch
     // counts the standard paths amortize setup better than streaming each panel.
     const uint32_t pitch = (uint32_t(m) + 63U) / 64U * 64U;
-    const bool halfPanel = sizeof(TIn) == 2 && pitch == 1024 && n >= 256 && n <= 1024 &&
-                           xStep >= 2 && xStep <= 8 && yStep >= 2 && yStep <= 8 && tiling.batchCount <= 8;
-    const bool narrowPanel = pitch >= 2048 && pitch <= 2112 && n <= 32 &&
-                             (sizeof(TIn) == 4 ? xStep <= 16 && yStep <= 32 :
-                                                 xStep <= 8 && yStep <= 8 && tiling.batchCount <= 16);
+    const bool halfPanel = sizeof(TIn) == 2 && pitch == 1024 && n >= 256 && n <= 1024 && xStep >= 2 && xStep <= 8 &&
+                           yStep >= 2 && yStep <= 8 && tiling.batchCount <= 8;
+    const bool narrowPanel =
+        pitch >= 2048 && pitch <= 2112 && n <= 32 &&
+        (sizeof(TIn) == 4 ? xStep <= 16 && yStep <= 32 : xStep <= 8 && yStep <= 8 && tiling.batchCount <= 16);
     const bool denseSquare = sizeof(TIn) == 2 && m == n && pitch == 2048 && xStep == 1 && yStep == 1;
-    if (transpose && tiling.lda == m && (halfPanel || narrowPanel || denseSquare) &&
-        std::abs(tiling.alpha) < 64 && std::abs(tiling.beta) < 64) {
+    if (transpose && tiling.lda == m && (halfPanel || narrowPanel || denseSquare) && std::abs(tiling.alpha) < 64 &&
+        std::abs(tiling.beta) < 64) {
         const uint32_t blocks = std::min<uint64_t>(coreNum, uint64_t(tiling.batchCount) * ((output + 7U) / 8U));
         const aclError err = gemv_strided_batched_long_do(matrix, input, result, tiling, blocks, handle->stream, 0);
         return LaunchStatus(err);
@@ -1166,8 +1185,16 @@ aclblasStatus_t GemvStridedBatchedImpl(
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
     const uint32_t uBatch = static_cast<uint32_t>(batchCount);
-    auto tiling =
-        MakeTiling(trans, m, n, lda, strideA, incx, stridex, incy, stridey, uBatch, dtype, *alpha, *beta, coreNum);
+    // issue #1810: resolved via ResolveAlphaBetaHost (probe first, then pass the
+    // host copies); see the helper for the rationale.
+    float alphaHost = 0.0f;
+    float betaHost = 0.0f;
+    const aclblasStatus_t scalarStatus = ResolveAlphaBetaHost(handle->stream, alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    auto tiling = MakeTiling(
+        trans, m, n, lda, strideA, incx, stridex, incy, stridey, uBatch, dtype, alphaHost, betaHost, coreNum);
     GemvDispatch<TIn, TOut> dispatch{handle, a, x, y, coreNum, tiling};
     return dispatch.Run();
 }

@@ -22,6 +22,7 @@
 
 namespace {
 using namespace ctrmm;
+
 bool MatrixBytes(int rows, int cols, int ld, uint64_t& bytes)
 {
     const uint64_t count = static_cast<uint64_t>(cols - 1) * ld + rows;
@@ -105,6 +106,21 @@ void ConfigureWorkspace(CtrmmTiling& t)
     }
 }
 
+// C 指针、leading dimension 与输出字节数校验（q 由 side 推导）。
+bool ValidOutputLayout(
+    aclblasSideMode_t side, int m, int n, int lda, int ldb, int ldc, const aclblasComplex* C, uint64_t& cBytes)
+{
+    const int q = side == ACLBLAS_SIDE_LEFT ? m : n;
+    if (lda < std::max(1, q) || ldb < std::max(1, m) || ldc < std::max(1, m) || C == nullptr ||
+        !MatrixBytes(m, n, ldc, cBytes)) {
+        OP_LOGE(
+            "aclblasCtrmm", "Invalid C/strides: m=%d n=%d q=%d lda=%d ldb=%d ldc=%d cNull=%d", m, n, q, lda, ldb, ldc,
+            C == nullptr);
+        return false;
+    }
+    return true;
+}
+
 aclblasStatus_t PrepareWorkspace(_aclblas_handle* h, CtrmmTiling& t)
 {
     ConfigureWorkspace(t);
@@ -135,9 +151,8 @@ aclblasStatus_t aclblasCtrmm(
     aclblasDiagType_t diag, int m, int n, const aclblasComplex* alpha, const aclblasComplex* A, int lda,
     const aclblasComplex* B, int ldb, aclblasComplex* C, int ldc)
 {
-    CHECK_RET(
-        handle != nullptr, OP_LOGE("aclblasCtrmm", "handle must not be nullptr");
-        return ACLBLAS_STATUS_HANDLE_IS_NULLPTR);
+    CHECK_RET(handle != nullptr, OP_LOGE("aclblasCtrmm", "handle must not be nullptr");
+              return ACLBLAS_STATUS_HANDLE_IS_NULLPTR);
     if (!ValidModes(side, uplo, trans, diag) || m < 0 || n < 0 || alpha == nullptr) {
         OP_LOGE(
             "aclblasCtrmm", "Invalid arguments: side=%d uplo=%d trans=%d diag=%d m=%d n=%d alphaNull=%d", side, uplo,
@@ -148,14 +163,16 @@ aclblasStatus_t aclblasCtrmm(
     if (m == 0 || n == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
-    const int q = side == ACLBLAS_SIDE_LEFT ? m : n;
     uint64_t cBytes;
-    if (lda < std::max(1, q) || ldb < std::max(1, m) || ldc < std::max(1, m) || C == nullptr ||
-        !MatrixBytes(m, n, ldc, cBytes)) {
-        OP_LOGE(
-            "aclblasCtrmm", "Invalid C/strides: m=%d n=%d q=%d lda=%d ldb=%d ldc=%d cNull=%d", m, n, q, lda, ldb, ldc,
-            C == nullptr);
+    if (!ValidOutputLayout(side, m, n, lda, ldb, ldc, C, cBytes)) {
         return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    aclblasComplex alphaHost{};
+    // issue #1810: probe alpha via the shared helper in host_utils.h.
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaHost(reinterpret_cast<_aclblas_handle*>(handle)->stream, "aclblasCtrmm", alpha, alphaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
     }
     auto t = MakeTiling(side, uplo, trans, diag, m, n, alpha, lda, ldb, ldc);
     CHECK_RET(t.vectorCores != 0, OP_LOGE("aclblasCtrmm", "No available AIV cores on the current device");

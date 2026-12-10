@@ -151,6 +151,13 @@ aclblasStatus_t aclblasChbmv(
     const int64_t sy = incy;
     if (!StorageFits(n, lda, sx, sy))
         return ACLBLAS_STATUS_INVALID_VALUE;
+    // issue #1810: probe alpha/beta via the shared helper in host_utils.h.
+    aclblasComplex alphaHost{};
+    aclblasComplex betaHost{};
+    const aclblasStatus_t st = ResolveAlphaBetaHost(handle->stream, "aclblasChbmv", alpha, beta, alphaHost, betaHost);
+    if (st != ACLBLAS_STATUS_SUCCESS) {
+        return st;
+    }
     if (alpha->real == 0 && alpha->imag == 0 && beta->real == 1 && beta->imag == 0)
         return ACLBLAS_STATUS_SUCCESS;
 

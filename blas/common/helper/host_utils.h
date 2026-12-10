@@ -163,6 +163,38 @@ inline aclblasStatus_t ReadScalarFromHostOrDevice(const T* ptr, aclrtStream stre
     return ACLBLAS_STATUS_SUCCESS;
 }
 
+// issue #1810: 标量「探测解析 + 重指 host 副本」共享 helper（模板统一 float/aclblasComplex）。
+// 先按指针位置读出 host 副本（与 ReadScalarFromHostOrDevice 同口径），成功后把调用方的标量
+// 指针重指到 host 副本，使后续路径统一消费 host 值；host 指针行为不变。api 用于失败日志定位。
+template <typename T>
+inline aclblasStatus_t ResolveAlphaHost(aclrtStream stream, const char* api, const T*& alpha, T& alphaHost)
+{
+    const aclblasStatus_t st = ReadScalarFromHostOrDevice(alpha, stream, alphaHost);
+    if (st != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(api, "read alpha failed, status=%d", static_cast<int>(st));
+        return st;
+    }
+    alpha = &alphaHost;
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+template <typename T>
+inline aclblasStatus_t ResolveAlphaBetaHost(
+    aclrtStream stream, const char* api, const T*& alpha, const T*& beta, T& alphaHost, T& betaHost)
+{
+    const aclblasStatus_t st = ResolveAlphaHost(stream, api, alpha, alphaHost);
+    if (st != ACLBLAS_STATUS_SUCCESS) {
+        return st;
+    }
+    const aclblasStatus_t stBeta = ReadScalarFromHostOrDevice(beta, stream, betaHost);
+    if (stBeta != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(api, "read beta failed, status=%d", static_cast<int>(stBeta));
+        return stBeta;
+    }
+    beta = &betaHost;
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 // ==========================================================================
 //  ReadScalarsFromHostOrDevice — read the alpha/beta scalar pair through
 //  ReadScalarFromHostOrDevice (host pointer dereferenced directly, device
