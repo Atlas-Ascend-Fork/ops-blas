@@ -153,6 +153,7 @@ inline aclblasStatus_t aclblasRotEx_cpu(
         aclblasStatus_t _st = RotExValidateCommonParams(n, x, y, c, s, incx, incy);
         if (_st != ACLBLAS_STATUS_SUCCESS) return _st;
     }
+    if (n == 0) return ACLBLAS_STATUS_SUCCESS;
 
     // ── Read c, s values based on csType (S group only: FP32, FP16, BF16) ──
     double cReal = 0.0, sReal = 0.0;
