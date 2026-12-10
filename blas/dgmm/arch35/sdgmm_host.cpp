@@ -90,10 +90,12 @@ static SdgmmTilingData CalSdgmmTilingData(
     constexpr uint32_t ALIGN_UNIT = 32 / sizeof(float); // = 8
     constexpr uint32_t UB_RESERVE = 256;
 
-    // Both modes use 3 UB buffers (A + C + X). mode=R batch-copies an x segment
-    // to UB; mode=L keeps an x row-segment in UB.
-    constexpr uint32_t buffersPerTile = 3;
-    uint32_t maxTileM = (UB_SIZE - UB_RESERVE) / (buffersPerTile * sizeof(float));
+    // Double-buffered inQueA (2) + outQueC (2) + bufX (1) = 5 tile buffers,
+    // plus an 8192-float window buffer when incx != 1.
+    constexpr uint32_t buffersPerTile = 5;
+    constexpr uint32_t WIN_RESERVE = 8192U * sizeof(float);
+    uint32_t availUb = UB_SIZE - UB_RESERVE - ((incx != 1) ? WIN_RESERVE : 0U);
+    uint32_t maxTileM = availUb / (buffersPerTile * sizeof(float));
     tiling.tileM = (maxTileM / ALIGN_UNIT) * ALIGN_UNIT;
 
     // Column split: colBlocks = min(n, aivCoreNum)

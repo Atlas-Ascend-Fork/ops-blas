@@ -20,8 +20,16 @@
 
 inline constexpr uint32_t SDGMM_ARCH22_MODE_LEFT = 0U;
 inline constexpr uint32_t SDGMM_ARCH22_MODE_RIGHT = 1U;
+inline constexpr uint32_t SDGMM_ARCH22_UB_SIZE = 192U * 1024U;
+inline constexpr uint32_t SDGMM_ARCH22_UB_RESERVE = 256U;
+inline constexpr uint32_t SDGMM_ARCH22_BUFFERS_PER_TILE = 5U;
 inline constexpr uint32_t SDGMM_ARCH22_TILE_M = 8192U;
-inline constexpr uint32_t SDGMM_ARCH22_WIN_MAX_ELEMS = 8192U;
+// 4096-float window covers |incx| <= 585 via Vector Gather; larger strides fall back to scalar GM reads.
+inline constexpr uint32_t SDGMM_ARCH22_WIN_MAX_ELEMS = 4096U;
+static_assert(
+    SDGMM_ARCH22_TILE_M * SDGMM_ARCH22_BUFFERS_PER_TILE * sizeof(float) + SDGMM_ARCH22_WIN_MAX_ELEMS * sizeof(float) <=
+        SDGMM_ARCH22_UB_SIZE - SDGMM_ARCH22_UB_RESERVE,
+    "arch22 sdgmm UB budget exceeds 192 KiB");
 
 struct SdgmmTilingData {
     uint32_t mode;
@@ -38,4 +46,3 @@ struct SdgmmTilingData {
     uint32_t mTileRemainder;
     uint32_t tileM;
 };
-

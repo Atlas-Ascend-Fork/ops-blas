@@ -82,7 +82,13 @@ SdgmmTilingData CalSdgmmTilingData(
     tiling.incx = incx;
     tiling.lda = lda;
     tiling.ldc = ldc;
-    tiling.tileM = SDGMM_ARCH22_TILE_M;
+
+    constexpr uint32_t ALIGN_UNIT = 8U;
+    const uint32_t winReserve = (incx != 1) ? (SDGMM_ARCH22_WIN_MAX_ELEMS * static_cast<uint32_t>(sizeof(float))) : 0U;
+    const uint32_t availUb = SDGMM_ARCH22_UB_SIZE - SDGMM_ARCH22_UB_RESERVE - winReserve;
+    const uint32_t maxTileM =
+        ((availUb / (SDGMM_ARCH22_BUFFERS_PER_TILE * static_cast<uint32_t>(sizeof(float)))) / ALIGN_UNIT) * ALIGN_UNIT;
+    tiling.tileM = std::min(SDGMM_ARCH22_TILE_M, maxTileM);
 
     const uint32_t colBlocks = std::max(1U, std::min(n, aivCoreNum));
     if (colBlocks == 0U) {
