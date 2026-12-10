@@ -12,16 +12,22 @@
 
 #include <cstdint>
 
-// Max number of floats for UB-x path (64 KB). Must be compile-time constant for __ubuf__.
-inline constexpr uint64_t UB_X_FLOATS = 16384;
+inline constexpr uint32_t SGER_ARCH35_TILE_M = 8192U;
+inline constexpr uint32_t SGER_ARCH35_Y_CHUNK = 4096U;
+inline constexpr uint32_t SGER_ARCH35_WIN_MAX_ELEMS = 4096U;
 
 struct SgerTilingData {
-    uint32_t m;             // rows of matrix A
-    uint32_t n;             // columns of matrix A
-    uint32_t lda;           // leading dimension of A (column-major: lda >= max(1, m))
-    uint32_t numThreads;    // threads per block
-    uint32_t colsPerBlock;  // columns per block (for UB-x path)
-    float    alpha;         // scalar alpha
-    int      incx;          // x stride
-    int      incy;          // y stride
+    uint32_t m;
+    uint32_t n;
+    uint32_t lda;
+    uint32_t colBlocks;
+    uint32_t perCoreN;
+    uint32_t colRemainder;
+    uint32_t mBlocks;
+    uint32_t perCoreMTile;
+    uint32_t mTileRemainder;
+    uint32_t tileM;
+    float alpha;
+    int incx;
+    int incy;
 };

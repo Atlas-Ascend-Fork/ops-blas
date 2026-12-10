@@ -42,19 +42,37 @@ static aclblasStatus_t ValidateSgerParams(
     return ACLBLAS_STATUS_SUCCESS;
 }
 
-static SgerTilingData CalSgerTilingData(uint32_t useNumBlocks, int m, int n, int lda, float alpha, int incx, int incy)
+static SgerTilingData CalSgerTilingData(uint32_t aivCoreNum, int m, int n, int lda, float alpha, int incx, int incy)
 {
-    SgerTilingData tilingData{};
-    uint32_t colsPerBlock = CeilDiv<uint32_t>(static_cast<uint32_t>(n), useNumBlocks);
-    tilingData.numThreads = std::min(CeilAlign<uint32_t>(colsPerBlock, SIMT_MIN_THREAD_NUM), SIMT_MAX_THREAD_NUM);
-    tilingData.colsPerBlock = colsPerBlock;
-    tilingData.m = static_cast<uint32_t>(m);
-    tilingData.n = static_cast<uint32_t>(n);
-    tilingData.lda = static_cast<uint32_t>(lda);
-    tilingData.alpha = alpha;
-    tilingData.incx = incx;
-    tilingData.incy = incy;
-    return tilingData;
+    SgerTilingData tiling{};
+    tiling.m = static_cast<uint32_t>(m);
+    tiling.n = static_cast<uint32_t>(n);
+    tiling.lda = static_cast<uint32_t>(lda);
+    tiling.tileM = SGER_ARCH35_TILE_M;
+    tiling.alpha = alpha;
+    tiling.incx = incx;
+    tiling.incy = incy;
+
+    uint32_t colBlocks = (tiling.n < aivCoreNum) ? tiling.n : aivCoreNum;
+    if (colBlocks == 0U) {
+        colBlocks = 1U;
+    }
+    tiling.colBlocks = colBlocks;
+    tiling.perCoreN = tiling.n / colBlocks;
+    tiling.colRemainder = tiling.n % colBlocks;
+
+    const uint32_t mTiles = std::max(1U, CeilDiv<uint32_t>(tiling.m, tiling.tileM));
+    uint32_t mBlocks = 1U;
+    if (colBlocks < aivCoreNum && mTiles > 1U) {
+        mBlocks = std::min(aivCoreNum / colBlocks, mTiles);
+    }
+    if (mBlocks == 0U) {
+        mBlocks = 1U;
+    }
+    tiling.mBlocks = mBlocks;
+    tiling.perCoreMTile = mTiles / mBlocks;
+    tiling.mTileRemainder = mTiles % mBlocks;
+    return tiling;
 }
 
 static aclblasStatus_t LaunchSgerKernel(
@@ -66,22 +84,16 @@ static aclblasStatus_t LaunchSgerKernel(
         OP_LOGE("aclblasSger", "GetAivCoreCount failed");
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
-    uint32_t useNumBlocks = std::min(CeilDiv<uint32_t>(static_cast<uint32_t>(n), SIMT_MIN_THREAD_NUM), aivCoreNum);
-    if (useNumBlocks == 0) {
-        useNumBlocks = 1;
-    }
-    SgerTilingData tiling = CalSgerTilingData(useNumBlocks, m, n, lda, alphaVal, incx, incy);
+    SgerTilingData tiling = CalSgerTilingData(aivCoreNum, m, n, lda, alphaVal, incx, incy);
+    uint32_t numBlocks = tiling.colBlocks * tiling.mBlocks;
     OP_LOGD(
-        "aclblasSger",
-        "tiling: m=%lu n=%lu lda=%lu incx=%d incy=%d numThreads=%u colsPerBlock=%u numBlocks=%u alpha=%f", tiling.m,
-        tiling.n, tiling.lda, tiling.incx, tiling.incy, tiling.numThreads, tiling.colsPerBlock, useNumBlocks,
-        tiling.alpha);
-    OP_LOGI(
-        "aclblasSger", "launching kernel: blocks=%u, cores=%u, path=%s", useNumBlocks, aivCoreNum,
-        (incx == 1 && static_cast<uint64_t>(m) <= UB_X_FLOATS) ? "UB-x" : "GM");
+        "aclblasSger", "tiling: m=%u n=%u lda=%u incx=%d incy=%d colBlocks=%u mBlocks=%u tileM=%u numBlocks=%u",
+        tiling.m, tiling.n, tiling.lda, tiling.incx, tiling.incy, tiling.colBlocks, tiling.mBlocks, tiling.tileM,
+        numBlocks);
+    OP_LOGI("aclblasSger", "launching kernel: blocks=%u, cores=%u", numBlocks, aivCoreNum);
     const aclError launchErr = sger_arch35_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<float*>(x)), reinterpret_cast<uint8_t*>(const_cast<float*>(y)),
-        reinterpret_cast<uint8_t*>(A), tiling, useNumBlocks, h->stream);
+        reinterpret_cast<uint8_t*>(A), tiling, numBlocks, h->stream);
     if (launchErr != ACL_SUCCESS) {
         OP_LOGE("aclblasSger", "sger_arch35_kernel_do launch failed: %d", static_cast<int>(launchErr));
         return ACLBLAS_STATUS_EXECUTION_FAILED;
@@ -104,10 +116,6 @@ aclblasStatus_t aclblasSger(
         return st;
     }
     auto* h = handle;
-    // issue #1311: alpha 支持 host/device 双位置（对齐 arch22 sger 与 sscal arch35 同族口径，
-    // ReadScalarFromHostOrDevice 为 #652 既有 helper）：host 指针直接解引用，
-    // device 指针异步 D2H + stream 同步后参与 tiling，消除 host 侧对 device
-    // 指针的裸解引用（段错误/垃圾值风险）
     float alphaVal = 0.0f;
     const aclblasStatus_t readSt = ReadScalarFromHostOrDevice(alpha, h->stream, alphaVal);
     if (readSt != ACLBLAS_STATUS_SUCCESS) {
