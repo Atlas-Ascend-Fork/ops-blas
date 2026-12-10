@@ -9,203 +9,373 @@
  */
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "sger_tiling.h"
 
 using namespace AscendC;
 
-constexpr uint32_t BUFFER_NUM = 2;
-constexpr uint32_t QUEUE_NUM = 4;
-constexpr uint32_t BYTENUM_PER_FLOAT32 = 4;
-constexpr uint32_t UB_SIZE = 192 * 1024;
-constexpr uint32_t MAX_UB_ELEMENTS = UB_SIZE / BYTENUM_PER_FLOAT32;
-constexpr uint32_t ELEM_PER_32B_BLOCK = 8;
-constexpr uint32_t CHUNK_BASE = UB_SIZE / BUFFER_NUM / QUEUE_NUM / BYTENUM_PER_FLOAT32 / ELEM_PER_32B_BLOCK;
+namespace {
 
-template <typename T>
-class SgerKernel {
-public:
-    __aicore__ inline SgerKernel() {}
-    __aicore__ inline void Init(const SgerTilingData& tiling, TPipe* pipeIn);
-    __aicore__ inline void Process();
+constexpr uint32_t ALIGN_ELEMS = 8U;
+constexpr uint32_t QUE_DEPTH = 2U;
+constexpr uint32_t TILE_M_ELEMS = 4096U;
+constexpr uint32_t Y_CHUNK_COLS = 128U;
+constexpr uint32_t WIN_MAX_ELEMS = 4096U;
+constexpr uint32_t MAX_BATCH_COLS = 128U;
+constexpr uint32_t MAX_GATHER_STRIDE = (WIN_MAX_ELEMS - 1U) / (ALIGN_ELEMS - 1U);
 
-private:
-    __aicore__ inline void CopyIn(uint32_t col, uint32_t rowOff, uint32_t chunk);
-    __aicore__ inline void Compute(uint32_t col, uint32_t rowOff, uint32_t chunk);
-    __aicore__ inline void CopyOut(uint32_t col, uint32_t rowOff, uint32_t chunk);
-
-    TPipe* pipe;
-    TQue<TPosition::VECIN, 2> xQueue;
-    TQue<TPosition::VECIN, 2> aInQueue;
-    TQue<TPosition::VECOUT, 2> aOutQueue;
-    TQue<TPosition::VECCALC, 1> tmpQueue;
-
-    GlobalTensor<T> aGM;
-    GlobalTensor<T> xGM;
-    GlobalTensor<T> yGM;
-    T alpha;
-
-    int32_t blockIdx;
-    int32_t blockNum;
-    int64_t m;
-    int64_t n;
-    int64_t lda;
-    int incx;
-    int incy;
-    uint32_t absIncx;
-    uint32_t absIncy;
-
-    uint32_t useCoreNum;
-    uint32_t colsPerBlock;
-    uint32_t colStart;
-    uint32_t colCount;
-    uint32_t rowCount;
-    uint32_t chunkMax;
+struct VecLoadSpec {
+    uint32_t logicalStart;
+    uint32_t count;
+    uint32_t totalLen;
+    int32_t inc;
+    bool forVector;
 };
 
-template <typename T>
-__aicore__ inline void SgerKernel<T>::Init(const SgerTilingData& tiling, TPipe* pipeIn)
+struct BatchCopySpec {
+    uint32_t colBase;
+    uint32_t rowOff;
+    uint32_t curM;
+    uint32_t batchCols;
+};
+
+__aicore__ inline uint32_t AlignUp8(uint32_t v) { return ((v + ALIGN_ELEMS - 1U) / ALIGN_ELEMS) * ALIGN_ELEMS; }
+
+__aicore__ inline uint64_t CalcStridedIdx(uint32_t logicalIdx, uint32_t totalLen, int32_t inc)
 {
-    this->blockNum = GetBlockNum();
-    this->blockIdx = GetBlockIdx();
-    this->pipe = pipeIn;
-    this->m = tiling.m;
-    this->n = tiling.n;
-    this->lda = tiling.lda;
-    this->useCoreNum = tiling.useCoreNum;
-    this->colsPerBlock = tiling.colsPerBlock;
-    this->incx = tiling.incx;
-    this->incy = tiling.incy;
-    this->absIncx = (this->incx < 0) ? static_cast<uint32_t>(-this->incx) : static_cast<uint32_t>(this->incx);
-    this->absIncy = (this->incy < 0) ? static_cast<uint32_t>(-this->incy) : static_cast<uint32_t>(this->incy);
-    this->alpha = tiling.alpha;
-    this->colStart = this->blockIdx * this->colsPerBlock;
-    this->chunkMax = (this->incx > 1) ? CHUNK_BASE : (CHUNK_BASE * ELEM_PER_32B_BLOCK);
-
-    if (this->colStart >= this->n) {
-        this->colCount = 0;
-    } else {
-        this->colCount = (this->blockIdx == this->useCoreNum - 1) ? (this->n - this->colStart) : this->colsPerBlock;
+    if (inc > 0) {
+        return static_cast<uint64_t>(logicalIdx) * static_cast<uint64_t>(inc);
     }
-
-    this->rowCount = this->m;
-
-    aGM.SetGlobalBuffer(reinterpret_cast<__gm__ T*>(tiling.A), static_cast<uint64_t>(n * lda));
-    xGM.SetGlobalBuffer(reinterpret_cast<__gm__ T*>(tiling.x), static_cast<uint64_t>((m - 1) * absIncx + 1));
-    yGM.SetGlobalBuffer(reinterpret_cast<__gm__ T*>(tiling.y), static_cast<uint64_t>((n - 1) * absIncy + 1));
-
-    uint32_t ubSizePerBuffer = UB_SIZE / BUFFER_NUM / QUEUE_NUM;
-    pipe->InitBuffer(xQueue, BUFFER_NUM, ubSizePerBuffer);
-    pipe->InitBuffer(aInQueue, BUFFER_NUM, ubSizePerBuffer);
-    pipe->InitBuffer(aOutQueue, BUFFER_NUM, ubSizePerBuffer);
-    pipe->InitBuffer(tmpQueue, BUFFER_NUM, ubSizePerBuffer);
+    const uint64_t absInc = static_cast<uint64_t>(-static_cast<int64_t>(inc));
+    return static_cast<uint64_t>(totalLen - 1U - logicalIdx) * absInc;
 }
 
-template <typename T>
-__aicore__ inline void SgerKernel<T>::CopyIn(uint32_t col, uint32_t rowOff, uint32_t chunk)
+template <HardEvent Evt>
+__aicore__ inline void SyncEvent(TPipe* pipe)
 {
-    LocalTensor<T> xLocal = xQueue.AllocTensor<T>();
-    DataCopyPadExtParams<T> noPad{false, 0, 0, T(0)};
-    if (incx == 1) {
-        DataCopyExtParams xParams{1, static_cast<uint32_t>(chunk * sizeof(T)), 0, 0, 0};
-        DataCopyPad(xLocal, xGM[rowOff], xParams, noPad);
-    } else if (incx > 1) {
-        DataCopyExtParams xParams{
-            static_cast<uint16_t>(chunk), static_cast<uint32_t>(sizeof(T)),
-            static_cast<uint32_t>((absIncx - 1) * sizeof(T)), 0, 0};
-        DataCopyPad(xLocal, xGM[rowOff * absIncx], xParams, noPad);
-    } else {
-        for (uint32_t i = 0; i < chunk; ++i) {
-            uint64_t xIdx = (incx > 0) ? static_cast<uint64_t>(static_cast<int64_t>(rowOff + i) * incx) :
-                                         static_cast<uint64_t>(static_cast<int64_t>(m - 1 - (rowOff + i)) * (-incx));
-            xLocal.SetValue(i, xGM.GetValue(xIdx));
+    const event_t eid = static_cast<event_t>(pipe->FetchEventID(Evt));
+    SetFlag<Evt>(eid);
+    WaitFlag<Evt>(eid);
+}
+
+__aicore__ inline void ZeroTailUb(LocalTensor<float>& dstUb, uint32_t count)
+{
+    const uint32_t alignedCount = AlignUp8(count);
+    for (uint32_t i = count; i < alignedCount; ++i) {
+        dstUb.SetValue(i, 0.0F);
+    }
+}
+
+class SgerKernel {
+public:
+    __aicore__ inline SgerKernel() = default;
+
+    __aicore__ inline void Init(GM_ADDR x, GM_ADDR y, GM_ADDR A, const SgerTilingData& tiling, TPipe* pipeIn)
+    {
+        pipe_ = pipeIn;
+        m_ = tiling.m;
+        n_ = tiling.n;
+        lda_ = tiling.lda;
+        incx_ = tiling.incx;
+        incy_ = tiling.incy;
+        alpha_ = tiling.alpha;
+        tileM_ = TILE_M_ELEMS;
+        colsPerBlock_ = tiling.colsPerBlock;
+        if (!CalcCoreBounds(tiling.useCoreNum)) {
+            return;
+        }
+        BindGlobalBuffers(x, y, A);
+        InitBuffers();
+    }
+
+    __aicore__ inline void Process()
+    {
+        if (!active_) {
+            return;
+        }
+        ubX_ = bufX_.Get<float>();
+        ubY_ = bufY_.Get<float>();
+        ubWin_ = (incx_ != 1 || incy_ != 1) ? bufWin_.Get<float>() : ubY_;
+
+        for (uint32_t colChunk = 0U; colChunk < colCount_; colChunk += Y_CHUNK_COLS) {
+            const uint32_t chunkCols = ((colCount_ - colChunk) > Y_CHUNK_COLS) ? Y_CHUNK_COLS : (colCount_ - colChunk);
+            if (colChunk > 0U) {
+                SyncEvent<HardEvent::S_MTE2>(pipe_);
+                if (incy_ != 1) {
+                    SyncEvent<HardEvent::V_MTE2>(pipe_);
+                }
+            }
+            const VecLoadSpec ySpec{colStart_ + colChunk, chunkCols, n_, incy_, false};
+            LoadVecRange(yGM_, ubY_, ySpec);
+            if (incy_ != 1 && incx_ != 1) {
+                SyncEvent<HardEvent::V_MTE2>(pipe_);
+            }
+            ProcessColChunk(colChunk, chunkCols);
         }
     }
-    xQueue.EnQue<T>(xLocal);
 
-    LocalTensor<T> aLocal = aInQueue.AllocTensor<T>();
-    uint32_t aCol = colStart + col;
-    DataCopyExtParams aParams{1, static_cast<uint32_t>(chunk * sizeof(T)), 0, 0, 0};
-    uint64_t aOff = static_cast<uint64_t>(static_cast<int64_t>(aCol) * lda) + rowOff;
-    DataCopyPad(aLocal, aGM[aOff], aParams, noPad);
-    aInQueue.EnQue<T>(aLocal);
+private:
+    __aicore__ inline bool CalcCoreBounds(uint32_t useCoreNum)
+    {
+        const uint32_t blockIdx = GetBlockIdx();
+        if (m_ == 0U || n_ == 0U || tileM_ == 0U || colsPerBlock_ == 0U || blockIdx >= useCoreNum) {
+            active_ = false;
+            return false;
+        }
+        colStart_ = blockIdx * colsPerBlock_;
+        if (colStart_ >= n_) {
+            active_ = false;
+            return false;
+        }
+        const uint32_t remainCols = n_ - colStart_;
+        colCount_ = (remainCols < colsPerBlock_) ? remainCols : colsPerBlock_;
+        active_ = (colCount_ > 0U);
+        return active_;
+    }
 
-    event_t eventIDMTE2ToV = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE2_V));
-    SetFlag<HardEvent::MTE2_V>(eventIDMTE2ToV);
-    WaitFlag<HardEvent::MTE2_V>(eventIDMTE2ToV);
-}
+    __aicore__ inline void BindGlobalBuffers(GM_ADDR x, GM_ADDR y, GM_ADDR A)
+    {
+        const uint64_t absIncx =
+            (incx_ > 0) ? static_cast<uint64_t>(incx_) : static_cast<uint64_t>(-static_cast<int64_t>(incx_));
+        const uint64_t absIncy =
+            (incy_ > 0) ? static_cast<uint64_t>(incy_) : static_cast<uint64_t>(-static_cast<int64_t>(incy_));
+        xGM_.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(x), static_cast<uint64_t>(m_ - 1U) * absIncx + 1ULL);
+        yGM_.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(y), static_cast<uint64_t>(n_ - 1U) * absIncy + 1ULL);
+        aGM_.SetGlobalBuffer(
+            reinterpret_cast<__gm__ float*>(A), static_cast<uint64_t>(n_) * static_cast<uint64_t>(lda_));
+    }
 
-template <typename T>
-__aicore__ inline void SgerKernel<T>::Compute(uint32_t col, uint32_t rowOff, uint32_t chunk)
-{
-    LocalTensor<T> xLocal = xQueue.DeQue<T>();
-    LocalTensor<T> aInLocal = aInQueue.DeQue<T>();
-    LocalTensor<T> aOutLocal = aOutQueue.AllocTensor<T>();
-    LocalTensor<T> tmpLocal = tmpQueue.AllocTensor<T>();
-
-    uint32_t aCol = colStart + col;
-    uint64_t yIdx = (incy > 0) ? static_cast<uint64_t>(static_cast<int64_t>(aCol) * incy) :
-                                 static_cast<uint64_t>(static_cast<int64_t>(n - 1 - aCol) * (-incy));
-    T yVal = yGM.GetValue(yIdx);
-
-    T alphaY = alpha * yVal;
-    if (incx > 1) {
-        for (uint32_t i = 0; i < chunk; ++i) {
-            xLocal.SetValue(i, xLocal.GetValue(i * ELEM_PER_32B_BLOCK));
+    __aicore__ inline void InitBuffers()
+    {
+        const uint32_t tileBytes = tileM_ * static_cast<uint32_t>(sizeof(float));
+        pipe_->InitBuffer(aInQue_, QUE_DEPTH, tileBytes);
+        pipe_->InitBuffer(aOutQue_, QUE_DEPTH, tileBytes);
+        pipe_->InitBuffer(bufX_, tileBytes);
+        pipe_->InitBuffer(bufY_, Y_CHUNK_COLS * static_cast<uint32_t>(sizeof(float)));
+        if (incx_ != 1 || incy_ != 1) {
+            pipe_->InitBuffer(bufWin_, WIN_MAX_ELEMS * static_cast<uint32_t>(sizeof(float)));
         }
     }
-    Muls(tmpLocal, xLocal, alphaY, chunk);
-    Add(aOutLocal, aInLocal, tmpLocal, chunk);
 
-    tmpQueue.FreeTensor(tmpLocal);
-    xQueue.FreeTensor(xLocal);
-    aInQueue.FreeTensor(aInLocal);
-    aOutQueue.EnQue<T>(aOutLocal);
-
-    event_t eventIDVToMTE3 = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::V_MTE3));
-    SetFlag<HardEvent::V_MTE3>(eventIDVToMTE3);
-    WaitFlag<HardEvent::V_MTE3>(eventIDVToMTE3);
-}
-
-template <typename T>
-__aicore__ inline void SgerKernel<T>::CopyOut(uint32_t col, uint32_t rowOff, uint32_t chunk)
-{
-    LocalTensor<T> aLocal = aOutQueue.DeQue<T>();
-    uint32_t aCol = colStart + col;
-    DataCopyExtParams outParams{1, static_cast<uint32_t>(chunk * sizeof(T)), 0, 0, 0};
-    uint64_t aOff = static_cast<uint64_t>(static_cast<int64_t>(aCol) * lda) + rowOff;
-    DataCopyPad(aGM[aOff], aLocal, outParams);
-    aOutQueue.FreeTensor(aLocal);
-
-    event_t eventIDMTE3ToMTE2 = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE3_MTE2));
-    SetFlag<HardEvent::MTE3_MTE2>(eventIDMTE3ToMTE2);
-    WaitFlag<HardEvent::MTE3_MTE2>(eventIDMTE3ToMTE2);
-}
-
-template <typename T>
-__aicore__ inline void SgerKernel<T>::Process()
-{
-    if (rowCount == 0 || colCount == 0) {
-        return;
+    __aicore__ inline void GatherChunk(
+        LocalTensor<float>& dstUb, LocalTensor<int32_t>& idxBuf, uint32_t off, uint32_t curChunk)
+    {
+        const uint64_t absInc = (activeInc_ > 0) ? static_cast<uint64_t>(activeInc_) :
+                                                   static_cast<uint64_t>(-static_cast<int64_t>(activeInc_));
+        const int32_t strideBytes = static_cast<int32_t>(absInc * sizeof(float));
+        SyncEvent<HardEvent::MTE2_V>(pipe_);
+        CreateVecIndex(idxBuf, 0, curChunk);
+        PipeBarrier<PIPE_V>();
+        if (activeInc_ > 0) {
+            Muls(idxBuf, idxBuf, strideBytes, static_cast<int32_t>(curChunk));
+        } else {
+            Muls(idxBuf, idxBuf, -strideBytes, static_cast<int32_t>(curChunk));
+            PipeBarrier<PIPE_V>();
+            const int32_t baseOff = static_cast<int32_t>(curChunk - 1U) * strideBytes;
+            Adds(idxBuf, idxBuf, baseOff, static_cast<int32_t>(curChunk));
+        }
+        PipeBarrier<PIPE_V>();
+        Gather(dstUb[off], ubWin_, idxBuf.ReinterpretCast<uint32_t>(), 0U, curChunk);
+        PipeBarrier<PIPE_V>();
     }
 
-    for (uint32_t col = 0; col < colCount; ++col) {
-        for (uint32_t rowOff = 0; rowOff < rowCount; rowOff += chunkMax) {
-            const uint32_t chunk = (rowOff + chunkMax <= rowCount) ? chunkMax : (rowCount - rowOff);
-            CopyIn(col, rowOff, chunk);
-            Compute(col, rowOff, chunk);
-            CopyOut(col, rowOff, chunk);
+    __aicore__ inline void LoadVecViaGather(
+        GlobalTensor<float>& gm, LocalTensor<float>& dstUb, const VecLoadSpec& spec, uint64_t absInc)
+    {
+        if (absInc == 0ULL) {
+            return;
+        }
+        const uint32_t rawChunk = static_cast<uint32_t>((WIN_MAX_ELEMS - 1U) / absInc + 1U);
+        const uint32_t chunkElems = (rawChunk / ALIGN_ELEMS) * ALIGN_ELEMS;
+        if (chunkElems == 0U) {
+            return;
+        }
+        activeInc_ = spec.inc;
+        DataCopyPadExtParams<float> noPad{false, 0U, 0U, 0.0F};
+        LocalTensor<int32_t> idxBuf = aInQue_.AllocTensor<int32_t>();
+
+        for (uint32_t off = 0U; off < spec.count; off += chunkElems) {
+            const uint32_t curChunk = ((spec.count - off) > chunkElems) ? chunkElems : (spec.count - off);
+            const uint64_t idxFirst = CalcStridedIdx(spec.logicalStart + off, spec.totalLen, spec.inc);
+            const uint64_t idxLast = CalcStridedIdx(spec.logicalStart + off + curChunk - 1U, spec.totalLen, spec.inc);
+            const uint64_t winStart = (idxFirst < idxLast) ? idxFirst : idxLast;
+            const uint64_t winSpan = ((idxFirst < idxLast) ? (idxLast - idxFirst) : (idxFirst - idxLast)) + 1ULL;
+            if (off > 0U) {
+                SyncEvent<HardEvent::V_MTE2>(pipe_);
+            }
+            DataCopyExtParams cpWin{1U, static_cast<uint32_t>(winSpan * sizeof(float)), 0U, 0U, 0U};
+            DataCopyPad(ubWin_, gm[winStart], cpWin, noPad);
+            GatherChunk(dstUb, idxBuf, off, curChunk);
+        }
+        aInQue_.FreeTensor(idxBuf);
+        if (!spec.forVector) {
+            SyncEvent<HardEvent::V_S>(pipe_);
         }
     }
-}
+
+    __aicore__ inline void LoadVecRange(GlobalTensor<float>& gm, LocalTensor<float>& dstUb, const VecLoadSpec& spec)
+    {
+        const uint8_t rightPad = static_cast<uint8_t>((ALIGN_ELEMS - (spec.count % ALIGN_ELEMS)) % ALIGN_ELEMS);
+        DataCopyPadExtParams<float> padZero{rightPad != 0U, 0U, rightPad, 0.0F};
+        if (spec.inc == 1) {
+            DataCopyExtParams cp{1U, spec.count * static_cast<uint32_t>(sizeof(float)), 0U, 0U, 0U};
+            DataCopyPad(dstUb, gm[spec.logicalStart], cp, padZero);
+            if (spec.forVector) {
+                SyncEvent<HardEvent::MTE2_V>(pipe_);
+            } else {
+                SyncEvent<HardEvent::MTE2_S>(pipe_);
+            }
+            return;
+        }
+        const uint64_t absInc =
+            (spec.inc > 0) ? static_cast<uint64_t>(spec.inc) : static_cast<uint64_t>(-static_cast<int64_t>(spec.inc));
+        if (absInc != 0ULL && absInc <= MAX_GATHER_STRIDE) {
+            LoadVecViaGather(gm, dstUb, spec, absInc);
+            return;
+        }
+        for (uint32_t i = 0U; i < spec.count; ++i) {
+            dstUb.SetValue(i, gm.GetValue(CalcStridedIdx(spec.logicalStart + i, spec.totalLen, spec.inc)));
+        }
+        ZeroTailUb(dstUb, spec.count);
+        if (spec.forVector) {
+            SyncEvent<HardEvent::S_V>(pipe_);
+        }
+    }
+
+    __aicore__ inline uint32_t CalcBatchCols(uint32_t curM, uint32_t alignedM, uint32_t maxCols) const
+    {
+        if (alignedM == 0U) {
+            return 1U;
+        }
+        uint32_t batch = tileM_ / alignedM;
+        if (batch > maxCols) {
+            batch = maxCols;
+        }
+        if (batch > MAX_BATCH_COLS) {
+            batch = MAX_BATCH_COLS;
+        }
+        if (batch > 1U) {
+            const uint64_t strideBytes = static_cast<uint64_t>(lda_ - curM) * sizeof(float);
+            if (strideBytes > UINT32_MAX) {
+                batch = 1U;
+            }
+        }
+        return (batch == 0U) ? 1U : batch;
+    }
+
+    __aicore__ inline void CopyABatchIn(const BatchCopySpec& spec)
+    {
+        LocalTensor<float> aIn = aInQue_.AllocTensor<float>();
+        const uint64_t aOff = static_cast<uint64_t>(spec.colBase) * lda_ + spec.rowOff;
+        if (spec.batchCols > 1U && spec.curM == lda_ && (spec.curM % ALIGN_ELEMS) == 0U) {
+            DataCopyExtParams cp1d{1U, spec.batchCols * spec.curM * static_cast<uint32_t>(sizeof(float)), 0U, 0U, 0U};
+            DataCopyPad(aIn, aGM_[aOff], cp1d, DataCopyPadExtParams<float>{false, 0U, 0U, 0.0F});
+        } else {
+            const uint32_t srcStride =
+                (spec.batchCols > 1U) ? ((lda_ - spec.curM) * static_cast<uint32_t>(sizeof(float))) : 0U;
+            DataCopyExtParams cp2d{
+                static_cast<uint16_t>(spec.batchCols), spec.curM * static_cast<uint32_t>(sizeof(float)), srcStride, 0U,
+                0U};
+            DataCopyPad(aIn, aGM_[aOff], cp2d, DataCopyPadExtParams<float>{false, 0U, 0U, 0.0F});
+        }
+        aInQue_.EnQue(aIn);
+    }
+
+    __aicore__ inline void ComputeABatch(const BatchCopySpec& spec, uint32_t colChunk, uint32_t alignedM)
+    {
+        LocalTensor<float> aIn = aInQue_.DeQue<float>();
+        LocalTensor<float> aOut = aOutQue_.AllocTensor<float>();
+        DataCopy(aOut, aIn, spec.batchCols * alignedM);
+        aInQue_.FreeTensor(aIn);
+        PipeBarrier<PIPE_V>();
+        for (uint32_t b = 0U; b < spec.batchCols; ++b) {
+            const float scale = alpha_ * ubY_.GetValue((spec.colBase - colStart_ - colChunk) + b);
+            Axpy(aOut[b * alignedM], ubX_, scale, spec.curM);
+        }
+        aOutQue_.EnQue(aOut);
+    }
+
+    __aicore__ inline void CopyABatchOut(const BatchCopySpec& spec)
+    {
+        LocalTensor<float> aOut = aOutQue_.DeQue<float>();
+        const uint64_t aOff = static_cast<uint64_t>(spec.colBase) * lda_ + spec.rowOff;
+        if (spec.batchCols > 1U && spec.curM == lda_ && (spec.curM % ALIGN_ELEMS) == 0U) {
+            DataCopyExtParams cp1d{1U, spec.batchCols * spec.curM * static_cast<uint32_t>(sizeof(float)), 0U, 0U, 0U};
+            DataCopyPad(aGM_[aOff], aOut, cp1d);
+        } else {
+            const uint32_t dstStride =
+                (spec.batchCols > 1U) ? ((lda_ - spec.curM) * static_cast<uint32_t>(sizeof(float))) : 0U;
+            DataCopyExtParams cp2d{
+                static_cast<uint16_t>(spec.batchCols), spec.curM * static_cast<uint32_t>(sizeof(float)), 0U, dstStride,
+                0U};
+            DataCopyPad(aGM_[aOff], aOut, cp2d);
+        }
+        aOutQue_.FreeTensor(aOut);
+    }
+
+    __aicore__ inline void ProcessColChunk(uint32_t colChunk, uint32_t chunkCols)
+    {
+        for (uint32_t rowOff = 0U; rowOff < m_; rowOff += tileM_) {
+            const uint32_t curM = ((m_ - rowOff) > tileM_) ? tileM_ : (m_ - rowOff);
+            const uint32_t alignedM = AlignUp8(curM);
+            if (rowOff > 0U || colChunk > 0U) {
+                SyncEvent<HardEvent::V_MTE2>(pipe_);
+                if (incx_ != 1) {
+                    SyncEvent<HardEvent::S_MTE2>(pipe_);
+                }
+            }
+            const VecLoadSpec xSpec{rowOff, curM, m_, incx_, true};
+            LoadVecRange(xGM_, ubX_, xSpec);
+
+            const uint32_t batchCols = CalcBatchCols(curM, alignedM, chunkCols);
+            for (uint32_t c = 0U; c < chunkCols; c += batchCols) {
+                const uint32_t curBatch = ((chunkCols - c) > batchCols) ? batchCols : (chunkCols - c);
+                const BatchCopySpec spec{colStart_ + colChunk + c, rowOff, curM, curBatch};
+                CopyABatchIn(spec);
+                ComputeABatch(spec, colChunk, alignedM);
+                CopyABatchOut(spec);
+            }
+        }
+    }
+
+    TPipe* pipe_{nullptr};
+    GlobalTensor<float> xGM_;
+    GlobalTensor<float> yGM_;
+    GlobalTensor<float> aGM_;
+    TQue<QuePosition::VECIN, QUE_DEPTH> aInQue_;
+    TQue<QuePosition::VECOUT, QUE_DEPTH> aOutQue_;
+    TBuf<TPosition::VECCALC> bufX_;
+    TBuf<TPosition::VECCALC> bufY_;
+    TBuf<TPosition::VECCALC> bufWin_;
+    LocalTensor<float> ubX_;
+    LocalTensor<float> ubY_;
+    LocalTensor<float> ubWin_;
+    uint32_t m_{0U};
+    uint32_t n_{0U};
+    uint32_t lda_{0U};
+    uint32_t tileM_{0U};
+    uint32_t colsPerBlock_{0U};
+    uint32_t colStart_{0U};
+    uint32_t colCount_{0U};
+    int32_t incx_{1};
+    int32_t incy_{1};
+    int32_t activeInc_{1};
+    float alpha_{0.0F};
+    bool active_{false};
+};
+
+} // namespace
 
 __global__ __aicore__ void sger_kernel(const SgerTilingData tiling)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     TPipe pipe;
-    SgerKernel<float> op;
-    op.Init(tiling, &pipe);
-    op.Process();
+    SgerKernel kernel;
+    kernel.Init(
+        reinterpret_cast<GM_ADDR>(tiling.x), reinterpret_cast<GM_ADDR>(tiling.y), reinterpret_cast<GM_ADDR>(tiling.A),
+        tiling, &pipe);
+    kernel.Process();
 }
 
 void sger_kernel_do(const SgerTilingData& tiling, uint32_t numBlocks, void* stream)
