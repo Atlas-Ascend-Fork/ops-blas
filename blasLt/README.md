@@ -88,7 +88,15 @@ aclblasStatus_t aclblasLtMatmul(aclblasLtHandle_t lightHandle, aclblasLtMatmulDe
 - transA / transB 支持 `ACLBLAS_OP_N`（不转置）、`ACLBLAS_OP_T`（转置）；Atlas A2/A3 还支持 `ACLBLAS_OP_C`，其 FP32 实数计算与 T 等价
 - MXFP8/MXFP4 路径要求 K 为 32 的整数倍，否则返回 `ACLBLAS_STATUS_INVALID_VALUE`
 - order 必须显式设为 `ACLBLASLT_ORDER_ROW`（layout 描述符的默认值为 `ACLBLASLT_ORDER_COL`，A/B/C/D 任一未设置为 ROW 均返回 `ACLBLAS_STATUS_NOT_SUPPORTED`，不再静默按行主序解释）；非零 lda / ldb / ldc / ldd 须 >= 矩阵物理列数，零值约定见架构支持表；MXFP4 的 ld 为逻辑元素 leading dim（2 个 FP4 元素打包为 1 字节）
-- epilogue 当前仅支持 `ACLBLASLT_EPILOGUE_DEFAULT`
+- epilogue 支持 `ACLBLASLT_EPILOGUE_DEFAULT`；Ascend 950PR/950DT 还支持 FP32 A/B/C/D、
+  `ACLBLAS_COMPUTE_32F`、Host FP32 alpha/beta 的 `ACLBLASLT_EPILOGUE_BIAS`，计算
+  `D[r,c] = alpha * op(A) * op(B)[r,c] + beta * C[r,c] + bias[r]`。bias 指针必须指向
+  Device 上的 M 个 FP32 元素，BIAS_DATA_TYPE 为 FP32 或未指定（按 FP32 解析）。此路径始终
+  需要 `M*N*sizeof(float)` 字节的 raw 工作区（不含 algo 自身声明的更大需求）；Heuristic/
+  AlgoCheck 会报告所需容量。非零 beta 时 C 不可为空；C/D 原地要求有效 leading dimension 相同，
+  D 的行 padding 保持不变。K>0 时，即使 alpha=0 也会执行带行偏置的写回；beta=0 时不读取 C。
+  此 FP32 Bias 路径在 M、N>0 时要求 K>0；K=0 返回
+  `ACLBLAS_STATUS_INVALID_VALUE`。其他 epilogue 或 BIAS 类型组合返回 `ACLBLAS_STATUS_NOT_SUPPORTED`
 - MXFP8/MXFP4 路径须通过 computeDesc 设置 scaleA / scaleB（`ACLBLASLT_MATMUL_DESC_A/B_SCALE_POINTER`），E8M0 格式，按 K 方向每 32 元素一组，不可为 NULL
 - algo 可为 NULL，使用默认算法
 - workspace 非 NULL 时需 16B 对齐；algo 非 NULL 时 workspaceSizeInBytes 须 >= algo->max_workspace_bytes

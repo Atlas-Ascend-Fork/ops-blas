@@ -63,15 +63,17 @@ __aicore__ inline void MatmulCopyInB1(
 template <typename T>
 __aicore__ inline void MatmulCopyInA2(
     const AscendC::LocalTensor<T>& al0Local, const AscendC::LocalTensor<T>& al1Local, uint64_t curML1, uint64_t curKL1,
-    uint64_t mL0, uint64_t kL0, bool transA)
+    uint64_t mL0, uint64_t kL0, bool transA, bool alignedNz)
 {
     AscendC::LoadData2DParamsV2 loadDataParams;
     loadDataParams.mStartPosition = 0;
     loadDataParams.kStartPosition = 0;
-    loadDataParams.mStep = CeilDiv(mL0, AscendC::BLOCK_CUBE);
-    loadDataParams.kStep = CeilDiv(kL0, BlasLtGetC0Size<T>());
-    loadDataParams.srcStride = CeilDiv(curML1, AscendC::BLOCK_CUBE);
-    loadDataParams.dstStride = loadDataParams.mStep;
+    const bool transposed = alignedNz && transA;
+    const uint64_t mBlocks = CeilDiv(mL0, AscendC::BLOCK_CUBE);
+    loadDataParams.mStep = transposed ? CeilDiv(kL0, AscendC::BLOCK_CUBE) : mBlocks;
+    loadDataParams.kStep = transposed ? mBlocks * TWO_ALIGN : CeilDiv(kL0, BlasLtGetC0Size<T>());
+    loadDataParams.srcStride = CeilDiv(transposed ? curKL1 : curML1, AscendC::BLOCK_CUBE);
+    loadDataParams.dstStride = mBlocks;
     loadDataParams.ifTranspose = transA;
     AscendC::LoadData<T>(al0Local, al1Local, loadDataParams);
 }
@@ -79,15 +81,17 @@ __aicore__ inline void MatmulCopyInA2(
 template <typename T>
 __aicore__ inline void MatmulCopyInB2(
     const AscendC::LocalTensor<T>& bl0Local, const AscendC::LocalTensor<T>& bl1Local, uint64_t curNL1, uint64_t curKL1,
-    uint64_t nL0, uint64_t kL0, bool transB)
+    uint64_t nL0, uint64_t kL0, bool transB, bool alignedNz)
 {
     AscendC::LoadData2DParamsV2 loadDataParams;
     loadDataParams.mStartPosition = 0;
     loadDataParams.kStartPosition = 0;
-    loadDataParams.mStep = CeilDiv(kL0, AscendC::BLOCK_CUBE);
-    loadDataParams.kStep = CeilDiv(nL0, AscendC::BLOCK_CUBE) * TWO_ALIGN;
-    loadDataParams.dstStride = loadDataParams.kStep >> 1;
-    loadDataParams.srcStride = CeilDiv(curKL1, AscendC::BLOCK_CUBE);
+    const bool transposed = alignedNz && transB;
+    const uint64_t nBlocks = CeilDiv(nL0, AscendC::BLOCK_CUBE);
+    loadDataParams.mStep = transposed ? nBlocks : CeilDiv(kL0, AscendC::BLOCK_CUBE);
+    loadDataParams.kStep = transposed ? CeilDiv(kL0, BlasLtGetC0Size<T>()) : nBlocks * TWO_ALIGN;
+    loadDataParams.dstStride = nBlocks;
+    loadDataParams.srcStride = CeilDiv(transposed ? curNL1 : curKL1, AscendC::BLOCK_CUBE);
     loadDataParams.ifTranspose = !transB;
     AscendC::LoadData<T>(bl0Local, bl1Local, loadDataParams);
 }
@@ -95,15 +99,21 @@ __aicore__ inline void MatmulCopyInB2(
 template <typename T>
 __aicore__ inline void LtMmad(
     const AscendC::LocalTensor<float>& c1Local, const AscendC::LocalTensor<T>& al0Local,
-    const AscendC::LocalTensor<T>& bl0Local, uint64_t m, uint64_t n, uint64_t k, bool isFirstLoop)
+    const AscendC::LocalTensor<T>& bl0Local, uint64_t m, uint64_t n, uint64_t k, bool isFirstLoop, bool alignedNz)
 {
     AscendC::MmadParams mmadParams;
-    mmadParams.m = m;
+    if (alignedNz) {
+        mmadParams = AscendC::MmadParams{};
+    }
+    mmadParams.m = alignedNz ? CeilAlign(m, static_cast<uint64_t>(AscendC::BLOCK_CUBE)) : m;
     mmadParams.n = n;
     mmadParams.k = k;
     mmadParams.cmatrixSource = false;
     mmadParams.cmatrixInitVal = isFirstLoop;
     mmadParams.unitFlag = 0;
+    if (alignedNz) {
+        mmadParams.disableGemv = true;
+    }
     AscendC::Mmad(c1Local, al0Local, bl0Local, mmadParams);
 }
 
@@ -141,6 +151,7 @@ __global__ __aicore__ void MatmulFp32Kernel(GM_ADDR aGm, GM_ADDR bGm, GM_ADDR dG
     // MatmulRegularLaunch 的 host 侧解析口径一致。
     const bool transA = tiling.transA != 0;
     const bool transB = tiling.transB != 0;
+    const bool alignedNz = tiling.alignedNz != 0U;
     const uint32_t lda = tiling.lda > 0 ? tiling.lda : (transA ? tiling.m : k);
     const uint32_t ldb = tiling.ldb > 0 ? tiling.ldb : (transB ? k : n);
 
@@ -233,16 +244,21 @@ __global__ __aicore__ void MatmulFp32Kernel(GM_ADDR aGm, GM_ADDR bGm, GM_ADDR dG
 
                 AscendC::WaitFlag<AscendC::HardEvent::M_MTE1>(l0BufId);
                 const uint64_t l0Offset = HALF_L0_SIZE * l0BufId;
-                MatmulCopyInA2<float>(al0Local[l0Offset], l1Local[offsetAL0], mL1, curKL1, mL0, curKL0, transA);
-                MatmulCopyInB2<float>(bl0Local[l0Offset], l1Local[offsetBL0], nL1, curKL1, nL0, curKL0, transB);
-                offsetAL0 += CeilAlign(mL1, AscendC::BLOCK_CUBE) * baseK;
-                offsetBL0 += baseK * BlasLtGetC0Size<float>();
+                MatmulCopyInA2<float>(
+                    al0Local[l0Offset], l1Local[offsetAL0], mL1, curKL1, mL0, curKL0, transA, alignedNz);
+                MatmulCopyInB2<float>(
+                    bl0Local[l0Offset], l1Local[offsetBL0], nL1, curKL1, nL0, curKL0, transB, alignedNz);
+                offsetAL0 +=
+                    (alignedNz && transA ? BlasLtGetC0Size<float>() : CeilAlign(mL1, AscendC::BLOCK_CUBE)) * baseK;
+                offsetBL0 +=
+                    (alignedNz && transB ? CeilAlign(nL1, AscendC::BLOCK_CUBE) : BlasLtGetC0Size<float>()) * baseK;
 
                 AscendC::SetFlag<AscendC::HardEvent::MTE1_M>(l0BufId);
                 AscendC::WaitFlag<AscendC::HardEvent::MTE1_M>(l0BufId);
 
                 const bool isFirstLoop = iter0 == 0 && iter1 == 0;
-                LtMmad<float>(l0cLocal, al0Local[l0Offset], bl0Local[l0Offset], mL0, nL0, curKL0, isFirstLoop);
+                LtMmad<float>(
+                    l0cLocal, al0Local[l0Offset], bl0Local[l0Offset], mL0, nL0, curKL0, isFirstLoop, alignedNz);
 
                 AscendC::SetFlag<AscendC::HardEvent::M_MTE1>(l0BufId);
                 l0PingPong++;

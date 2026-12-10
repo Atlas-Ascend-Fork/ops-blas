@@ -363,7 +363,9 @@ std::vector<RankedCandidate> BuildRankedCandidates(
         // would produce partial sums without accumulation. Heuristic keeps single-K for correctness.
         cand.splitKFactor = 1;
         cand.algoId = GenerateAlgoId(cand.policy, cm, cn, ck, cand.splitKFactor);
-        cand.workspaceSize = CalculateWorkspaceForAscend(m, n, cand.splitKFactor, desc->epilogue);
+        if (!CalculateWorkspaceForAscend(m, n, cand.splitKFactor, desc->epilogue, cand.workspaceSize)) {
+            continue;
+        }
         ranked.push_back({cand, score});
     }
 
@@ -653,15 +655,6 @@ aclblasStatus_t CheckScalarSemantics(const aclblasLtMatmulDescImpl* desc)
             "transA/transB ACLBLAS_OP_C is not supported (no conjugate path)");
         return ACLBLAS_STATUS_NOT_SUPPORTED;
     }
-    // issue #801: 执行链仅实现 DEFAULT epilogue，与 aclblasLtMatmul 入口 / heuristic 同口径
-    // 拒绝，保证「可校验的必可执行」。
-    if (desc->epilogue != ACLBLASLT_EPILOGUE_DEFAULT) {
-        AclBlasLt::LoggerManager::GetInstance().Log(
-            ACLBLASLT_LOG_MASK_ERROR, "aclblasLtMatmulAlgoCheck",
-            "epilogue %d is not supported: only ACLBLASLT_EPILOGUE_DEFAULT is implemented",
-            static_cast<int>(desc->epilogue));
-        return ACLBLAS_STATUS_NOT_SUPPORTED;
-    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -725,6 +718,9 @@ aclblasStatus_t CheckLegacyAlgoWorkload(
     if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
         return scalarStatus;
     }
+    if (!HasSupportedMatmulEpilogue(desc, ALayout, BLayout, CLayout, DLayout)) {
+        return ACLBLAS_STATUS_NOT_SUPPORTED;
+    }
 
     const uint64_t m = DLayout->rows;
     const uint64_t n = DLayout->cols;
@@ -742,6 +738,10 @@ aclblasStatus_t CheckLegacyAlgoWorkload(
         return FillAlgoCheckResult(algo, 0, result);
     }
 
+    if (desc->epilogue == ACLBLASLT_EPILOGUE_BIAS && k == 0U) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+
     const aclblasStatus_t matrixStatus = CheckMatrixSemantics(desc, ALayout, BLayout, CLayout, DLayout, m, n, k);
     if (matrixStatus != ACLBLAS_STATUS_SUCCESS) {
         return matrixStatus;
@@ -750,17 +750,20 @@ aclblasStatus_t CheckLegacyAlgoWorkload(
     // Stage 4: all checks passed — fill result. splitK comes from
     // the decoded PackedAlgo blob field (packed.splitK), never re-derived from the algoId.
     // The reported workspaceSize is the amount the caller should allocate:
-    // max(intrinsic demand, algo.max_workspace_bytes). The intrinsic part (split-K staging +
-    // epilogue bias, same source as FillHeuristicResults / BuildRankedCandidates) alone can be
+    // max(intrinsic demand, algo.max_workspace_bytes). The intrinsic part (the larger of the
+    // split-K budget and BIAS staging, same source as FillHeuristicResults / BuildRankedCandidates) can be
     // 0 for the default algo, while aclblasLtMatmul() separately validates
     // ``workspaceSizeInBytes >= algo.max_workspace_bytes`` (AlgoInit stamps
     // DEFAULT_WORKSPACE_SIZE = 32MB), so reporting only the intrinsic demand made the natural
     // "alloc(result->workspaceSize) then run Matmul" flow fail with INVALID_VALUE. Taking the
     // max matches AlgoGetHeuristic's behaviour (BuildAlgoFromCandidate stamps
     // max_workspace_bytes = intrinsic) and cuBLASLt, whose AlgoCheck reports the allocatable
-    // amount. The raw-product staging surcharge (RequiredRawWorkspace, matmul_engine.cpp)
-    // still depends on runtime alpha/beta and C/D buffer overlap, which are invisible here.
-    const size_t intrinsic = CalculateWorkspaceForAscend(m, n, packed.splitK, desc->epilogue);
+    // amount. For DEFAULT, the raw-product staging surcharge (RequiredRawWorkspace,
+    // matmul_engine.cpp) still depends on runtime alpha/beta and C/D buffer overlap, which are invisible here.
+    size_t intrinsic = 0;
+    if (!CalculateWorkspaceForAscend(m, n, packed.splitK, desc->epilogue, intrinsic)) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
     const size_t workspaceSize = intrinsic > algo.max_workspace_bytes ? intrinsic : algo.max_workspace_bytes;
     return FillAlgoCheckResult(algo, workspaceSize, result);
 }
@@ -1006,7 +1009,8 @@ HeuristicPreference ReadHeuristicPreference(const aclblasLtMatmulPreference_t pr
 // 维度超 uint32 表示范围时拒绝（与 matmul 执行路径的 IsRepresentableAsUint32 同口径）。
 aclblasStatus_t ValidateHeuristicTypePair(
     aclblasLtMatmulHeuristicResult_t* heuristicResultsArray, const aclblasLtMatrixLayoutImpl* A,
-    const aclblasLtMatrixLayoutImpl* B, const aclblasLtMatrixLayoutImpl* D, const aclblasLtMatmulDescImpl* desc)
+    const aclblasLtMatrixLayoutImpl* B, const aclblasLtMatrixLayoutImpl* C, const aclblasLtMatrixLayoutImpl* D,
+    const aclblasLtMatmulDescImpl* desc)
 {
     constexpr uint64_t kUint32Max = 0xFFFFFFFFULL;
     if (D->rows > kUint32Max || D->cols > kUint32Max) {
@@ -1019,11 +1023,19 @@ aclblasStatus_t ValidateHeuristicTypePair(
     if (IsGatedOffMxPair(A->type, B->type)) {
         return ACLBLAS_STATUS_NOT_SUPPORTED;
     }
-    // issue #801: 执行链仅实现 DEFAULT epilogue（aclblasLtMatmul 入口对非 DEFAULT 返回
-    // NOT_SUPPORTED），heuristic 查询入口同口径拒绝，避免发放不可执行的算法及其
-    // epilogue workspace 附加量。
-    if (desc->epilogue != ACLBLASLT_EPILOGUE_DEFAULT) {
+    if (!HasSupportedMatmulEpilogue(desc, A, B, C, D)) {
         return ACLBLAS_STATUS_NOT_SUPPORTED;
+    }
+    if (desc->epilogue == ACLBLASLT_EPILOGUE_BIAS) {
+        const auto scalarStatus = CheckScalarSemantics(desc);
+        if (scalarStatus != ACLBLAS_STATUS_SUCCESS || D->rows == 0 || D->cols == 0) {
+            return scalarStatus;
+        }
+        const uint64_t k = desc->transA == ACLBLAS_OP_N ? A->cols : A->rows;
+        if (k == 0U) {
+            return ACLBLAS_STATUS_INVALID_VALUE;
+        }
+        return CheckMatrixSemantics(desc, A, B, C, D, D->rows, D->cols, k);
     }
     return ACLBLAS_STATUS_SUCCESS;
 }
@@ -1071,9 +1083,15 @@ aclblasStatus_t aclblasLtMatmulAlgoGetHeuristic(
             &heuristicResultsArray[0], returnAlgoCount);
     }
 
-    const aclblasStatus_t typeStatus = ValidateHeuristicTypePair(heuristicResultsArray, A, B, D, desc);
+    const aclblasStatus_t typeStatus = ValidateHeuristicTypePair(heuristicResultsArray, A, B, C, D, desc);
     if (typeStatus != ACLBLAS_STATUS_SUCCESS) {
         return typeStatus;
+    }
+    // An explicit zero budget cannot accommodate the BIAS raw-product buffer.
+    // Preserve the legacy DEFAULT interpretation of a zero workspace preference.
+    if (desc->epilogue == ACLBLASLT_EPILOGUE_BIAS && preference != nullptr &&
+        static_cast<size_t>(m) * static_cast<size_t>(n) * sizeof(float) > maxWorkspace) {
+        return ACLBLAS_STATUS_NOT_SUPPORTED;
     }
 
     // Materialize ranked tiling candidates into serializable algo blobs. Each returned

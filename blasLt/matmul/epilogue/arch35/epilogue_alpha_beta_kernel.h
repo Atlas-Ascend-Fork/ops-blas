@@ -22,3 +22,7 @@
 void epilogue_alpha_beta_kernel_do(
     uint8_t* dRaw, uint8_t* c, uint8_t* d, const EpilogueAlphaBetaTilingData& tiling, void* stream,
     const float* alphaDevice, const float* betaDevice);
+
+void epilogue_fp32_bias_kernel_do(
+    const float* dRaw, const float* c, float* d, const float* bias, const EpilogueAlphaBetaTilingData& tiling,
+    void* stream);

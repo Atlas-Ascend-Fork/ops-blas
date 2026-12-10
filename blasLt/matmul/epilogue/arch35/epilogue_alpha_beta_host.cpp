@@ -98,3 +98,16 @@ void epilogue_alpha_beta_do(
     }
     epilogue_alpha_beta_kernel_do(dRaw, c, d, tiling, stream, alphaDevice, betaDevice);
 }
+
+void epilogue_fp32_bias_do(
+    const float* dRaw, const float* c, float* d, const float* bias, uint32_t m, uint32_t n, uint32_t ldc,
+    uint32_t ldd, float alpha, float beta, void* stream)
+{
+    EpilogueAlphaBetaTilingData tiling{};
+    epilogue_alpha_beta_get_tiling(m, n, GetVectorCoreCount(), tiling);
+    tiling.ldc = ldc;
+    tiling.ldd = ldd;
+    tiling.alpha = alpha;
+    tiling.beta = beta;
+    epilogue_fp32_bias_kernel_do(dRaw, c, d, bias, tiling, stream);
+}

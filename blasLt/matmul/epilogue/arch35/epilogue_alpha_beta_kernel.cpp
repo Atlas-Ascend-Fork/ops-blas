@@ -26,6 +26,20 @@ namespace {
 
 constexpr uint32_t SIMT_MAX_THREAD_NUM = 2048;
 
+__simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void EpilogueFp32BiasSimt(
+    uint32_t m, uint32_t n, uint32_t ldc, uint32_t ldd, float alpha, float beta, __gm__ const float* dRaw,
+    __gm__ const float* c, __gm__ float* d, __gm__ const float* bias)
+{
+    const uint64_t total = static_cast<uint64_t>(m) * n;
+    for (uint64_t idx = static_cast<uint64_t>(blockIdx.x) * blockDim.x + threadIdx.x; idx < total;
+         idx += static_cast<uint64_t>(gridDim.x) * blockDim.x) {
+        const uint64_t row = idx / n;
+        const uint64_t col = idx % n;
+        const float cValue = beta != 0.0f ? c[row * ldc + col] : 0.0f;
+        d[row * ldd + col] = alpha * dRaw[idx] + beta * cValue + bias[row];
+    }
+}
+
 template <typename TDRaw, typename TC, typename TD, bool DEVICE_SCALAR>
 __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void EpilogueAlphaBetaSimt(
     uint32_t m, uint32_t n, uint32_t ldc, uint32_t ldd, uint32_t lddRaw, float alpha, float beta, bool useC,
@@ -146,4 +160,24 @@ void epilogue_alpha_beta_kernel_do(
     EpilogueAlphaBetaKernel<<<tilingCopy.usedCoreNum, nullptr, stream>>>(
         dRaw, c, d, reinterpret_cast<uint8_t*>(const_cast<float*>(alphaDevice)),
         reinterpret_cast<uint8_t*>(const_cast<float*>(betaDevice)), tilingCopy);
+}
+
+__global__ __aicore__ void EpilogueFp32BiasKernel(
+    GM_ADDR dRaw, GM_ADDR c, GM_ADDR d, GM_ADDR bias, EpilogueAlphaBetaTilingData tiling)
+{
+    KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
+    const dim3 threadCount(tiling.numThreads, 1, 1);
+    asc_vf_call<EpilogueFp32BiasSimt>(
+        threadCount, tiling.m, tiling.n, tiling.ldc, tiling.ldd, tiling.alpha, tiling.beta,
+        reinterpret_cast<__gm__ const float*>(dRaw), reinterpret_cast<__gm__ const float*>(c),
+        reinterpret_cast<__gm__ float*>(d), reinterpret_cast<__gm__ const float*>(bias));
+}
+
+void epilogue_fp32_bias_kernel_do(
+    const float* dRaw, const float* c, float* d, const float* bias, const EpilogueAlphaBetaTilingData& tiling,
+    void* stream)
+{
+    EpilogueFp32BiasKernel<<<tiling.usedCoreNum, nullptr, stream>>>(
+        reinterpret_cast<uint8_t*>(const_cast<float*>(dRaw)), reinterpret_cast<uint8_t*>(const_cast<float*>(c)),
+        reinterpret_cast<uint8_t*>(d), reinterpret_cast<uint8_t*>(const_cast<float*>(bias)), tiling);
 }

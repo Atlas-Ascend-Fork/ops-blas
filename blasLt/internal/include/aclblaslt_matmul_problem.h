@@ -47,6 +47,9 @@ struct MatmulProblem {
     const void* betaDevice = nullptr;
     bool devicePointerMode = false;
 
+    // Optional packed FP32 row bias for the separate epilogue.
+    const float* bias = nullptr;
+
     // device pointers
     const void* A = nullptr;
     const void* B = nullptr;

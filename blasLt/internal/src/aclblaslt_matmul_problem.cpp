@@ -48,6 +48,7 @@ void BuildMatmulProblem(
         out.beta = *reinterpret_cast<const float*>(beta);
     }
 
+    out.bias = desc->epilogue == ACLBLASLT_EPILOGUE_BIAS ? static_cast<const float*>(desc->bias) : nullptr;
     out.A = A;
     out.B = B;
     out.C = C;

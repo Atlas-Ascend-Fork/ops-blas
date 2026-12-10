@@ -36,5 +36,6 @@ struct alignas(8) MatmulFp32TilingData {
     uint32_t ldb{0};
     uint8_t transA{0};
     uint8_t transB{0};
+    uint8_t alignedNz{0}; // Transpose-aware padded NZ load path, selected by the Host BIAS route.
 };
 #pragma pack(pop)

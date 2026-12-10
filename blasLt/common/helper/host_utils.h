@@ -303,3 +303,23 @@ inline AclblasMxDtypeRule CheckCAndMxDtypeRules(
     }
     return AclblasMxDtypeRule::kNotMxPath;
 }
+
+// First BIAS contract: Host FP32 scales and FP32 row bias, using the separate
+// alpha/beta epilogue. Keep execution and both algorithm queries in agreement.
+inline bool HasSupportedMatmulEpilogue(
+    const aclblasLtMatmulDescImpl* desc, const aclblasLtMatrixLayoutImpl* a, const aclblasLtMatrixLayoutImpl* b,
+    const aclblasLtMatrixLayoutImpl* c, const aclblasLtMatrixLayoutImpl* d)
+{
+    if (desc->epilogue == ACLBLASLT_EPILOGUE_DEFAULT) {
+        return true;
+    }
+#ifdef OPS_BLASLT_ARCH22
+    return false;
+#else
+    return desc->epilogue == ACLBLASLT_EPILOGUE_BIAS && desc->pointerMode == ACLBLASLT_POINTER_MODE_HOST &&
+           desc->computeType == ACLBLAS_COMPUTE_32F && desc->scaleType == ACL_FLOAT && desc->bias != nullptr &&
+           (desc->biasDataType == ACL_DT_UNDEFINED || desc->biasDataType == ACL_FLOAT) && a->type == ACL_FLOAT &&
+           b->type == ACL_FLOAT && c->type == ACL_FLOAT && d->type == ACL_FLOAT &&
+           (d->cols == 0 || d->rows <= std::numeric_limits<size_t>::max() / sizeof(float) / d->cols);
+#endif
+}

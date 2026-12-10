@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -389,16 +390,35 @@ void SelectL0TileShape(uint32_t l1M, uint32_t l1N, uint32_t l1K, uint32_t* l0M, 
     }
 }
 
-size_t CalculateWorkspaceForAscend(uint64_t m, uint64_t n, uint32_t splitKFactor, aclblasLtEpilogue_t epilogue)
+bool CalculateWorkspaceForAscend(
+    uint64_t m, uint64_t n, uint32_t splitKFactor, aclblasLtEpilogue_t epilogue, size_t& workspace)
 {
-    size_t workspace = 0;
+    if (epilogue == ACLBLASLT_EPILOGUE_BIAS) {
+        if (m == 0 || n == 0) {
+            workspace = 0;
+            return true;
+        }
+        const size_t maximum = std::numeric_limits<size_t>::max();
+        if (m > maximum / sizeof(float) / n) {
+            return false;
+        }
+        const size_t rawBytes = static_cast<size_t>(m) * static_cast<size_t>(n) * sizeof(float);
+        const uint32_t factor = splitKFactor > 1 ? splitKFactor : 1;
+        if (rawBytes > maximum / factor) {
+            return false;
+        }
+        // The raw product shares the advertised split-K workspace. The current
+        // runtime has no separate split-K allocation or reduction stage.
+        workspace = rawBytes * factor;
+        return true;
+    }
+    workspace = 0;
     if (splitKFactor > 1) {
         workspace +=
             static_cast<size_t>(splitKFactor) * static_cast<size_t>(m) * static_cast<size_t>(n) * sizeof(float);
     }
 
     switch (epilogue) {
-        case ACLBLASLT_EPILOGUE_BIAS:
         case ACLBLASLT_EPILOGUE_RELU_BIAS:
         case ACLBLASLT_EPILOGUE_GELU_BIAS:
             workspace += static_cast<size_t>(m) * sizeof(float);
@@ -410,5 +430,5 @@ size_t CalculateWorkspaceForAscend(uint64_t m, uint64_t n, uint32_t splitKFactor
         default:
             break;
     }
-    return workspace;
+    return true;
 }

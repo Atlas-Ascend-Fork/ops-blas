@@ -71,6 +71,16 @@ aclblasStatus_t LaunchMmadKernel(
         if (hasDecodedAlgo) {
             ApplyAlgoTilingOverrideFp32(decodedAlgo, m, n, k, fp32Tiling);
         }
+        if (problem.bias != nullptr) {
+            // Both NZ axes need 16-element tile pitches for transpose-aware L0 loads.
+            // Logical tails remain m/n/k; the kernel copies out only those valid elements.
+            constexpr uint32_t nzAlignment = 16U;
+            fp32Tiling.baseM = CeilAlign(fp32Tiling.baseM, nzAlignment);
+            fp32Tiling.baseN = CeilAlign(fp32Tiling.baseN, nzAlignment);
+            fp32Tiling.baseK = CeilAlign(fp32Tiling.baseK, nzAlignment);
+            fp32Tiling.kL1 = CeilAlign(fp32Tiling.kL1, nzAlignment);
+            fp32Tiling.alignedNz = 1U;
+        }
         matmul_fp32_do(
             AsBytes(problem.A), AsBytes(problem.B), static_cast<uint8_t*>(dRawAddr), fp32Tiling, numBlocks, stream);
         return ACLBLAS_STATUS_SUCCESS;
@@ -152,6 +162,25 @@ inline aclblasStatus_t CheckDeviceNullC(const MatmulProblem& problem, bool needE
     return ACLBLAS_STATUS_SUCCESS;
 }
 
+bool NeedsEpilogue(const MatmulProblem& problem)
+{
+    return problem.bias != nullptr || problem.devicePointerMode || problem.alpha != 1.0f || problem.beta != 0.0f;
+}
+
+aclblasStatus_t CheckEpilogueInputs(const MatmulProblem& problem, bool needEpilogue, bool rawStaged)
+{
+    // Validate staging before launching MMAD, which would otherwise write to an invalid address.
+    if (rawStaged && (problem.workspace == nullptr || problem.workspaceSize < RequiredRawWorkspace(problem))) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    // Different pitches can make in-place writes overwrite another row's unread C values.
+    if (problem.bias != nullptr && problem.beta != 0.0f &&
+        (problem.C == nullptr || (problem.C == problem.D && problem.ldc != problem.ldd))) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    return CheckDeviceNullC(problem, needEpilogue);
+}
+
 // Step 2: apply the alpha*D_raw + beta*C epilogue, writing the final result into problem.D. When the
 // raw product was staged in workspace (C/D overlap, or raw width differs from D dtype) the workspace
 // budget is validated here.
@@ -178,6 +207,14 @@ aclblasStatus_t LaunchEpilogue(const MatmulProblem& problem, void* dRawAddr, boo
         if (problem.workspace == nullptr || problem.workspaceSize < RequiredRawWorkspace(problem)) {
             return ACLBLAS_STATUS_INVALID_VALUE;
         }
+    }
+
+    if (problem.bias != nullptr) {
+        epilogue_fp32_bias_do(
+            static_cast<float*>(dRawAddr), static_cast<const float*>(problem.C), static_cast<float*>(problem.D),
+            problem.bias, static_cast<uint32_t>(m), static_cast<uint32_t>(n), ldc, ldd, alphaValue, betaValue,
+            stream);
+        return ACLBLAS_STATUS_SUCCESS;
     }
 
     epilogue_alpha_beta_do(
@@ -215,26 +252,19 @@ aclblasStatus_t MatmulLaunch(const MatmulProblem& problem)
 
     const uint64_t k = problem.k;
     const aclDataType dtypeA = problem.dtypeA;
-    const float alphaValue = problem.alpha;
-    const float betaValue = problem.beta;
-    const bool needEpilogue = problem.devicePointerMode || (alphaValue != 1.0f || betaValue != 0.0f);
+    const bool needEpilogue = NeedsEpilogue(problem);
     const bool cOverlap = (problem.C == problem.D) && needEpilogue;
 
     // !691 检视意见修复：原始乘积的元素宽度与 D dtype 不一致时（FP32 内核按 float 写出、
     // D 声明为 BF16），不得把 D 直接当 raw 缓冲——MMAD 会按 4 字节/元素越界写 2 字节缓冲。
     // 凡需要 epilogue 且 raw 宽度与 D dtype 不一致（或 C==D overlap）的场景，一律先 staging
     // 到 workspace，由 epilogue 按目标 dtype 转换写出。
-    const bool rawStaged = needEpilogue && (cOverlap || RawOutputDtype(problem) != problem.dtypeD);
+    const bool rawStaged =
+        needEpilogue && (problem.bias != nullptr || cOverlap || RawOutputDtype(problem) != problem.dtypeD);
 
-    // issue #583: 原始乘积写入 workspace 的场景，workspace 判空/容量校验必须前移到
-    // MMAD 启动之前，否则 workspace 为空时内核已对设备地址 0 发起写。
-    if (rawStaged && (problem.workspace == nullptr || problem.workspaceSize < RequiredRawWorkspace(problem))) {
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
-
-    const aclblasStatus_t nullCStatus = CheckDeviceNullC(problem, needEpilogue);
-    if (nullCStatus != ACLBLAS_STATUS_SUCCESS) {
-        return nullCStatus;
+    const aclblasStatus_t inputStatus = CheckEpilogueInputs(problem, needEpilogue, rawStaged);
+    if (inputStatus != ACLBLAS_STATUS_SUCCESS) {
+        return inputStatus;
     }
     void* dRawAddr = rawStaged ? problem.workspace : problem.D;
 

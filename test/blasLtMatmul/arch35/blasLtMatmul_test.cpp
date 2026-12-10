@@ -21,6 +21,7 @@
 #include "blasLtMatmul_golden.h"
 #include "blasLtMatmul_npu_wrapper.h"
 #include "blasLtMatmul_regular_test.h"
+#include "LtMatmulArch35Test.h"
 
 namespace {
 
@@ -112,36 +113,6 @@ struct MatmulLayoutTestData {
 };
 
 } // namespace
-
-// ── LtMatmul test fixture using aclblasLtHandle_t ──
-class LtMatmulArch35Test : public ::testing::TestWithParam<LtMatmulParam> {
-protected:
-    static aclblasLtHandle_t ltHandle_;
-    static aclrtStream stream_;
-
-    static void SetUpTestSuite()
-    {
-        aclError initRet = aclInit(nullptr);
-        ASSERT_TRUE(initRet == ACL_SUCCESS || initRet == ACL_ERROR_REPEAT_INITIALIZE) << "aclInit failed: " << initRet;
-        ASSERT_EQ(aclrtSetDevice(TEST_DEVICE_ID), ACL_SUCCESS);
-        ASSERT_EQ(aclblasLtCreate(&ltHandle_), ACLBLAS_STATUS_SUCCESS);
-        ASSERT_EQ(aclrtCreateStream(&stream_), ACL_SUCCESS);
-    }
-
-    static void TearDownTestSuite()
-    {
-        if (stream_ != nullptr) {
-            aclrtDestroyStream(stream_);
-            stream_ = nullptr;
-        }
-        if (ltHandle_ != nullptr) {
-            aclblasLtDestroy(ltHandle_);
-            ltHandle_ = nullptr;
-        }
-        aclrtResetDevice(TEST_DEVICE_ID);
-        aclFinalize();
-    }
-};
 
 aclblasLtHandle_t LtMatmulArch35Test::ltHandle_ = nullptr;
 aclrtStream LtMatmulArch35Test::stream_ = nullptr;
@@ -315,10 +286,8 @@ TEST_F(LtMatmulArch35Test, DevicePointerModeReadsScalarsOnDevice)
     }
 }
 
-// issue #801: 执行链仅实现 DEFAULT epilogue；BIAS/RELU/GELU 等属性此前被静默忽略按
-// DEFAULT 计算产生错误结果。入口与 heuristic 现以 NOT_SUPPORTED 显式拒绝（校验先于
-// 设备访问，哑缓冲区不会被读写）。
-TEST_F(LtMatmulArch35Test, NonDefaultEpilogueRejected)
+// BIAS requires a device bias pointer; missing pointers must not silently run DEFAULT.
+TEST_F(LtMatmulArch35Test, BiasWithoutPointerRejected)
 {
     aclblasLtMatmulDesc_t desc = nullptr;
     ASSERT_EQ(aclblasLtMatmulDescCreate(&desc, ACLBLAS_COMPUTE_32F, ACL_FLOAT), ACLBLAS_STATUS_SUCCESS);

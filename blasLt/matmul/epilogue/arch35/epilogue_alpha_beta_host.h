@@ -27,3 +27,8 @@ void epilogue_alpha_beta_do(
     uint8_t* dRaw, uint8_t* c, uint8_t* d, uint32_t m, uint32_t n, uint32_t ldc, uint32_t ldd, uint32_t lddRaw,
     float alpha, float beta, aclDataType dtypeC, aclDataType dtypeDRaw, aclDataType dtypeD, void* stream,
     const float* alphaDevice = nullptr, const float* betaDevice = nullptr);
+
+// FP32 Host scalars, compact raw product, and one device bias value per row.
+void epilogue_fp32_bias_do(
+    const float* dRaw, const float* c, float* d, const float* bias, uint32_t m, uint32_t n, uint32_t ldc,
+    uint32_t ldd, float alpha, float beta, void* stream);
