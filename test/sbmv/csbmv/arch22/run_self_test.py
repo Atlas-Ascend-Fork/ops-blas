@@ -96,7 +96,7 @@ def inspect_case(row):
 
     result = {
         "sizes": {n},
-        "large_stride": int(abs(incx) >= 1000 or abs(incy) >= 1000),
+        "large_stride": 0,
         "success": 0,
         "invalid": 0,
         "failures": [],
@@ -106,6 +106,8 @@ def inspect_case(row):
         result["success"] = 1
         if successful_shape_is_invalid(n, k, lda, incx, incy):
             result["failures"].append(f"invalid successful shape: {row['case_name']}")
+        elif n > 1:
+            result["large_stride"] = int(abs(incx) >= 1000 or abs(incy) >= 1000)
     elif status == "INVALID_VALUE":
         result["invalid"] = 1
     else:
