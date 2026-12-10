@@ -8,23 +8,9 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include <algorithm>
-#include <cmath>
-#include <climits>
-#include <iostream>
-#include <limits>
-#include <optional>
+// arch22 测试入口：随机用例的种子与生成方式见文件内 DEFAULT_RANDOM_SEED 说明。
+#include "ctbsv_test_includes.h"
 #include <random>
-#include <vector>
-
-#include "verify.h"
-#include "blas_test.h"
-#include "csv_loader.h"
-#include "device.h"
-#include "fill.h"
-#include "ctbsv_param.h"
-#include "ctbsv_golden.h"
-#include "ctbsv_npu_wrapper.h"
 
 namespace {
 
@@ -288,35 +274,8 @@ INSTANTIATE_TEST_SUITE_P(
     Ctbsv, CtbsvTest, ::testing::ValuesIn(GetCasesFromCsv<CtbsvParam>(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<CtbsvParam>);
 
-struct CtbsvFixture {
-    const CtbsvParam& p;
-    int effK = 0;
-    int allocLda = 1;
-    int allocN = 1;
-    int absIncx = 0;
-    size_t xSize = 0;
-    bool isUpper = false;
-    bool needDevA = false;
-    bool needDevX = false;
-    std::vector<aclblasComplex> aHost;
-    std::vector<aclblasComplex> xHost;
-    std::vector<aclblasComplex> golden;
-    std::optional<DeviceBuffer> aDev;
-    std::optional<DeviceBuffer> xDev;
-
-    explicit CtbsvFixture(const CtbsvParam& param) : p(param) {}
-
-    void InitDims()
-    {
-        effK = (p.n > 0 && p.k >= 0) ? std::min(p.k, p.n - 1) : 0;
-        allocLda = std::max(1, std::max(p.lda, effK + 1));
-        allocN = std::max(1, p.n);
-        isUpper = (p.uplo == ACLBLAS_UPPER);
-        absIncx = (p.incx == INT_MIN) ? 0 : std::abs(p.incx);
-        xSize = (p.n > 0 && absIncx > 0) ? static_cast<size_t>((p.n - 1) * absIncx + 1) : 0;
-        needDevA = (p.n > 0);
-        needDevX = (xSize > 0);
-    }
+struct CtbsvFixture : public CtbsvFixtureBase {
+    explicit CtbsvFixture(const CtbsvParam& param) : CtbsvFixtureBase(param) {}
 
     void PrepareHostData()
     {
@@ -348,20 +307,6 @@ struct CtbsvFixture {
         for (int j = 0; j < p.n; j++) {
             aclblasComplex& diag = aHost[diagRow + static_cast<size_t>(j) * allocLda];
             diag.real += (diag.real >= 0.0f) ? boost : -boost;
-        }
-    }
-
-    void PrepareDevice()
-    {
-        if (needDevA && !aHost.empty()) {
-            size_t aBytes = static_cast<size_t>(allocLda) * static_cast<size_t>(allocN) * sizeof(aclblasComplex);
-            aDev.emplace(aBytes);
-            aDev->copyFromHost(aHost.data(), aBytes);
-        }
-        if (needDevX && !xHost.empty()) {
-            size_t xBytes = xSize * sizeof(aclblasComplex);
-            xDev.emplace(xBytes);
-            xDev->copyFromHost(xHost.data(), xBytes);
         }
     }
 
