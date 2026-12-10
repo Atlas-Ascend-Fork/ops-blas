@@ -81,14 +81,23 @@ int32_t main(int32_t argc, char* argv[])
     }
 
     aclInit(nullptr);
-    aclrtSetDevice(deviceId);
+    aclError aclRet = aclrtSetDevice(deviceId);
+    if (aclRet != ACL_SUCCESS) {
+        LOG_PRINT("aclrtSetDevice failed. ERROR: %d\n", aclRet);
+        aclFinalize();
+        return aclRet;
+    }
 
     aclblasHandle_t handle = nullptr;
     auto ret = aclblasCreate(&handle);
     CHECK_RET(ret == ACLBLAS_STATUS_SUCCESS, LOG_PRINT("aclblasCreate failed. ERROR: %d\n", ret); return ret);
 
     aclrtStream stream = nullptr;
-    aclrtCreateStream(&stream);
+    aclRet = aclrtCreateStream(&stream);
+    if (aclRet != ACL_SUCCESS) {
+        LOG_PRINT("aclrtCreateStream failed. ERROR: %d\n", aclRet);
+        return aclRet;
+    }
     ret = aclblasSetStream(handle, stream);
     CHECK_RET(ret == ACLBLAS_STATUS_SUCCESS, LOG_PRINT("aclblasSetStream failed. ERROR: %d\n", ret); return ret);
 
@@ -97,7 +106,7 @@ int32_t main(int32_t argc, char* argv[])
     float* resultDevice = nullptr;
 
     size_t totalByteSize = n * sizeof(float);
-    aclError aclRet = aclrtMalloc((void**)&xDevice, totalByteSize, ACL_MEM_MALLOC_HUGE_FIRST);
+    aclRet = aclrtMalloc((void**)&xDevice, totalByteSize, ACL_MEM_MALLOC_HUGE_FIRST);
     CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMalloc xDevice failed. ERROR: %d\n", aclRet); return aclRet);
     aclRet = aclrtMalloc((void**)&yDevice, totalByteSize, ACL_MEM_MALLOC_HUGE_FIRST);
     CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMalloc yDevice failed. ERROR: %d\n", aclRet); return aclRet);
