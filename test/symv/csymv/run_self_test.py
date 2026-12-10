@@ -47,6 +47,7 @@ def environment(device):
     for key in list(env):
         if key.startswith("GTEST_"):
             env.pop(key)
+    env.pop("BLAS_TEST_CASES", None)
     env["BLAS_DEVICE_ID"] = str(device)
     return env
 
