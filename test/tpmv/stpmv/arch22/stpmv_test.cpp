@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <string>
 #include <vector>
@@ -91,7 +92,32 @@ static const std::vector<TestCase> gTests = {
     {"incx=0", ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 10, 0, ACLBLAS_STATUS_INVALID_VALUE, 0.f},
     {"n<0", ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, -1, 1, ACLBLAS_STATUS_INVALID_VALUE, 0.f},
     {"handle is nullptr", ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 10, 1, ACLBLAS_STATUS_HANDLE_IS_NULLPTR, 0.f},
+    {"n>UINT32_MAX", ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT,
+     static_cast<int64_t>(std::numeric_limits<uint32_t>::max()) + 1LL, 1, ACLBLAS_STATUS_INVALID_VALUE, 0.f},
+    {"n>UINT32_MAX negative incx", ACLBLAS_UPPER, ACLBLAS_OP_T, ACLBLAS_UNIT,
+     static_cast<int64_t>(std::numeric_limits<uint32_t>::max()) + 1LL, -1, ACLBLAS_STATUS_INVALID_VALUE, 0.f},
+    {"incx=INT64_MIN n=10", ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 10, std::numeric_limits<int64_t>::min(),
+     ACLBLAS_STATUS_INVALID_VALUE, 0.f},
+    {"incx=INT64_MIN n=1", ACLBLAS_UPPER, ACLBLAS_OP_T, ACLBLAS_NON_UNIT, 1, std::numeric_limits<int64_t>::min(),
+     ACLBLAS_STATUS_INVALID_VALUE, 0.f},
+    {"span overflow uint64_t positive", ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 4,
+     std::numeric_limits<int64_t>::max(), ACLBLAS_STATUS_INVALID_VALUE, 0.f},
+    {"span overflow uint64_t negative", ACLBLAS_UPPER, ACLBLAS_OP_T, ACLBLAS_NON_UNIT, 4,
+     -std::numeric_limits<int64_t>::max(), ACLBLAS_STATUS_INVALID_VALUE, 0.f},
+    {"span overflow uint64_t large n", ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 1000000000LL, 100000000000LL,
+     ACLBLAS_STATUS_INVALID_VALUE, 0.f},
+    {"byte span overflow size_t", ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 2, std::numeric_limits<int64_t>::max(),
+     ACLBLAS_STATUS_INVALID_VALUE, 0.f},
+    {"n=1 incx=INT64_MAX", ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 1, std::numeric_limits<int64_t>::max(),
+     ACLBLAS_STATUS_SUCCESS, 1e-5f},
+    {"n=1 incx=-INT64_MAX", ACLBLAS_UPPER, ACLBLAS_OP_T, ACLBLAS_NON_UNIT, 1, -std::numeric_limits<int64_t>::max(),
+     ACLBLAS_STATUS_SUCCESS, 1e-5f},
 };
+
+static inline uint64_t AbsIncxU64(int64_t incx)
+{
+    return (incx >= 0) ? static_cast<uint64_t>(incx) : (static_cast<uint64_t>(-(incx + 1)) + 1ULL);
+}
 
 static inline bool IsFormulaA(uint32_t uplo, uint32_t trans)
 {
@@ -100,22 +126,22 @@ static inline bool IsFormulaA(uint32_t uplo, uint32_t trans)
         (uplo == ACLBLAS_UPPER && (trans == ACLBLAS_OP_T || trans == ACLBLAS_OP_C)));
 }
 
-static inline uint32_t PackedIndex(uint32_t row, uint32_t col, bool isFormulaA)
+static inline uint64_t PackedIndex(uint64_t row, uint64_t col, bool isFormulaA)
 {
     if (isFormulaA) {
-        return static_cast<size_t>(row) * (row + 1ULL) / 2ULL + col;
+        return row * (row + 1ULL) / 2ULL + col;
     }
-    return row + col * (col + 1U) / 2U;
+    return row + col * (col + 1ULL) / 2ULL;
 }
 
-static inline uint32_t PhysicalPos(uint32_t logical, uint32_t n, int64_t incx, uint32_t absIncx)
+static inline uint64_t PhysicalPos(uint64_t logical, uint64_t n, int64_t incx, uint64_t absIncx)
 {
-    return (incx >= 0) ? (logical * absIncx) : ((n - 1U - logical) * absIncx);
+    return (incx >= 0) ? (logical * absIncx) : ((n - 1ULL - logical) * absIncx);
 }
 
 static void GeneratePacked(std::vector<float>& ap, uint32_t n, bool isUpper, uint32_t seed)
 {
-    size_t packedSize = static_cast<size_t>(n) * (n + 1U) / 2U;
+    size_t packedSize = static_cast<size_t>(n) * (n + 1ULL) / 2ULL;
     ap.assign(packedSize, 0.0f);
     std::mt19937 rng(seed + 100);
     std::uniform_real_distribution<float> dist(-0.5f, 0.5f);
@@ -123,7 +149,7 @@ static void GeneratePacked(std::vector<float>& ap, uint32_t n, bool isUpper, uin
     if (isUpper) {
         for (uint32_t col = 0; col < n; ++col) {
             for (uint32_t row = 0; row <= col; ++row) {
-                ap[row + col * (col + 1U) / 2U] = dist(rng);
+                ap[row + static_cast<size_t>(col) * (col + 1ULL) / 2ULL] = dist(rng);
             }
         }
     } else {
@@ -137,15 +163,15 @@ static void GeneratePacked(std::vector<float>& ap, uint32_t n, bool isUpper, uin
 
 static void GenerateX(std::vector<float>& x, uint32_t n, int64_t incx, uint32_t seed)
 {
-    uint32_t absInc = static_cast<uint32_t>(std::abs(incx));
-    size_t bufSize = static_cast<size_t>(n - 1U) * absInc + 1U;
+    uint64_t absInc = AbsIncxU64(incx);
+    size_t bufSize = static_cast<size_t>(static_cast<uint64_t>(n - 1U) * absInc + 1ULL);
     x.assign(bufSize, 0.0f);
     std::mt19937 rng(seed + 200);
     std::uniform_real_distribution<float> dist(-0.5f, 0.5f);
 
     for (uint32_t i = 0; i < n; ++i) {
-        uint32_t pos = PhysicalPos(i, n, incx, absInc);
-        x[pos] = dist(rng);
+        uint64_t pos = PhysicalPos(i, n, incx, absInc);
+        x[static_cast<size_t>(pos)] = dist(rng);
     }
 }
 
@@ -155,7 +181,7 @@ static void ComputeGolden(
 {
     bool isFormulaA = IsFormulaA(uplo, trans);
     bool isUnit = (diag == ACLBLAS_UNIT);
-    uint32_t absInc = static_cast<uint32_t>(std::abs(incx));
+    uint64_t absInc = AbsIncxU64(incx);
 
     y.assign(xInput.size(), 0.0f);
 
@@ -174,13 +200,13 @@ static void ComputeGolden(
             if (isUnit && col == row) {
                 aVal = 1.0f;
             } else {
-                aVal = ap[PackedIndex(row, col, isFormulaA)];
+                aVal = ap[static_cast<size_t>(PackedIndex(row, col, isFormulaA))];
             }
-            uint32_t xPos = PhysicalPos(col, n, incx, absInc);
-            sum += aVal * xInput[xPos];
+            uint64_t xPos = PhysicalPos(col, n, incx, absInc);
+            sum += aVal * xInput[static_cast<size_t>(xPos)];
         }
-        uint32_t yPos = PhysicalPos(row, n, incx, absInc);
-        y[yPos] = sum;
+        uint64_t yPos = PhysicalPos(row, n, incx, absInc);
+        y[static_cast<size_t>(yPos)] = sum;
     }
 }
 
@@ -194,10 +220,15 @@ static int RunCase(const TestCase& tc, aclblasHandle_t handle, aclrtStream strea
 
     if (tc.n == 0 || tc.n < 0 || tc.expectResult != ACLBLAS_STATUS_SUCCESS) {
         aclblasHandle_t useHandle = (tc.expectResult == ACLBLAS_STATUS_HANDLE_IS_NULLPTR) ? nullptr : handle;
-        std::vector<float> dummy;
-        float* yDummy = dummy.empty() ? nullptr : dummy.data();
-        aclblasStatus_t ret = aclblasStpmv_legacy(
-            useHandle, toLegacyUplo, toLegacyTrans, toLegacyDiag, tc.n, nullptr, nullptr, yDummy, tc.incx);
+        float dummyA = 0.0f;
+        float dummyX = 0.0f;
+        float dummyY = 0.0f;
+        // n==0 允许空指针快速返回；n>0 的负向校验用例提供非空哨兵指针，确保真正覆盖到目标参数校验分支
+        const float* aPtr = (tc.n > 0) ? &dummyA : nullptr;
+        const float* xPtr = (tc.n > 0) ? &dummyX : nullptr;
+        float* yPtr = (tc.n > 0) ? &dummyY : nullptr;
+        aclblasStatus_t ret =
+            aclblasStpmv_legacy(useHandle, toLegacyUplo, toLegacyTrans, toLegacyDiag, tc.n, aPtr, xPtr, yPtr, tc.incx);
         if (ret != tc.expectResult) {
             std::cout << "FAILED: expected " << static_cast<int>(tc.expectResult) << ", got " << static_cast<int>(ret)
                       << std::endl;
@@ -214,7 +245,7 @@ static int RunCase(const TestCase& tc, aclblasHandle_t handle, aclrtStream strea
     uint32_t nU32 = static_cast<uint32_t>(tc.n);
     bool isUpper = (tc.uplo == ACLBLAS_UPPER);
 
-    uint32_t seed = static_cast<uint32_t>(tc.n + std::abs(tc.incx) * 1000);
+    uint32_t seed = static_cast<uint32_t>(static_cast<uint64_t>(tc.n) + AbsIncxU64(tc.incx) * 1000ULL);
 
     std::vector<float> apHost;
     GeneratePacked(apHost, nU32, isUpper, seed);
@@ -338,6 +369,53 @@ static int RunCase(const TestCase& tc, aclblasHandle_t handle, aclrtStream strea
     return 0;
 }
 
+static int RunExtraBoundaryAndIndexChecks(aclblasHandle_t handle)
+{
+    int failed = 0;
+    float dummy = 0.0f;
+
+    auto checkNullPtr = [&](const char* name, const float* ap, const float* x, float* y) {
+        std::cout << "  " << name << " ... " << std::flush;
+        aclblasStatus_t ret =
+            aclblasStpmv_legacy(handle, ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 10, ap, x, y, 1);
+        if (ret != ACLBLAS_STATUS_INVALID_VALUE) {
+            std::cout << "FAILED: expected INVALID_VALUE, got " << static_cast<int>(ret) << std::endl;
+            return 1;
+        }
+        std::cout << "PASSED" << std::endl;
+        return 0;
+    };
+
+    failed += checkNullPtr("aPacked is nullptr", nullptr, &dummy, &dummy);
+    failed += checkNullPtr("x is nullptr", &dummy, nullptr, &dummy);
+    failed += checkNullPtr("y is nullptr", &dummy, &dummy, nullptr);
+
+    // 校验 64 位无 UB 绝对值与超 2^32 跨度物理索引算术（n=100000, incx=±50000，总跨度 > UINT32_MAX）
+    std::cout << "  64-bit position and INT64_MIN abs math ... " << std::flush;
+    const uint64_t expectedInt64MinAbs = static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + 1ULL;
+    const uint64_t gotInt64MinAbs = AbsIncxU64(std::numeric_limits<int64_t>::min());
+    const uint64_t bigN = 100000ULL;
+    const int64_t bigInc = 50000LL;
+    const uint64_t bigAbsInc = AbsIncxU64(bigInc);
+    const uint64_t bigSpan = (bigN - 1ULL) * bigAbsInc + 1ULL;
+    const uint64_t posEnd = PhysicalPos(bigN - 1ULL, bigN, bigInc, bigAbsInc);
+    const uint64_t negStart = PhysicalPos(0ULL, bigN, -bigInc, bigAbsInc);
+    const uint64_t negEnd = PhysicalPos(bigN - 1ULL, bigN, -bigInc, bigAbsInc);
+    const uint64_t u32MaxN = static_cast<uint64_t>(std::numeric_limits<uint32_t>::max());
+    const uint64_t u32PosEnd = PhysicalPos(u32MaxN - 1ULL, u32MaxN, 1LL, 1ULL);
+    const uint64_t u32PackedLast = PackedIndex(u32MaxN - 1ULL, u32MaxN - 1ULL, true);
+    if (gotInt64MinAbs != expectedInt64MinAbs || bigSpan != 4999950001ULL || posEnd != 4999950000ULL ||
+        negStart != 4999950000ULL || negEnd != 0ULL || u32PosEnd != u32MaxN - 1ULL ||
+        u32PackedLast != u32MaxN * (u32MaxN + 1ULL) / 2ULL - 1ULL) {
+        std::cout << "FAILED" << std::endl;
+        ++failed;
+    } else {
+        std::cout << "PASSED" << std::endl;
+    }
+
+    return failed;
+}
+
 int32_t main(int32_t argc, char* argv[])
 {
     (void)argc;
@@ -387,7 +465,7 @@ int32_t main(int32_t argc, char* argv[])
     }
 
     int failed = 0;
-    int total = static_cast<int>(gTests.size());
+    int total = static_cast<int>(gTests.size()) + 4;
 
     std::cout << "Running " << total << " stpmv arch22 test cases..." << std::endl;
 
@@ -396,6 +474,7 @@ int32_t main(int32_t argc, char* argv[])
             ++failed;
         }
     }
+    failed += RunExtraBoundaryAndIndexChecks(handle);
 
     std::cout << "\nResults: " << (total - failed) << "/" << total << " passed" << std::endl;
 

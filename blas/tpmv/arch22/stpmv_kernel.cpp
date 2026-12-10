@@ -46,12 +46,12 @@ private:
         }
     }
 
-    __aicore__ inline uint32_t XPhysicalPos(uint32_t logical)
+    __aicore__ inline uint64_t XPhysicalPos(uint64_t logical)
     {
-        return (incx >= 0) ? (logical * absIncx) : ((n - 1U - logical) * absIncx);
+        return (incx >= 0) ? (logical * absIncx) : ((static_cast<uint64_t>(n) - 1ULL - logical) * absIncx);
     }
 
-    __aicore__ inline uint32_t YPhysicalPos(uint32_t logical) { return XPhysicalPos(logical); }
+    __aicore__ inline uint64_t YPhysicalPos(uint64_t logical) { return XPhysicalPos(logical); }
 
     __aicore__ inline void LoadX(LocalTensor<T>& xLocal, uint32_t colOffset, uint32_t dataCount)
     {
@@ -69,7 +69,7 @@ private:
             }
         } else {
             for (uint32_t i = 0; i < dataCount; i++) {
-                uint32_t pos = XPhysicalPos(colOffset + i);
+                uint64_t pos = XPhysicalPos(static_cast<uint64_t>(colOffset) + i);
                 xLocal.SetValue(i, xGM.GetValue(pos));
             }
         }
@@ -103,7 +103,7 @@ private:
     uint32_t maxDataCount = 0;
 
     int64_t incx = 1;
-    uint32_t absIncx = 1;
+    uint64_t absIncx = 1;
 
     uint32_t uplo = ACLBLAS_LOWER;
     uint32_t trans = ACLBLAS_OP_N;
@@ -125,13 +125,14 @@ __aicore__ inline void TpmvAIV<T>::Init(GM_ADDR aPacked, GM_ADDR x, GM_ADDR y, c
     trans = tiling.trans;
     diag = tiling.diag;
 
-    absIncx = (incx >= 0) ? static_cast<uint32_t>(incx) : static_cast<uint32_t>(-incx);
+    // 无 UB 计算 |incx|，防止 incx == INT64_MIN 时直接取负发生有符号溢出
+    absIncx = (incx >= 0) ? static_cast<uint64_t>(incx) : (static_cast<uint64_t>(-(incx + 1)) + 1ULL);
 
     if (useCoreNum == 0 || useCoreNum > TPMV_MAX_CORE_NUM) {
         useCoreNum = 1;
     }
 
-    uint32_t physicalSize = (n - 1U) * absIncx + 1U;
+    uint64_t physicalSize = (n > 0U) ? (static_cast<uint64_t>(n - 1U) * absIncx + 1ULL) : 0ULL;
     xGM.SetGlobalBuffer((__gm__ T*)x, physicalSize);
     yGM.SetGlobalBuffer((__gm__ T*)y, physicalSize);
     aGM.SetGlobalBuffer((__gm__ T*)aPacked, static_cast<uint64_t>(this->n) * this->n);
@@ -166,7 +167,8 @@ __aicore__ inline void TpmvAIV<T>::Compute(uint32_t rowOffset, uint32_t colOffse
     AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(eventIDMTE2ToV);
     AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(eventIDMTE2ToV);
 
-    if (diag == ACLBLAS_UNIT && colOffset <= rowOffset && rowOffset < colOffset + dataCount) {
+    if (diag == ACLBLAS_UNIT && colOffset <= rowOffset &&
+        static_cast<uint64_t>(rowOffset) < static_cast<uint64_t>(colOffset) + dataCount) {
         uint32_t diagIdx = rowOffset - colOffset;
         LocalA.SetValue(diagIdx, (T)1.0f);
     }
@@ -185,7 +187,7 @@ __aicore__ inline void TpmvAIV<T>::CopyOut(uint32_t rowOffset, uint32_t colOffse
     DataCopyExtParams copyParams{1, static_cast<uint16_t>(sizeof(T)), 0, 0, 0};
 
     LocalTensor<T> yLocal = yQueue.DeQue<T>();
-    uint32_t yPos = YPhysicalPos(rowOffset);
+    uint64_t yPos = YPhysicalPos(rowOffset);
     DataCopyPad(yGM[yPos], yLocal, copyParams);
     yQueue.FreeTensor(yLocal);
 }
@@ -214,7 +216,8 @@ __aicore__ inline void TpmvAIV<T>::ComputePad(uint32_t rowOffset, uint32_t colOf
     AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(eventIDMTE2ToV);
     AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(eventIDMTE2ToV);
 
-    if (diag == ACLBLAS_UNIT && colOffset <= rowOffset && rowOffset < colOffset + dataCount) {
+    if (diag == ACLBLAS_UNIT && colOffset <= rowOffset &&
+        static_cast<uint64_t>(rowOffset) < static_cast<uint64_t>(colOffset) + dataCount) {
         uint32_t diagIdx = rowOffset - colOffset;
         LocalA.SetValue(diagIdx, (T)1.0f);
     }
@@ -234,7 +237,7 @@ __aicore__ inline void TpmvAIV<T>::CopyOutPad(uint32_t rowOffset, uint32_t colOf
     DataCopyExtParams copyParams{1, static_cast<uint16_t>(sizeof(T)), 0, 0, 0};
 
     LocalTensor<T> yLocal = yQueue.DeQue<T>();
-    uint32_t yPos = YPhysicalPos(rowOffset);
+    uint64_t yPos = YPhysicalPos(rowOffset);
     DataCopyPad(yGM[yPos], yLocal, copyParams);
     yQueue.FreeTensor(yLocal);
 }
@@ -254,34 +257,38 @@ __aicore__ inline void TpmvAIV<T>::CopyInStrided(uint32_t rowOffset, uint32_t co
 template <typename T>
 __aicore__ inline void TpmvAIV<T>::ProcessFast()
 {
-    for (uint32_t col = 0; col < n; col += maxDataCount) {
-        uint32_t colBatchSize = (col + maxDataCount <= n) ? maxDataCount : (n - col);
+    const uint64_t n64 = static_cast<uint64_t>(n);
+    for (uint64_t col = 0; col < n64; col += maxDataCount) {
+        uint32_t colBatchSize = static_cast<uint32_t>((col + maxDataCount <= n64) ? maxDataCount : (n64 - col));
         if (colBatchSize == 0) {
             continue;
         }
 
         LocalTensor<T> xLocal = xQueue.AllocTensor<T>();
-        LoadX(xLocal, col, colBatchSize);
+        LoadX(xLocal, static_cast<uint32_t>(col), colBatchSize);
 
-        for (uint32_t row = vecIdx; row < n; row += useCoreNum) {
+        for (uint64_t row = vecIdx; row < n64; row += useCoreNum) {
             if (col > row) {
                 continue;
             }
-            uint32_t dataCount = (col + colBatchSize <= row + 1U) ? colBatchSize : (row + 1U - col);
+            uint32_t dataCount =
+                static_cast<uint32_t>((col + colBatchSize <= row + 1ULL) ? colBatchSize : (row + 1ULL - col));
             if (dataCount == 0) {
                 continue;
             }
 
             xQueue.EnQue<T>(xLocal);
             bool needsPad = (dataCount < maxDataCount);
+            const uint32_t rowU32 = static_cast<uint32_t>(row);
+            const uint32_t colU32 = static_cast<uint32_t>(col);
             if (needsPad) {
-                CopyInPad(row, col, dataCount);
-                ComputePad(row, col, dataCount);
-                CopyOutPad(row, col, dataCount);
+                CopyInPad(rowU32, colU32, dataCount);
+                ComputePad(rowU32, colU32, dataCount);
+                CopyOutPad(rowU32, colU32, dataCount);
             } else {
-                CopyIn(row, col, dataCount);
-                Compute(row, col, dataCount);
-                CopyOut(row, col, dataCount);
+                CopyIn(rowU32, colU32, dataCount);
+                Compute(rowU32, colU32, dataCount);
+                CopyOut(rowU32, colU32, dataCount);
             }
         }
         xQueue.FreeTensor(xLocal);
@@ -292,15 +299,16 @@ template <typename T>
 __aicore__ inline void TpmvAIV<T>::ProcessStrided()
 {
     bool isFormulaA = IsFormulaA();
+    const uint64_t n64 = static_cast<uint64_t>(n);
 
-    for (uint32_t col = 0; col < n; col += maxDataCount) {
-        uint32_t colBatchSize = (col + maxDataCount <= n) ? maxDataCount : (n - col);
+    for (uint64_t col = 0; col < n64; col += maxDataCount) {
+        uint32_t colBatchSize = static_cast<uint32_t>((col + maxDataCount <= n64) ? maxDataCount : (n64 - col));
         if (colBatchSize == 0) {
             continue;
         }
 
         LocalTensor<T> xLocal = xQueue.AllocTensor<T>();
-        for (uint32_t row = vecIdx; row < n; row += useCoreNum) {
+        for (uint64_t row = vecIdx; row < n64; row += useCoreNum) {
             uint32_t overlapStart = 0;
             uint32_t dataCount = 0;
 
@@ -308,14 +316,16 @@ __aicore__ inline void TpmvAIV<T>::ProcessStrided()
                 if (col > row) {
                     continue;
                 }
-                overlapStart = col;
-                dataCount = (col + colBatchSize <= row + 1U) ? colBatchSize : (row + 1U - col);
+                overlapStart = static_cast<uint32_t>(col);
+                dataCount =
+                    static_cast<uint32_t>((col + colBatchSize <= row + 1ULL) ? colBatchSize : (row + 1ULL - col));
             } else {
                 if (col + colBatchSize <= row) {
                     continue;
                 }
-                overlapStart = (col >= row) ? col : row;
-                dataCount = col + colBatchSize - overlapStart;
+                const uint64_t overlapStart64 = (col >= row) ? col : row;
+                overlapStart = static_cast<uint32_t>(overlapStart64);
+                dataCount = static_cast<uint32_t>(col + colBatchSize - overlapStart64);
             }
 
             if (dataCount == 0) {
@@ -325,9 +335,10 @@ __aicore__ inline void TpmvAIV<T>::ProcessStrided()
             LoadX(xLocal, overlapStart, dataCount);
             xQueue.EnQue<T>(xLocal);
 
-            CopyInStrided(row, overlapStart, dataCount);
-            Compute(row, overlapStart, dataCount);
-            CopyOut(row, overlapStart, dataCount);
+            const uint32_t rowU32 = static_cast<uint32_t>(row);
+            CopyInStrided(rowU32, overlapStart, dataCount);
+            Compute(rowU32, overlapStart, dataCount);
+            CopyOut(rowU32, overlapStart, dataCount);
         }
         xQueue.FreeTensor(xLocal);
     }

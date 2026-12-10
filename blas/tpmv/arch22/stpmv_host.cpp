@@ -8,13 +8,44 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include <cstdint>
 #include <algorithm>
+#include <cstdint>
+#include <limits>
+#include "log/log.h"
 #include "cann_ops_blas.h"
 #include "cann_ops_blas_common.h"
 #include "common/helper/aclblas_handle_internal.h"
 #include "stpmv_tiling_data.h"
 #include "stpmv_kernel.h"
+
+namespace {
+
+constexpr const char* OP_TAG = "aclblasStpmv_legacy";
+
+uint64_t AbsIncxU64(int64_t incx)
+{
+    // 规避对 INT64_MIN 直接取负的有符号溢出未定义行为
+    return (incx >= 0) ? static_cast<uint64_t>(incx) : (static_cast<uint64_t>(-(incx + 1)) + 1ULL);
+}
+
+bool IsPhysicalSpanValid(int64_t n, int64_t incx)
+{
+    if (n <= 1) {
+        return true;
+    }
+    const uint64_t absIncx = AbsIncxU64(incx);
+    if (absIncx == 0U) {
+        return false;
+    }
+    const uint64_t logicalSpan = static_cast<uint64_t>(n - 1);
+    if (logicalSpan > (std::numeric_limits<uint64_t>::max() - 1ULL) / absIncx) {
+        return false;
+    }
+    const uint64_t physicalSize = logicalSpan * absIncx + 1ULL;
+    return physicalSize <= std::numeric_limits<size_t>::max() / sizeof(float);
+}
+
+} // namespace
 
 static TpmvTilingData CalTilingData(
     uint32_t totalRows, uint32_t vecCoreNum, int64_t incx, uint32_t uplo, uint32_t trans, uint32_t diag)
@@ -62,7 +93,8 @@ aclblasStatus_t aclblasStpmv_legacy(
     if (diag != ACLBLAS_NON_UNIT && diag != ACLBLAS_UNIT) {
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (n < 0) {
+    if (n < 0 || n > static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
+        OP_LOGE(OP_TAG, "invalid n=%lld", static_cast<long long>(n));
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     if (n == 0) {
@@ -71,7 +103,14 @@ aclblasStatus_t aclblasStpmv_legacy(
     if (aPacked == nullptr || x == nullptr || y == nullptr) {
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (incx == 0) {
+    if (incx == 0 || incx == std::numeric_limits<int64_t>::min()) {
+        OP_LOGE(OP_TAG, "invalid incx=%lld", static_cast<long long>(incx));
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    if (!IsPhysicalSpanValid(n, incx)) {
+        OP_LOGE(
+            OP_TAG, "x/y physical span overflows addressable range: n=%lld incx=%lld", static_cast<long long>(n),
+            static_cast<long long>(incx));
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
 
