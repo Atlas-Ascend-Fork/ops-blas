@@ -42,7 +42,7 @@ aclblasStatus_t aclblasSgemvBatched(aclblasHandle_t handle, aclblasOperation_t t
 | 参数名 | 输入/输出 | 参数类型 | 说明 |
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，Host 内存 |
-| trans | 输入 | aclblasOperation_t | 矩阵操作类型：ACLBLAS_OP_N / ACLBLAS_OP_T，Host 内存 |
+| trans | 输入 | aclblasOperation_t | 矩阵操作类型：ACLBLAS_OP_N / ACLBLAS_OP_T（Atlas A2/A3 同时支持 ACLBLAS_OP_C，实数场景等价于 ACLBLAS_OP_T），Host 内存 |
 | m | 输入 | int | 矩阵 A 的行数，Host 内存 |
 | n | 输入 | int | 矩阵 A 的列数，Host 内存 |
 | alpha | 输入 | const float*（FP32） | 标量乘数，Host 内存 |
@@ -57,10 +57,10 @@ aclblasStatus_t aclblasSgemvBatched(aclblasHandle_t handle, aclblasOperation_t t
 
 #### 约束说明
 
-- m >= 1, n >= 1, batchCount >= 1
+- m >= 1, n >= 1, batchCount >= 1（Atlas A2/A3 支持 m >= 0, n >= 0, batchCount >= 0，任一维为 0 时快速返回 `ACLBLAS_STATUS_SUCCESS`）
 - lda >= max(1, m)
-- incx != 0, incy != 0
-- trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T
+- incx != 0, incy != 0（且不为 `INT_MIN`）
+- trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T（Atlas A2/A3 同时支持 ACLBLAS_OP_C，实数场景等价于 ACLBLAS_OP_T）
 - 形状跨度限制（issue #860，与 cgemv_batched 跨度拒绝口径一致，超限时返回 `ACLBLAS_STATUS_INVALID_VALUE`，不下发 kernel）：
   - 矩阵 A 元素跨度 `(n-1)*lda + m` 不超过 INT32_MAX；
   - x 跨度 `1 + (dotDim-1)*|incx|`、y 跨度 `1 + (outDim-1)*|incy|` 不超过 INT32_MAX，其中 dotDim = N?n:m，outDim = N?m:n（含负步长组合）；
@@ -279,7 +279,7 @@ aclblasStatus_t aclblasHSHgemvBatched(aclblasHandle_t handle, aclblasOperation_t
 | 参数名 | 输入/输出 | 参数类型 | 说明 |
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，Host 内存 |
-| trans | 输入 | aclblasOperation_t | 矩阵操作类型：ACLBLAS_OP_N / ACLBLAS_OP_T，Host 内存 |
+| trans | 输入 | aclblasOperation_t | 矩阵操作类型：ACLBLAS_OP_N / ACLBLAS_OP_T（Atlas A2/A3 同时支持 ACLBLAS_OP_C，实数场景等价于 ACLBLAS_OP_T），Host 内存 |
 | m | 输入 | int | 矩阵 A 的行数，Host 内存 |
 | n | 输入 | int | 矩阵 A 的列数，Host 内存 |
 | alpha | 输入 | const float*（FP32） | 标量乘数，Host 内存 |
@@ -294,10 +294,10 @@ aclblasStatus_t aclblasHSHgemvBatched(aclblasHandle_t handle, aclblasOperation_t
 
 #### 约束说明
 
-- m >= 1, n >= 1, batchCount >= 1
+- m >= 1, n >= 1, batchCount >= 1（Atlas A2/A3 支持 m >= 0, n >= 0, batchCount >= 0，任一维为 0 时快速返回 `ACLBLAS_STATUS_SUCCESS`）
 - lda >= max(1, m)
-- incx != 0, incy != 0
-- trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T
+- incx != 0, incy != 0（且不为 `INT_MIN`）
+- trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T（Atlas A2/A3 同时支持 ACLBLAS_OP_C，实数场景等价于 ACLBLAS_OP_T）
 - 形状跨度限制（issue #860，与 cgemv_batched 跨度拒绝口径一致，超限时返回 `ACLBLAS_STATUS_INVALID_VALUE`，不下发 kernel）：
   - 矩阵 A 元素跨度 `(n-1)*lda + m` 不超过 INT32_MAX；
   - x 跨度 `1 + (dotDim-1)*|incx|`、y 跨度 `1 + (outDim-1)*|incy|` 不超过 INT32_MAX，其中 dotDim = N?n:m，outDim = N?m:n（含负步长组合）；
@@ -537,7 +537,7 @@ aclblasStatus_t aclblasHSSgemvBatched(aclblasHandle_t handle, aclblasOperation_t
 | 参数名 | 输入/输出 | 参数类型 | 说明 |
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，Host 内存 |
-| trans | 输入 | aclblasOperation_t | 矩阵操作类型：ACLBLAS_OP_N / ACLBLAS_OP_T，Host 内存 |
+| trans | 输入 | aclblasOperation_t | 矩阵操作类型：ACLBLAS_OP_N / ACLBLAS_OP_T（Atlas A2/A3 同时支持 ACLBLAS_OP_C，实数场景等价于 ACLBLAS_OP_T），Host 内存 |
 | m | 输入 | int | 矩阵 A 的行数，Host 内存 |
 | n | 输入 | int | 矩阵 A 的列数，Host 内存 |
 | alpha | 输入 | const float*（FP32） | 标量乘数，Host 内存 |
@@ -552,10 +552,10 @@ aclblasStatus_t aclblasHSSgemvBatched(aclblasHandle_t handle, aclblasOperation_t
 
 #### 约束说明
 
-- m >= 1, n >= 1, batchCount >= 1
+- m >= 1, n >= 1, batchCount >= 1（Atlas A2/A3 支持 m >= 0, n >= 0, batchCount >= 0，任一维为 0 时快速返回 `ACLBLAS_STATUS_SUCCESS`）
 - lda >= max(1, m)
-- incx != 0, incy != 0
-- trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T
+- incx != 0, incy != 0（且不为 `INT_MIN`）
+- trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T（Atlas A2/A3 同时支持 ACLBLAS_OP_C，实数场景等价于 ACLBLAS_OP_T）
 - 形状跨度限制（issue #860，与 cgemv_batched 跨度拒绝口径一致，超限时返回 `ACLBLAS_STATUS_INVALID_VALUE`，不下发 kernel）：
   - 矩阵 A 元素跨度 `(n-1)*lda + m` 不超过 INT32_MAX；
   - x 跨度 `1 + (dotDim-1)*|incx|`、y 跨度 `1 + (outDim-1)*|incy|` 不超过 INT32_MAX，其中 dotDim = N?n:m，outDim = N?m:n（含负步长组合）；
@@ -1014,7 +1014,7 @@ aclblasStatus_t aclblasTSTgemvBatched(aclblasHandle_t handle, aclblasOperation_t
 | 参数名 | 输入/输出 | 参数类型 | 说明 |
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，Host 内存 |
-| trans | 输入 | aclblasOperation_t | 矩阵操作类型：ACLBLAS_OP_N / ACLBLAS_OP_T，Host 内存 |
+| trans | 输入 | aclblasOperation_t | 矩阵操作类型：ACLBLAS_OP_N / ACLBLAS_OP_T（Atlas A2/A3 同时支持 ACLBLAS_OP_C，实数场景等价于 ACLBLAS_OP_T），Host 内存 |
 | m | 输入 | int | 矩阵 A 的行数，Host 内存 |
 | n | 输入 | int | 矩阵 A 的列数，Host 内存 |
 | alpha | 输入 | const float*（FP32） | 标量乘数，Host 内存 |
@@ -1029,10 +1029,10 @@ aclblasStatus_t aclblasTSTgemvBatched(aclblasHandle_t handle, aclblasOperation_t
 
 #### 约束说明
 
-- m >= 1, n >= 1, batchCount >= 1
+- m >= 1, n >= 1, batchCount >= 1（Atlas A2/A3 支持 m >= 0, n >= 0, batchCount >= 0，任一维为 0 时快速返回 `ACLBLAS_STATUS_SUCCESS`）
 - lda >= max(1, m)
-- incx != 0, incy != 0
-- trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T
+- incx != 0, incy != 0（且不为 `INT_MIN`）
+- trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T（Atlas A2/A3 同时支持 ACLBLAS_OP_C，实数场景等价于 ACLBLAS_OP_T）
 - 形状跨度限制（issue #860，与 cgemv_batched 跨度拒绝口径一致，超限时返回 `ACLBLAS_STATUS_INVALID_VALUE`，不下发 kernel）：
   - 矩阵 A 元素跨度 `(n-1)*lda + m` 不超过 INT32_MAX；
   - x 跨度 `1 + (dotDim-1)*|incx|`、y 跨度 `1 + (outDim-1)*|incy|` 不超过 INT32_MAX，其中 dotDim = N?n:m，outDim = N?m:n（含负步长组合）；
@@ -1262,7 +1262,7 @@ aclblasStatus_t aclblasTSSgemvBatched(aclblasHandle_t handle, aclblasOperation_t
 | 参数名 | 输入/输出 | 参数类型 | 说明 |
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，Host 内存 |
-| trans | 输入 | aclblasOperation_t | 矩阵操作类型：ACLBLAS_OP_N / ACLBLAS_OP_T，Host 内存 |
+| trans | 输入 | aclblasOperation_t | 矩阵操作类型：ACLBLAS_OP_N / ACLBLAS_OP_T（Atlas A2/A3 同时支持 ACLBLAS_OP_C，实数场景等价于 ACLBLAS_OP_T），Host 内存 |
 | m | 输入 | int | 矩阵 A 的行数，Host 内存 |
 | n | 输入 | int | 矩阵 A 的列数，Host 内存 |
 | alpha | 输入 | const float*（FP32） | 标量乘数，Host 内存 |
@@ -1277,10 +1277,10 @@ aclblasStatus_t aclblasTSSgemvBatched(aclblasHandle_t handle, aclblasOperation_t
 
 #### 约束说明
 
-- m >= 1, n >= 1, batchCount >= 1
+- m >= 1, n >= 1, batchCount >= 1（Atlas A2/A3 支持 m >= 0, n >= 0, batchCount >= 0，任一维为 0 时快速返回 `ACLBLAS_STATUS_SUCCESS`）
 - lda >= max(1, m)
-- incx != 0, incy != 0
-- trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T
+- incx != 0, incy != 0（且不为 `INT_MIN`）
+- trans 必须为 ACLBLAS_OP_N 或 ACLBLAS_OP_T（Atlas A2/A3 同时支持 ACLBLAS_OP_C，实数场景等价于 ACLBLAS_OP_T）
 - 形状跨度限制（issue #860，与 cgemv_batched 跨度拒绝口径一致，超限时返回 `ACLBLAS_STATUS_INVALID_VALUE`，不下发 kernel）：
   - 矩阵 A 元素跨度 `(n-1)*lda + m` 不超过 INT32_MAX；
   - x 跨度 `1 + (dotDim-1)*|incx|`、y 跨度 `1 + (outDim-1)*|incy|` 不超过 INT32_MAX，其中 dotDim = N?n:m，outDim = N?m:n（含负步长组合）；

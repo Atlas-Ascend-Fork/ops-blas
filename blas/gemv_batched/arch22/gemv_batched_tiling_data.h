@@ -17,8 +17,18 @@
 
 #include <cstdint>
 
-constexpr uint32_t GEMV_BATCHED_ARCH22_TILE = 2048U;
-constexpr uint32_t GEMV_BATCHED_ARCH22_WIN_MAX = 4096U;
+constexpr uint32_t GEMV_BATCHED_DTYPE_HSH = 0U;
+constexpr uint32_t GEMV_BATCHED_DTYPE_S = 1U;
+constexpr uint32_t GEMV_BATCHED_DTYPE_HSS = 2U;
+constexpr uint32_t GEMV_BATCHED_DTYPE_TST = 3U;
+constexpr uint32_t GEMV_BATCHED_DTYPE_TSS = 4U;
+
+constexpr uint32_t GEMV_BATCHED_TRANS_N = 0U;
+constexpr uint32_t GEMV_BATCHED_TRANS_T = 1U;
+
+constexpr uint32_t GEMV_BATCHED_FLAG_BETA_ZERO = 1U << 0;
+constexpr uint32_t GEMV_BATCHED_FLAG_UNIT_X = 1U << 1;
+constexpr uint32_t GEMV_BATCHED_FLAG_UNIT_Y = 1U << 2;
 
 struct GemvBatchedTilingData {
     uint32_t dtype;
@@ -27,11 +37,21 @@ struct GemvBatchedTilingData {
     float beta;
     uint32_t m;
     uint32_t n;
-    uint32_t usedCoreNum;
     uint32_t batchCount;
-    uint32_t batchPerCore;
-    uint32_t batchTail;
+    uint32_t usedCoreNum;
+    uint32_t tilesPerBatch;
+    uint32_t flags;
     int32_t lda;
     int32_t incx;
     int32_t incy;
+};
+
+// Arch22 tiling policy: 40 corresponds to the full AIV count of Atlas 800T A2 (Ascend 910B3,
+// 20 AIC / 40 AIV). On 48-AIV devices (Ascend 910B2 / A3), batched GEMV is HBM-bandwidth-bound
+// and 40 AIV cores already saturate HBM bandwidth while keeping wave counts aligned for common
+// batch sizes (16/20/40/80). Set maxAivCores to 0 to use all available AIV cores without capping.
+constexpr uint32_t GEMV_BATCHED_ARCH22_TUNED_CORE_CAP = 40U;
+
+struct GemvBatchedTilingPolicy {
+    uint32_t maxAivCores = GEMV_BATCHED_ARCH22_TUNED_CORE_CAP;
 };
