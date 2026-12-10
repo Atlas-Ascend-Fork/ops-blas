@@ -281,6 +281,7 @@ public:
     __aicore__ inline void Process();
 
 private:
+    __aicore__ inline void ProcessMatrix();
     __aicore__ inline void LoadStrided(
         const GlobalTensor<TinA>& src, const LocalTensor<TinA>& dst, uint64_t base, uint32_t step, uint32_t count);
     __aicore__ inline void LoadCol32Transpose(
@@ -709,6 +710,29 @@ __aicore__ inline void MatrixTransformAIV<TinA, TinB, ToutC, TScale>::ProcessSin
 
 template <typename TinA, typename TinB, typename ToutC, typename TScale>
 __aicore__ inline void MatrixTransformAIV<TinA, TinB, ToutC, TScale>::Process()
+{
+    if (tiling_.batchCount == 1U) {
+        ProcessMatrix();
+        return;
+    }
+    const uint32_t group = blockIdx_ / tiling_.coresPerBatch;
+    if (group >= tiling_.batchGroups) {
+        return;
+    }
+    blockIdx_ %= tiling_.coresPerBatch;
+    blockNum_ = tiling_.coresPerBatch;
+    for (uint64_t batch = group; batch < tiling_.batchCount; batch += tiling_.batchGroups) {
+        aGm_.SetGlobalBuffer(reinterpret_cast<__gm__ TinA*>(aGmRaw_) + batch * tiling_.batchStrideA);
+        cGm_.SetGlobalBuffer(reinterpret_cast<__gm__ ToutC*>(cGmRaw_) + batch * tiling_.batchStrideC);
+        if (tiling_.hasB != 0U) {
+            bGm_.SetGlobalBuffer(reinterpret_cast<__gm__ TinB*>(bGmRaw_) + batch * tiling_.batchStrideB);
+        }
+        ProcessMatrix();
+    }
+}
+
+template <typename TinA, typename TinB, typename ToutC, typename TScale>
+__aicore__ inline void MatrixTransformAIV<TinA, TinB, ToutC, TScale>::ProcessMatrix()
 {
     if (tiling_.rows == 0U || tiling_.cols == 0U || blockNum_ == 0U) {
         return;

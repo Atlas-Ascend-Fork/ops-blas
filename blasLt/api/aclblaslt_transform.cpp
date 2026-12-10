@@ -37,6 +37,7 @@ MatTransformLayout MatPackTransformLayout(const aclblasLtMatrixLayoutImpl* layou
     packed.ld = layout->ld;
     packed.order = layout->order;
     packed.batchCount = layout->batchCount;
+    packed.stridedBatchOffset = layout->stridedBatchOffset;
     return packed;
 }
 

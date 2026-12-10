@@ -133,7 +133,7 @@ struct LtMatrixTransformParam : public BlasTestParamBase {
     int lda = 0, ldb = 0, ldc = 0;
     float alpha = 1.0f;
     float beta = 0.0f;
-    int batchCount = 1;            // BATCH_COUNT layout attr; >1 expected NOT_SUPPORTED (first batch)
+    int batchCount = 1; // C layout batch count (mismatch injection in CSV cases)
 
     // null / conflict injection flags
     bool BIsNull = false;          // B device ptr / data omitted (beta=0 single-input)

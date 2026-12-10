@@ -51,6 +51,7 @@ struct MatTransformLayout {
     int64_t ld = 0;
     aclblasLtOrder_t order = ACLBLASLT_ORDER_COL;
     int32_t batchCount = 1;
+    int64_t stridedBatchOffset = 0;
 };
 
 // Validate-and-launch engine entry of aclblasLtMatrixTransform: resolves the scale path and the

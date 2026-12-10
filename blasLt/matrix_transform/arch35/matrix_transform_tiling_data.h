@@ -73,6 +73,14 @@ constexpr uint8_t MT_PHASE_FP4_REPACK = 3;
 
 #pragma pack(push, 8)
 struct alignas(8) MatrixTransformTilingData {
+    // Batched FP32 ROW/COL geometry; strides are element counts.
+    uint32_t batchCount{1};
+    uint32_t batchGroups{1};
+    uint32_t coresPerBatch{1};
+    uint64_t batchStrideA{0};
+    uint64_t batchStrideB{0};
+    uint64_t batchStrideC{0};
+
     // Logical dimensions of C after op (rows x cols).
     uint32_t rows{0};
     uint32_t cols{0};

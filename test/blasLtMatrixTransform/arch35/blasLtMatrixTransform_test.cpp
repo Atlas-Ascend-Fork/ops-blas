@@ -1081,3 +1081,192 @@ TEST_F(LtMatrixTransformArch35Test, TransformDescAttributeEnumValuesPinned)
 
     EXPECT_EQ(aclblasLtMatrixTransformDescDestroy(desc), ACLBLAS_STATUS_SUCCESS);
 }
+
+namespace {
+
+// One independently owned batched transform, including physical padding and
+// gaps. Geometry, host expectations and device resources share one lifetime.
+struct BatchedFp32TransformCase {
+    static constexpr int cols = 13;
+    static constexpr int32_t batches = 3;
+    static constexpr float alpha = -0.75f;
+    const int rows;
+    const bool hasB;
+    const aclblasLtOrder_t orderA;
+    const aclblasLtOrder_t orderB;
+    const aclblasLtOrder_t orderC;
+    const aclblasOperation_t opA;
+    const aclblasOperation_t opB = ACLBLAS_OP_T;
+    const int ar;
+    const int ac;
+    const int lda;
+    const int ldb;
+    const int ldc;
+    const int64_t strideA;
+    const int64_t strideB;
+    const int64_t strideC;
+    const float beta;
+    std::vector<float> a;
+    std::vector<float> b;
+    std::vector<float> output;
+    std::vector<float> expected;
+    LtTransformNpuCtx ctx;
+
+    explicit BatchedFp32TransformCase(int variant)
+        : rows(variant == 3 ? 1 : 9),
+          hasB(variant != 2),
+          orderA(variant % 2 ? ACLBLASLT_ORDER_ROW : ACLBLASLT_ORDER_COL),
+          orderB(variant % 2 ? ACLBLASLT_ORDER_COL : ACLBLASLT_ORDER_ROW),
+          orderC(variant % 2 ? ACLBLASLT_ORDER_ROW : ACLBLASLT_ORDER_COL),
+          opA(variant == 1 ? ACLBLAS_OP_C : ACLBLAS_OP_N),
+          ar(opA == ACLBLAS_OP_N ? rows : cols),
+          ac(opA == ACLBLAS_OP_N ? cols : rows),
+          lda((orderA == ACLBLASLT_ORDER_COL ? ar : ac) + 3),
+          ldb((orderB == ACLBLASLT_ORDER_COL ? cols : rows) + 5),
+          ldc((orderC == ACLBLASLT_ORDER_COL ? rows : cols) + 7),
+          strideA(lda * (orderA == ACLBLASLT_ORDER_COL ? ac : ar) + 7),
+          strideB(ldb * (orderB == ACLBLASLT_ORDER_COL ? rows : cols) + 9),
+          strideC(ldc * (orderC == ACLBLASLT_ORDER_COL ? cols : rows) + (variant == 0 ? 8 : 7)),
+          beta(hasB ? 0.5f : 0.0f),
+          a(batches * strideA, -99.0f),
+          b(batches * strideB, -99.0f),
+          output(batches * strideC, -99.0f),
+          expected(output)
+    {}
+
+    ~BatchedFp32TransformCase() { ltDestroyNpuCtx(ctx); }
+
+    static int Index(aclblasLtOrder_t order, int ld, int row, int col)
+    {
+        return order == ACLBLASLT_ORDER_COL ? col * ld + row : row * ld + col;
+    }
+
+    void FillExpected()
+    {
+        for (int batch = 0; batch < batches; ++batch) {
+            for (int row = 0; row < rows; ++row) {
+                for (int col = 0; col < cols; ++col) {
+                    const float av = static_cast<float>(batch + 1) + 0.125f * row - 0.0625f * col;
+                    const float bv = 0.25f * batch - 0.125f * row + 0.03125f * col;
+                    const int ai = opA == ACLBLAS_OP_N ? Index(orderA, lda, row, col) : Index(orderA, lda, col, row);
+                    a[batch * strideA + ai] = av;
+                    b[batch * strideB + Index(orderB, ldb, col, row)] = bv;
+                    expected[batch * strideC + Index(orderC, ldc, row, col)] = alpha * av + beta * bv;
+                }
+            }
+        }
+    }
+
+    void InitLayouts()
+    {
+        ASSERT_EQ(aclblasLtMatrixTransformDescCreate(&ctx.transformDesc, ACL_FLOAT), ACLBLAS_STATUS_SUCCESS);
+        ASSERT_EQ(
+            aclblasLtMatrixTransformDescSetAttribute(
+                ctx.transformDesc, ACLBLASLT_MATRIX_TRANSFORM_DESC_TRANSA, &opA, sizeof(opA)),
+            ACLBLAS_STATUS_SUCCESS);
+        ASSERT_EQ(
+            aclblasLtMatrixTransformDescSetAttribute(
+                ctx.transformDesc, ACLBLASLT_MATRIX_TRANSFORM_DESC_TRANSB, &opB, sizeof(opB)),
+            ACLBLAS_STATUS_SUCCESS);
+        ASSERT_EQ(ltCreateLayout(&ctx.Adesc, ACL_FLOAT, ar, ac, lda, orderA), ACLBLAS_STATUS_SUCCESS);
+        ASSERT_EQ(ltCreateLayout(&ctx.Bdesc, ACL_FLOAT, cols, rows, ldb, orderB), ACLBLAS_STATUS_SUCCESS);
+        ASSERT_EQ(ltCreateLayout(&ctx.Cdesc, ACL_FLOAT, rows, cols, ldc, orderC), ACLBLAS_STATUS_SUCCESS);
+        const aclblasLtMatrixLayout_t layouts[] = {ctx.Adesc, ctx.Bdesc, ctx.Cdesc};
+        const int64_t strides[] = {strideA, strideB, strideC};
+        for (int i = 0; i < 3; ++i) {
+            ASSERT_EQ(
+                aclblasLtMatrixLayoutSetAttribute(
+                    layouts[i], ACLBLASLT_MATRIX_LAYOUT_BATCH_COUNT, &batches, sizeof(batches)),
+                ACLBLAS_STATUS_SUCCESS);
+            ASSERT_EQ(
+                aclblasLtMatrixLayoutSetAttribute(
+                    layouts[i], ACLBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET, &strides[i], sizeof(strides[i])),
+                ACLBLAS_STATUS_SUCCESS);
+        }
+    }
+
+    void InitDeviceBuffers()
+    {
+        ASSERT_EQ(aclrtMalloc(&ctx.dA, a.size() * sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+        ASSERT_EQ(aclrtMalloc(&ctx.dB, b.size() * sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+        ASSERT_EQ(aclrtMalloc(&ctx.dC, output.size() * sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+        ASSERT_EQ(
+            aclrtMemcpy(
+                ctx.dA, a.size() * sizeof(float), a.data(), a.size() * sizeof(float), ACL_MEMCPY_HOST_TO_DEVICE),
+            ACL_SUCCESS);
+        ASSERT_EQ(
+            aclrtMemcpy(
+                ctx.dB, b.size() * sizeof(float), b.data(), b.size() * sizeof(float), ACL_MEMCPY_HOST_TO_DEVICE),
+            ACL_SUCCESS);
+        ASSERT_EQ(
+            aclrtMemcpy(
+                ctx.dC, output.size() * sizeof(float), output.data(), output.size() * sizeof(float),
+                ACL_MEMCPY_HOST_TO_DEVICE),
+            ACL_SUCCESS);
+    }
+
+    aclblasStatus_t Run(aclblasLtHandle_t handle, aclrtStream stream) const
+    {
+        return aclblasLtMatrixTransform(
+            handle, ctx.transformDesc, &alpha, ctx.dA, ctx.Adesc, &beta, hasB ? ctx.dB : nullptr,
+            hasB ? ctx.Bdesc : nullptr, ctx.dC, ctx.Cdesc, stream);
+    }
+
+    void CheckOutput(aclblasLtHandle_t handle, aclrtStream stream)
+    {
+        ASSERT_EQ(Run(handle, stream), ACLBLAS_STATUS_SUCCESS);
+        ASSERT_EQ(aclrtSynchronizeStream(stream), ACL_SUCCESS);
+        ASSERT_EQ(
+            aclrtMemcpy(
+                output.data(), output.size() * sizeof(float), ctx.dC, output.size() * sizeof(float),
+                ACL_MEMCPY_DEVICE_TO_HOST),
+            ACL_SUCCESS);
+        EXPECT_EQ(output, expected);
+    }
+
+    void CheckErrors(aclblasLtHandle_t handle, aclrtStream stream)
+    {
+        const int32_t mismatch = batches + 1;
+        ASSERT_EQ(
+            aclblasLtMatrixLayoutSetAttribute(
+                ctx.Adesc, ACLBLASLT_MATRIX_LAYOUT_BATCH_COUNT, &mismatch, sizeof(mismatch)),
+            ACLBLAS_STATUS_SUCCESS);
+        EXPECT_EQ(Run(handle, stream), ACLBLAS_STATUS_INVALID_VALUE);
+        ASSERT_EQ(
+            aclblasLtMatrixLayoutSetAttribute(
+                ctx.Adesc, ACLBLASLT_MATRIX_LAYOUT_BATCH_COUNT, &batches, sizeof(batches)),
+            ACLBLAS_STATUS_SUCCESS);
+        const int64_t physicalExtent = static_cast<int64_t>(ldc) * (orderC == ACLBLASLT_ORDER_COL ? cols : rows);
+        for (const int64_t overlap : {int64_t{0}, physicalExtent - 1}) {
+            ASSERT_EQ(
+                aclblasLtMatrixLayoutSetAttribute(
+                    ctx.Cdesc, ACLBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET, &overlap, sizeof(overlap)),
+                ACLBLAS_STATUS_SUCCESS);
+            EXPECT_EQ(Run(handle, stream), ACLBLAS_STATUS_INVALID_VALUE) << overlap;
+        }
+        ASSERT_EQ(
+            aclblasLtMatrixLayoutSetAttribute(
+                ctx.Cdesc, ACLBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET, &strideC, sizeof(strideC)),
+            ACLBLAS_STATUS_SUCCESS);
+        const auto halfType = ACL_FLOAT16;
+        ASSERT_EQ(
+            aclblasLtMatrixLayoutSetAttribute(ctx.Cdesc, ACLBLASLT_MATRIX_LAYOUT_TYPE, &halfType, sizeof(halfType)),
+            ACLBLAS_STATUS_SUCCESS);
+        EXPECT_EQ(Run(handle, stream), ACLBLAS_STATUS_NOT_SUPPORTED);
+    }
+};
+
+} // namespace
+
+TEST_F(LtMatrixTransformArch35Test, BatchedFp32RowCol)
+{
+    for (int variant = 0; variant < 4; ++variant) {
+        SCOPED_TRACE(variant);
+        BatchedFp32TransformCase testCase(variant);
+        testCase.FillExpected();
+        ASSERT_NO_FATAL_FAILURE(testCase.InitLayouts());
+        ASSERT_NO_FATAL_FAILURE(testCase.InitDeviceBuffers());
+        ASSERT_NO_FATAL_FAILURE(testCase.CheckOutput(ltHandle_, stream_));
+        ASSERT_NO_FATAL_FAILURE(testCase.CheckErrors(ltHandle_, stream_));
+    }
+}

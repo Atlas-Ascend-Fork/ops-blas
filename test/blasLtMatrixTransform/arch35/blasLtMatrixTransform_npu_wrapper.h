@@ -338,7 +338,7 @@ inline aclblasStatus_t aclblasLtMatrixTransform_npu(
         ret = ltCreateLayout(&ctx.Cdesc, p.dtypeC, p.rowsC, p.colsC, p.ldc, p.orderC);
         if (ret != ACLBLAS_STATUS_SUCCESS) { ltDestroyNpuCtx(ctx); return ret; }
         if (p.batchCount != 1) {
-            int32_t bc = p.batchCount;  // batchCount>1 → host校验应返回 NOT_SUPPORTED (first batch)
+            int32_t bc = p.batchCount; // Only C is changed: exercise mismatched batch metadata.
             aclblasLtMatrixLayoutSetAttribute(
                 ctx.Cdesc, ACLBLASLT_MATRIX_LAYOUT_BATCH_COUNT, &bc, sizeof(int32_t));
         }

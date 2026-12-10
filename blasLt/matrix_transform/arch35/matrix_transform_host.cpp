@@ -18,7 +18,9 @@
 #include "matrix_transform_engine.h"
 
 #include <acl/acl.h>
+#include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "matrix_transform_get_tiling.h"
@@ -305,6 +307,45 @@ struct MatCodes {
     aclblasLtOrder_t orderB = ACLBLASLT_ORDER_COL;
 };
 
+// The first batched path uses independent FP32 matrices in ROW/COL storage.
+inline aclblasStatus_t MatCheckBatchLayout(const MatTransformLayout* layout)
+{
+    if (layout->type != ACL_FLOAT || (layout->order != ACLBLASLT_ORDER_ROW && layout->order != ACLBLASLT_ORDER_COL)) {
+        return ACLBLAS_STATUS_NOT_SUPPORTED;
+    }
+    const uint64_t blocks = layout->order == ACLBLASLT_ORDER_COL ? layout->cols : layout->rows;
+    const uint64_t extent = static_cast<uint64_t>(layout->ld) * blocks;
+    if (layout->stridedBatchOffset < 0 || static_cast<uint64_t>(layout->stridedBatchOffset) < extent) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    const uint64_t stride = static_cast<uint64_t>(layout->stridedBatchOffset);
+    const uint64_t maxElements = std::numeric_limits<size_t>::max() / sizeof(float);
+    if (extent > maxElements || stride > (maxElements - extent) / (layout->batchCount - 1U)) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+inline aclblasStatus_t MatCheckBatch(
+    const MatTransformLayout* a, const MatTransformLayout* b, const MatTransformLayout* c, bool hasB)
+{
+    if (a->batchCount < 1 || a->batchCount != c->batchCount || (hasB && b->batchCount != c->batchCount)) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    if (c->batchCount == 1) {
+        return ACLBLAS_STATUS_SUCCESS;
+    }
+    for (const auto* layout : {a, c, hasB ? b : nullptr}) {
+        if (layout != nullptr) {
+            const auto status = MatCheckBatchLayout(layout);
+            if (status != ACLBLAS_STATUS_SUCCESS) {
+                return status;
+            }
+        }
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 // Validate op enum, batchCount, dtype/order combination and leading dimensions in one pass,
 // resolving the dtype codes and effective B order for the launch.
 inline aclblasStatus_t MatValidateConfig(
@@ -312,9 +353,6 @@ inline aclblasStatus_t MatValidateConfig(
     const MatTransformLayout* cLayout, bool hasB, MatCodes& codes)
 {
     if (!MatIsValidOp(desc->transA) || (hasB && !MatIsValidOp(desc->transB))) {
-        return ACLBLAS_STATUS_NOT_SUPPORTED;
-    }
-    if (aLayout->batchCount > 1 || cLayout->batchCount > 1 || (hasB && bLayout->batchCount > 1)) {
         return ACLBLAS_STATUS_NOT_SUPPORTED;
     }
     codes.codeA = MatDtypeCode(aLayout->type);
@@ -326,7 +364,8 @@ inline aclblasStatus_t MatValidateConfig(
     if (check != ACLBLAS_STATUS_SUCCESS) {
         return check;
     }
-    return MatCheckLeadingDims(aLayout, bLayout, cLayout, hasB);
+    check = MatCheckLeadingDims(aLayout, bLayout, cLayout, hasB);
+    return check == ACLBLAS_STATUS_SUCCESS ? MatCheckBatch(aLayout, bLayout, cLayout, hasB) : check;
 }
 
 // Decide whether B participates (beta != 0) given the scale path. INT32 reads the raw int32 bits;
@@ -521,6 +560,26 @@ inline aclblasStatus_t MatAllocTransformWorkspaces(
     return ACLBLAS_STATUS_SUCCESS;
 }
 
+// Assign one owner to every output DataBlock, preserving the single-core
+// fallback when adjacent batches or columns share a block.
+inline void MatSetBatchTiling(
+    MatrixTransformTilingData& tiling, const MatTransformLayout* aLayout, const MatTransformLayout* bLayout,
+    const MatTransformLayout* cLayout, bool hasB, const void* C, uint32_t numBlocks)
+{
+    tiling.batchCount = static_cast<uint32_t>(cLayout->batchCount);
+    if (tiling.batchCount <= 1U) {
+        return;
+    }
+    tiling.batchStrideA = static_cast<uint64_t>(aLayout->stridedBatchOffset);
+    tiling.batchStrideB = hasB ? static_cast<uint64_t>(bLayout->stridedBatchOffset) : 0U;
+    tiling.batchStrideC = static_cast<uint64_t>(cLayout->stridedBatchOffset);
+    if (reinterpret_cast<uintptr_t>(C) % 32U == 0U && tiling.batchStrideC % 8U == 0U) {
+        tiling.batchGroups = std::min(tiling.batchCount, numBlocks);
+        const bool sharedBlocks = cLayout->order == ACLBLASLT_ORDER_ROW || cLayout->ld % 8 != 0 || tiling.rows == 1U;
+        tiling.coresPerBatch = sharedBlocks ? 1U : numBlocks / tiling.batchGroups;
+    }
+}
+
 // Build tiling, log launch parameters and dispatch the device kernel.
 inline aclblasStatus_t MatLaunch(
     const void* A, const void* B, void* C, const MatTransformLayout* aLayout, const MatTransformLayout* bLayout,
@@ -534,6 +593,7 @@ inline aclblasStatus_t MatLaunch(
         sc.hasB ? static_cast<uint32_t>(bLayout->ld) : 0U, static_cast<uint32_t>(cLayout->ld),
         static_cast<uint8_t>(aLayout->order), static_cast<uint8_t>(orderB), static_cast<uint8_t>(cLayout->order),
         MatOpCode(desc->transA), MatOpCode(desc->transB), sc.hasB ? 1U : 0U, sc.alphaBits, sc.betaBits, tiling);
+    MatSetBatchTiling(tiling, aLayout, bLayout, cLayout, sc.hasB, C, numBlocks);
 
     // Complex input + op=T staging: a complex physical input is first de-layouted (op=N) into a
     // plain column-major ND GM workspace, then the main pass reads it as a COL linear input and

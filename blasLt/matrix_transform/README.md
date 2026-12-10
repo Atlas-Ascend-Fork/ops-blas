@@ -62,7 +62,9 @@ aclblasStatus_t aclblasLtMatrixTransform(aclblasLtHandle_t lightHandle, aclblasL
 - order 支持 COL / ROW / COL32 / COL4_4R2_8C / COL32_2R_4R4；COL / ROW / COL32 支持全部 dtype 与全部 op（N/T，C 等价 T）
 - 复杂量化布局 COL4_4R2_8C / COL32_2R_4R4 仅支持 INT8 / INT32 / FP8 / FP4 量化路径 dtype；纯浮点 dtype 与复杂量化布局组合返回 `ACLBLAS_STATUS_NOT_SUPPORTED`
 - transA / transB 支持 N / T（C 等价 T）；op(A)、op(B) 与 C 的逻辑维度须相容
-- batchCount 当前仅支持 1；batchCount > 1 返回 `ACLBLAS_STATUS_NOT_SUPPORTED`
+- batchCount > 1 支持 FP32 A/B/C 的 ROW/COL 布局，N/T/C 操作和可选 B；一次 kernel launch 处理全部 batch。其他批量类型或布局返回 `ACLBLAS_STATUS_NOT_SUPPORTED`。
+- 参与计算的 A、C 及 beta 非零时的 B 必须有相同的正 batchCount；多 batch 的 STRIDED_BATCH_OFFSET 以元素计，须至少为各自物理矩阵的完整存储长度（含 ld padding），不得为负或导致地址范围溢出。beta=0 时忽略 B 的描述符及数据。
+- batchCount=1 保留现有类型和布局能力。输入与输出只允许满足单矩阵接口规则的原地变换，不能在不同 batch 间别名。
 - leading dimension（ld，元素数）下界：COL 时 ld >= rows；ROW 时 ld >= cols；COL32 / COL4_4R2_8C / COL32_2R_4R4 按对应复合 tile 步长计算
 - FP4（fp4x2 packed）的 ld 按 packed 字节步长理解：`packedLd = (logicalLd + 1) / 2` 向上取整；逻辑维度为奇数时合法支持（尾字节高 nibble 零填充）
 - 不支持 FP64、复数、HiF8、FP8_E8M0、FP6、FP4_E1M2
