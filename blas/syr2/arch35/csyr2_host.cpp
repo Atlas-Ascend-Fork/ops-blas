@@ -110,7 +110,17 @@ extern "C" aclblasStatus_t aclblasCsyr2(
     // Structural validation intentionally precedes quick return.  A legal
     // no-op may pass null device buffers, but it must not hide an invalid
     // enum, dimension, stride, leading dimension, or alpha pointer.
-    if (n == 0 || IsZero(*alpha)) {
+    if (n == 0) {
+        return ACLBLAS_STATUS_SUCCESS;
+    }
+
+    // issue #1810: resolve alpha via host/device probe before dereference
+    aclblasComplex alphaHost{};
+    const aclblasStatus_t scalarStatus = ResolveAlphaHost(handle->stream, OP_NAME, alpha, alphaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    if (IsZero(alphaHost)) {
         return ACLBLAS_STATUS_SUCCESS;
     }
 
@@ -137,7 +147,7 @@ extern "C" aclblasStatus_t aclblasCsyr2(
         useAiv ?
             std::min(nValue, aivCoreNum) :
             std::max(std::min(CeilDiv<uint32_t>(nValue, SIMT_MIN_THREAD_NUM), aivCoreNum), static_cast<uint32_t>(1));
-    const Csyr2TilingData tiling = CalculateCsyr2Tiling(numBlocks, n, lda, uplo, *alpha, incx, incy);
+    const Csyr2TilingData tiling = CalculateCsyr2Tiling(numBlocks, n, lda, uplo, alphaHost, incx, incy);
 
     OP_LOGD(
         OP_NAME, "tiling: n=%u lda=%u uplo=%u incx=%ld incy=%ld numThreads=%u rowsPerBlock=%u numBlocks=%u", tiling.n,

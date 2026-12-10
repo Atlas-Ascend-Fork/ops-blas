@@ -716,6 +716,14 @@ aclblasStatus_t LaunchComplexGemm(
         return ACLBLAS_STATUS_SUCCESS;
     }
 
+    // issue #1810: resolve alpha/beta via host/device probe before dereference
+    aclblasComplex alphaHost{};
+    aclblasComplex betaHost{};
+    const aclblasStatus_t scalarStatus = ResolveAlphaBetaHost(handle->stream, opName, alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+
     std::complex<float> alphaVal(alpha->real, alpha->imag);
     std::complex<float> betaVal(beta->real, beta->imag);
 

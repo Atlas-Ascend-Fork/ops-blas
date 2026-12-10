@@ -250,8 +250,17 @@ aclblasStatus_t aclblasHgemmBatched(
     }
 
     auto* h = reinterpret_cast<_aclblas_handle*>(handle);
-    float alphaVal = blas_common::HalfToFloat(*alpha);
-    float betaVal = blas_common::HalfToFloat(*beta);
+
+    // issue #1810: resolve alpha/beta via host/device probe before dereference
+    aclblasHalf alphaHost{};
+    aclblasHalf betaHost{};
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaBetaHost(h->stream, "aclblasHgemmBatched", alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    float alphaVal = blas_common::HalfToFloat(alphaHost);
+    float betaVal = blas_common::HalfToFloat(betaHost);
 
     // Early exit: k=0 or alpha=0 degenerates to C = beta * C
     if (k == 0 || alphaVal == 0.0f) {
@@ -259,5 +268,5 @@ aclblasStatus_t aclblasHgemmBatched(
     }
 
     return ExecuteHgemmBatched(
-        h, transa, transb, m, n, k, alpha, Aarray, lda, Barray, ldb, beta, Carray, ldc, batchCount);
+        h, transa, transb, m, n, k, &alphaHost, Aarray, lda, Barray, ldb, &betaHost, Carray, ldc, batchCount);
 }

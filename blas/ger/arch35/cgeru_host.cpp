@@ -214,7 +214,13 @@ extern "C" aclblasStatus_t aclblasCgeru(
         return ACLBLAS_STATUS_SUCCESS;
     }
 
-    const aclblasComplex alphaValue = *alpha;
+    // issue #1810: resolve alpha via host/device probe before dereference
+    aclblasComplex alphaHost{};
+    const aclblasStatus_t scalarStatus = ResolveAlphaHost(handle->stream, "aclblasCgeru", alpha, alphaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    const aclblasComplex alphaValue = alphaHost;
     if (alphaValue.real == 0.0f && alphaValue.imag == 0.0f) {
         return ACLBLAS_STATUS_SUCCESS;
     }

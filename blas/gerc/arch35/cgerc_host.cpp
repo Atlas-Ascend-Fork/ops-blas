@@ -173,9 +173,19 @@ aclblasStatus_t aclblasCgerc(
     if (status != ACLBLAS_STATUS_SUCCESS) {
         return status;
     }
-    if (m == 0 || n == 0 || (alpha->real == 0.0F && alpha->imag == 0.0F)) {
+    if (m == 0 || n == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
 
-    return LaunchCgercKernel(handle, m, n, *alpha, x, incx, y, incy, a, lda);
+    // issue #1810: resolve alpha via host/device probe before dereference
+    aclblasComplex alphaHost{};
+    const aclblasStatus_t scalarStatus = ResolveAlphaHost(handle->stream, OP_NAME, alpha, alphaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    if (alphaHost.real == 0.0F && alphaHost.imag == 0.0F) {
+        return ACLBLAS_STATUS_SUCCESS;
+    }
+
+    return LaunchCgercKernel(handle, m, n, alphaHost, x, incx, y, incy, a, lda);
 }

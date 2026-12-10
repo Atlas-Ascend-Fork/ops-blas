@@ -122,7 +122,12 @@ aclblasStatus_t aclblasSaxpy(aclblasHandle_t handle, int n, const float* alpha, 
         return ACLBLAS_STATUS_NOT_INITIALIZED;
     }
 
-    const float alphaHost = *alpha;
+    // issue #1810: resolve alpha via host/device probe before dereference
+    float alphaHost = 0.0F;
+    const aclblasStatus_t scalarStatus = ResolveAlphaHost(h->stream, "aclblasSaxpy", alpha, alphaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
     // alpha == 0: no read of x, no write of y.
     if (alphaHost == 0.0F) {
         return ACLBLAS_STATUS_SUCCESS;

@@ -306,6 +306,15 @@ aclblasStatus_t aclblasSgemv(
         return ACLBLAS_STATUS_SUCCESS;
     }
 
+    // issue #1810: resolve alpha/beta via host/device probe before dereference
+    float alphaHost = 0.0f;
+    float betaHost = 0.0f;
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaBetaHost(h->stream, "aclblasSgemv", alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+
     uint32_t aivCoreNum = GetAivCoreCount();
     if (aivCoreNum == 0) {
         OP_LOGE("aclblasSgemv", "GetAivCoreCount failed");

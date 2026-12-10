@@ -670,8 +670,7 @@ static aclblasStatus_t ValidateChemmMatrixSizes(
 
 static aclblasStatus_t ValidateChemmBuffers(
     aclblasSideMode_t side, int64_t m, int64_t n, const aclblasComplex* alpha, const aclblasComplex* A, int64_t lda,
-    const aclblasComplex* B, int64_t ldb, const aclblasComplex* beta, const aclblasComplex* C, int64_t ldc,
-    bool& quickSuccess)
+    const aclblasComplex* B, int64_t ldb, const aclblasComplex* beta, const aclblasComplex* C, int64_t ldc)
 {
     auto status = ValidateChemmRequiredPointers(alpha, A, B, beta, C);
     if (status != ACLBLAS_STATUS_SUCCESS)
@@ -682,27 +681,7 @@ static aclblasStatus_t ValidateChemmBuffers(
     status = ValidateChemmMatrixSizes(side, m, n, lda, ldb, ldc);
     if (status != ACLBLAS_STATUS_SUCCESS)
         return status;
-    quickSuccess = alpha->real == 0 && alpha->imag == 0 && beta->real == 1 && beta->imag == 0;
     return ACLBLAS_STATUS_SUCCESS;
-}
-
-// Validate public inputs before workload classification and kernel dispatch.
-static aclblasStatus_t ValidateChemmArguments(
-    aclblasHandle_t handle, aclblasSideMode_t side, aclblasFillMode_t uplo, int64_t m, int64_t n,
-    const aclblasComplex* alpha, const aclblasComplex* A, int64_t lda, const aclblasComplex* B, int64_t ldb,
-    const aclblasComplex* beta, const aclblasComplex* C, int64_t ldc, bool& quickSuccess)
-{
-    if (!handle) {
-        OP_LOGE("aclblasChemm", "handle must not be nullptr");
-        return ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
-    }
-    auto status = ValidateChemmMode(side, uplo);
-    if (status != ACLBLAS_STATUS_SUCCESS)
-        return status;
-    status = ValidateChemmShape(m, n, quickSuccess);
-    if (status != ACLBLAS_STATUS_SUCCESS || quickSuccess)
-        return status;
-    return ValidateChemmBuffers(side, m, n, alpha, A, lda, B, ldb, beta, C, ldc, quickSuccess);
 }
 
 static bool ShouldUseChemmCube(const ChemmTiling& t, const ChemmWorkloadClass& workload, bool orderedScalar)
@@ -740,9 +719,31 @@ aclblasStatus_t aclblasChemm(
     const aclblasComplex* beta, aclblasComplex* C, int64_t ldc)
 {
     bool quickSuccess = false;
-    auto status = ValidateChemmArguments(handle, side, uplo, m, n, alpha, A, lda, B, ldb, beta, C, ldc, quickSuccess);
+    if (!handle) {
+        OP_LOGE("aclblasChemm", "handle must not be nullptr");
+        return ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
+    }
+    auto status = ValidateChemmMode(side, uplo);
+    if (status != ACLBLAS_STATUS_SUCCESS)
+        return status;
+    status = ValidateChemmShape(m, n, quickSuccess);
     if (status != ACLBLAS_STATUS_SUCCESS || quickSuccess)
         return status;
+    status = ValidateChemmBuffers(side, m, n, alpha, A, lda, B, ldb, beta, C, ldc);
+    if (status != ACLBLAS_STATUS_SUCCESS)
+        return status;
+
+    // issue #1810: resolve alpha/beta via host/device probe before dereference
+    aclblasComplex alphaHost{};
+    aclblasComplex betaHost{};
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaBetaHost(handle->stream, "aclblasChemm", alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    quickSuccess = alphaHost.real == 0 && alphaHost.imag == 0 && betaHost.real == 1 && betaHost.imag == 0;
+    if (quickSuccess)
+        return ACLBLAS_STATUS_SUCCESS;
     const uint32_t cores = GetAivCoreCount();
     if (!cores)
         return ACLBLAS_STATUS_INTERNAL_ERROR;
@@ -752,10 +753,10 @@ aclblasStatus_t aclblasChemm(
         lda,
         ldb,
         ldc,
-        alpha->real,
-        alpha->imag,
-        beta->real,
-        beta->imag,
+        alphaHost.real,
+        alphaHost.imag,
+        betaHost.real,
+        betaHost.imag,
         uint32_t(side == ACLBLAS_SIDE_LEFT),
         uint32_t(uplo == ACLBLAS_UPPER)};
     const ChemmWorkloadClass workload = ClassifyChemmWorkload(t);

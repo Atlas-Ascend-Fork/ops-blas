@@ -345,8 +345,17 @@ extern "C" aclblasStatus_t aclblasHgemm(
     if (m == 0 || n == 0)
         return ACLBLAS_STATUS_SUCCESS;
 
-    float alphaVal = blas_common::HalfToFloat(*alpha);
-    float betaVal = blas_common::HalfToFloat(*beta);
+    // issue #1810: resolve alpha/beta via host/device probe before dereference
+    aclblasHalf alphaHost{};
+    aclblasHalf betaHost{};
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaBetaHost(handle->stream, "aclblasHgemm", alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+
+    float alphaVal = blas_common::HalfToFloat(alphaHost);
+    float betaVal = blas_common::HalfToFloat(betaHost);
 
     float alphaAbs = std::abs(alphaVal);
     st = ValidateHgemmPointers(k, alphaAbs, A, B, betaVal, C);

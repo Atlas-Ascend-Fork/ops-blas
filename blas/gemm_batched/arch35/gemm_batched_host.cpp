@@ -250,8 +250,17 @@ aclblasStatus_t aclblasSgemmBatched(
     }
 
     auto* h = reinterpret_cast<_aclblas_handle*>(handle);
-    float alphaVal = *alpha;
-    float betaVal = *beta;
+
+    // issue #1810: resolve alpha/beta via host/device probe before dereference
+    float alphaHost = 0.0f;
+    float betaHost = 0.0f;
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaBetaHost(h->stream, "aclblasSgemmBatched", alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    float alphaVal = alphaHost;
+    float betaVal = betaHost;
 
     // Kernel dispatch allocates via std::vector/aclrt workspace; a
     // std::exception here must not cross the extern "C" boundary
@@ -263,7 +272,7 @@ aclblasStatus_t aclblasSgemmBatched(
         }
 
         return ExecuteSgemmBatched(
-            h, transa, transb, m, n, k, alpha, Aarray, lda, Barray, ldb, beta, Carray, ldc, batchCount);
+            h, transa, transb, m, n, k, &alphaHost, Aarray, lda, Barray, ldb, &betaHost, Carray, ldc, batchCount);
     } catch (const std::exception&) {
         OP_LOGE("aclblasSgemmBatched", "host exception in kernel dispatch path");
         return ACLBLAS_STATUS_EXECUTION_FAILED;
@@ -1902,10 +1911,19 @@ aclblasStatus_t aclblasCgemmBatched(
     }
 
     auto* h = reinterpret_cast<_aclblas_handle*>(handle);
-    float alphaR = alpha->real;
-    float alphaI = alpha->imag;
-    float betaR = beta->real;
-    float betaI = beta->imag;
+
+    // issue #1810: resolve alpha/beta via host/device probe before dereference
+    aclblasComplex alphaHost{};
+    aclblasComplex betaHost{};
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaBetaHost(h->stream, "aclblasCgemmBatched", alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    float alphaR = alphaHost.real;
+    float alphaI = alphaHost.imag;
+    float betaR = betaHost.real;
+    float betaI = betaHost.imag;
 
     // Kernel dispatch allocates via std::vector/aclrt workspace; a
     // std::exception here must not cross the extern "C" boundary

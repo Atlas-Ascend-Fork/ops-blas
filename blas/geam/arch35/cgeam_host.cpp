@@ -260,5 +260,14 @@ extern "C" aclblasStatus_t aclblasCgeam(
         return ACLBLAS_STATUS_SUCCESS;
     }
 
-    return LaunchCgeamKernel(handle, transa, transb, m, n, alpha, A, lda, beta, B, ldb, C, ldc);
+    // issue #1810: resolve alpha/beta via host/device probe before dereference
+    aclblasComplex alphaHost{};
+    aclblasComplex betaHost{};
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaBetaHost(handle->stream, "aclblasCgeam", alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+
+    return LaunchCgeamKernel(handle, transa, transb, m, n, &alphaHost, A, lda, &betaHost, B, ldb, C, ldc);
 }

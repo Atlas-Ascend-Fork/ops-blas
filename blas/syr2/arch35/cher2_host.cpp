@@ -62,7 +62,17 @@ extern "C" aclblasStatus_t aclblasCher2(
     if (argStatus != ACLBLAS_STATUS_SUCCESS) {
         return argStatus;
     }
-    if (n == 0 || (alpha->real == 0.0f && alpha->imag == 0.0f)) {
+    if (n == 0) {
+        return ACLBLAS_STATUS_SUCCESS;
+    }
+
+    // issue #1810: resolve alpha via host/device probe before dereference
+    aclblasComplex alphaHost{};
+    const aclblasStatus_t scalarStatus = ResolveAlphaHost(handle->stream, "aclblasCher2", alpha, alphaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    if (alphaHost.real == 0.0f && alphaHost.imag == 0.0f) {
         return ACLBLAS_STATUS_SUCCESS;
     }
     const aclblasStatus_t bufferStatus = ValidateCher2Buffers(n, lda, x, y, a);
@@ -81,8 +91,8 @@ extern "C" aclblasStatus_t aclblasCher2(
         static_cast<uint32_t>(lda),
         static_cast<uint32_t>(uplo),
         threads,
-        alpha->real,
-        alpha->imag,
+        alphaHost.real,
+        alphaHost.imag,
         incx,
         incy};
     auto launch = useAiv ? cher2_aiv_kernel_do : cher2_kernel_do;

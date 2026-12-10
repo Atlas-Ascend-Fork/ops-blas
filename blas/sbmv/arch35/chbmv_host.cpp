@@ -128,7 +128,16 @@ aclblasStatus_t aclblasChbmv(
     if (st != ACLBLAS_STATUS_SUCCESS) {
         return st;
     }
-    if (alpha->real == 0.0f && alpha->imag == 0.0f && beta->real == 1.0f && beta->imag == 0.0f) {
+
+    // issue #1810: resolve alpha/beta via host/device probe before dereference
+    aclblasComplex alphaHost{};
+    aclblasComplex betaHost{};
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaBetaHost(handle->stream, "aclblasChbmv", alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    if (alphaHost.real == 0.0f && alphaHost.imag == 0.0f && betaHost.real == 1.0f && betaHost.imag == 0.0f) {
         return ACLBLAS_STATUS_SUCCESS;
     }
 
@@ -141,7 +150,7 @@ aclblasStatus_t aclblasChbmv(
     uint32_t minRowsPerBlock = (incx == 1 && k >= 8) ? 8U : 32U;
     uint32_t useNumBlocks = std::min(CeilDiv<uint32_t>(static_cast<uint32_t>(n), minRowsPerBlock), aivCoreNum);
 
-    ChbmvTilingData tiling = CalChbmvTilingData(useNumBlocks, n, k, lda, uplo, *alpha, *beta, incx, incy);
+    ChbmvTilingData tiling = CalChbmvTilingData(useNumBlocks, n, k, lda, uplo, alphaHost, betaHost, incx, incy);
 
     const aclError launchErr = chbmv_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)),

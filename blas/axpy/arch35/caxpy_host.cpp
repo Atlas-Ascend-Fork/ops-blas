@@ -99,5 +99,12 @@ extern "C" aclblasStatus_t aclblasCaxpy(
     if (status != ACLBLAS_STATUS_SUCCESS) {
         return status;
     }
-    return LaunchCaxpyKernel(handle, n, alpha, x, incx, y, incy);
+
+    // issue #1810: resolve alpha via host/device probe before dereference
+    aclblasComplex alphaHost{};
+    const aclblasStatus_t scalarStatus = ResolveAlphaHost(handle->stream, "aclblasCaxpy", alpha, alphaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    return LaunchCaxpyKernel(handle, n, &alphaHost, x, incx, y, incy);
 }

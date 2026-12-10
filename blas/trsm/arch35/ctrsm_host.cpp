@@ -81,7 +81,7 @@ CtrsmTilingData CalcCtrsmTiling(
 
 aclblasStatus_t ValidateCtrsmParams(
     aclblasSideMode_t side, aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag, int m, int n,
-    const aclblasComplex* alpha, const aclblasComplex* A, int lda, const aclblasComplex* B, int ldb)
+    const aclblasComplex* alpha, int lda, const aclblasComplex* B, int ldb)
 {
     CHECK_RET(side == ACLBLAS_SIDE_LEFT || side == ACLBLAS_SIDE_RIGHT,
               OP_LOGE("aclblasCtrsm", "invalid side=%d", static_cast<int>(side));
@@ -116,14 +116,6 @@ aclblasStatus_t ValidateCtrsmParams(
         OP_LOGE("aclblasCtrsm", "B storage size overflow: ldb=%d, n=%d", ldb, n);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    if (!IsZero(*alpha)) {
-        CHECK_RET(A != nullptr, OP_LOGE("aclblasCtrsm", "A must not be nullptr when alpha is nonzero");
-                  return ACLBLAS_STATUS_INVALID_VALUE);
-        if (static_cast<uint64_t>(lda) * static_cast<uint64_t>(k) > maxElements) {
-            OP_LOGE("aclblasCtrsm", "A storage size overflow: lda=%d, order=%d", lda, k);
-            return ACLBLAS_STATUS_INVALID_VALUE;
-        }
-    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -141,6 +133,40 @@ bool AddWorkspaceMatrix(uint64_t rows, uint64_t cols, size_t& bytes, size_t& tot
     }
     total += bytes;
     return true;
+}
+
+// issue #1810: A 指针与 A 越界校验依赖 alpha 值，放到标量探测解析之后执行
+static aclblasStatus_t ValidateCtrsmAlphaDependent(
+    aclblasSideMode_t side, int m, int n, int lda, const aclblasComplex& alpha, const aclblasComplex* A)
+{
+    if (IsZero(alpha)) {
+        return ACLBLAS_STATUS_SUCCESS;
+    }
+    CHECK_RET(A != nullptr, OP_LOGE("aclblasCtrsm", "A must not be nullptr when alpha is nonzero");
+              return ACLBLAS_STATUS_INVALID_VALUE);
+    const int order = side == ACLBLAS_SIDE_LEFT ? m : n;
+    constexpr uint64_t maxElements = std::numeric_limits<size_t>::max() / sizeof(aclblasComplex);
+    if (static_cast<uint64_t>(lda) * static_cast<uint64_t>(order) > maxElements) {
+        OP_LOGE("aclblasCtrsm", "A storage size overflow: lda=%d, order=%d", lda, order);
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+// issue #1810: alpha == 0 时 B = 0 的零填充路径（原入口内联块收敛）
+static aclblasStatus_t LaunchCtrsmZeroFill(
+    _aclblas_handle* h, int m, int n, int ldb, aclblasComplex* B, uint32_t aivCoreNum)
+{
+    const uint64_t totalElements = static_cast<uint64_t>(m) * static_cast<uint64_t>(n);
+    uint64_t requestedBlocks = (totalElements + CTRSM_ZERO_ELEMS_PER_BLOCK - 1) / CTRSM_ZERO_ELEMS_PER_BLOCK;
+    uint32_t numBlocks = static_cast<uint32_t>(std::min<uint64_t>(aivCoreNum, requestedBlocks));
+    if (numBlocks == 0) {
+        numBlocks = 1;
+    }
+    ctrsm_zero_kernel_do(
+        reinterpret_cast<uint8_t*>(B), static_cast<uint32_t>(m), static_cast<uint32_t>(n), static_cast<int32_t>(ldb),
+        numBlocks, h->stream);
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 size_t CtrsmCubeTilingCacheIndex(uint32_t m, uint32_t n, uint32_t k, uint32_t coreCount)
@@ -292,7 +318,7 @@ aclblasStatus_t aclblasCtrsm(
     auto* h = handle;
     CHECK_RET(h != nullptr, OP_LOGE("aclblasCtrsm", "handle is nullptr"); return ACLBLAS_STATUS_HANDLE_IS_NULLPTR);
 
-    aclblasStatus_t status = ValidateCtrsmParams(side, uplo, trans, diag, m, n, alpha, A, lda, B, ldb);
+    aclblasStatus_t status = ValidateCtrsmParams(side, uplo, trans, diag, m, n, alpha, lda, B, ldb);
     if (status != ACLBLAS_STATUS_SUCCESS) {
         return status;
     }
@@ -300,29 +326,31 @@ aclblasStatus_t aclblasCtrsm(
         return ACLBLAS_STATUS_SUCCESS;
     }
 
+    // issue #1810: resolve alpha via host/device probe before dereference
+    aclblasComplex alphaHost{};
+    const aclblasStatus_t scalarStatus = ResolveAlphaHost(h->stream, "aclblasCtrsm", alpha, alphaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    const aclblasStatus_t alphaCheckStatus = ValidateCtrsmAlphaDependent(side, m, n, lda, alphaHost, A);
+    if (alphaCheckStatus != ACLBLAS_STATUS_SUCCESS) {
+        return alphaCheckStatus;
+    }
+
     const uint32_t aivCoreNum = GetAivCoreCount();
     CHECK_RET(aivCoreNum > 0, OP_LOGE("aclblasCtrsm", "GetAivCoreCount failed"); return ACLBLAS_STATUS_INTERNAL_ERROR);
 
-    if (IsZero(*alpha)) {
-        const uint64_t totalElements = static_cast<uint64_t>(m) * static_cast<uint64_t>(n);
-        uint64_t requestedBlocks = (totalElements + CTRSM_ZERO_ELEMS_PER_BLOCK - 1) / CTRSM_ZERO_ELEMS_PER_BLOCK;
-        uint32_t numBlocks = static_cast<uint32_t>(std::min<uint64_t>(aivCoreNum, requestedBlocks));
-        if (numBlocks == 0) {
-            numBlocks = 1;
-        }
-        ctrsm_zero_kernel_do(
-            reinterpret_cast<uint8_t*>(B), static_cast<uint32_t>(m), static_cast<uint32_t>(n),
-            static_cast<int32_t>(ldb), numBlocks, h->stream);
-        return ACLBLAS_STATUS_SUCCESS;
+    if (IsZero(alphaHost)) {
+        return LaunchCtrsmZeroFill(h, m, n, ldb, B, aivCoreNum);
     }
 
     const int order = side == ACLBLAS_SIDE_LEFT ? m : n;
     const int rhsCount = side == ACLBLAS_SIDE_LEFT ? n : m;
     if (order >= CTRSM_BLOCK_MIN_ORDER && rhsCount >= CTRSM_BLOCK_MIN_RHS) {
-        return CtrsmBlockedPath(h, side, uplo, trans, diag, m, n, *alpha, A, lda, B, ldb, aivCoreNum);
+        return CtrsmBlockedPath(h, side, uplo, trans, diag, m, n, alphaHost, A, lda, B, ldb, aivCoreNum);
     }
 
-    CtrsmTilingData tiling = CalcCtrsmTiling(side, uplo, trans, diag, m, n, lda, ldb, *alpha, aivCoreNum);
+    CtrsmTilingData tiling = CalcCtrsmTiling(side, uplo, trans, diag, m, n, lda, ldb, alphaHost, aivCoreNum);
     uint32_t numBlocks = std::min(aivCoreNum, tiling.systemCount);
     if (numBlocks == 0) {
         numBlocks = 1;

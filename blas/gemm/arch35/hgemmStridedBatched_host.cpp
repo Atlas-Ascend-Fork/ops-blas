@@ -305,8 +305,15 @@ struct HgemmRequest {
             return status;
         if (m == 0 || n == 0 || batchCount == 0)
             return ACLBLAS_STATUS_SUCCESS;
-        av = blas_common::HalfToFloat(*alpha);
-        bv = blas_common::HalfToFloat(*beta);
+        // issue #1810: resolve alpha/beta via host/device probe before dereference
+        aclblasHalf alphaHost{};
+        aclblasHalf betaHost{};
+        const aclblasStatus_t scalarStatus =
+            ResolveAlphaBetaHost(handle->stream, OP_NAME, alpha, beta, alphaHost, betaHost);
+        if (scalarStatus != ACLBLAS_STATUS_SUCCESS)
+            return scalarStatus;
+        av = blas_common::HalfToFloat(alphaHost);
+        bv = blas_common::HalfToFloat(betaHost);
         status = ValidateBuffers();
         if (status != ACLBLAS_STATUS_SUCCESS || C == nullptr)
             return status;

@@ -264,8 +264,17 @@ aclblasStatus_t aclblasCsyrkx(
     if (n == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
-    const std::complex<float> av(alpha->real, alpha->imag);
-    const std::complex<float> bv(beta->real, beta->imag);
+
+    // issue #1810: resolve alpha/beta via host/device probe before dereference
+    aclblasComplex alphaHost{};
+    aclblasComplex betaHost{};
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaBetaHost(handle->stream, "aclblasCsyrkx", alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+    const std::complex<float> av(alphaHost.real, alphaHost.imag);
+    const std::complex<float> bv(betaHost.real, betaHost.imag);
     const bool scaleOnly = k == 0 || av == std::complex<float>(0.0f, 0.0f);
     if (c == nullptr || (!scaleOnly && (a == nullptr || b == nullptr))) {
         OP_LOGE("aclblasCsyrkx", "C and referenced A/B matrices must not be nullptr");

@@ -170,13 +170,20 @@ aclblasStatus_t aclblasSaxpy(aclblasHandle_t handle, int n, const float* alpha, 
         return validRet;
     }
 
+    // issue #1810: resolve alpha via host/device probe before dereference
+    float alphaHost = 0.0f;
+    const aclblasStatus_t scalarStatus = ResolveAlphaHost(handle->stream, "aclblasSaxpy", alpha, alphaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+
     // BLAS Level 1 quick return: alpha == 0 must not read x or touch y,
     // otherwise NaN/Inf in x would pollute y via 0*NaN/0*Inf (matches cblas_saxpy)
-    if (*alpha == 0.0f) {
+    if (alphaHost == 0.0f) {
         return ACLBLAS_STATUS_SUCCESS;
     }
 
-    OP_LOGI("aclblasSaxpy", "n=%d, incx=%d, incy=%d, alpha=%.6f", n, incx, incy, static_cast<double>(*alpha));
+    OP_LOGI("aclblasSaxpy", "n=%d, incx=%d, incy=%d, alpha=%.6f", n, incx, incy, static_cast<double>(alphaHost));
 
-    return LaunchSaxpyKernel(handle, n, incx, incy, alpha, x, y);
+    return LaunchSaxpyKernel(handle, n, incx, incy, &alphaHost, x, y);
 }
