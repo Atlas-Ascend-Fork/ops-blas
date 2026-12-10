@@ -8,13 +8,16 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
 #include "verify.h"
 #include "blas_test.h"
 #include "csv_loader.h"
+#include "device.h"
 #include "fill.h"
 #include "gemm_batched_ex_param.h"
 #include "gemm_batched_ex_golden.h"
@@ -211,6 +214,111 @@ TEST_F(GemmBatchedExArch35Test, NullHandle)
         &beta, nullptr, ACL_FLOAT16, 8, 4,
         ACLBLAS_COMPUTE_32F);
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_HANDLE_IS_NULLPTR));
+}
+
+namespace {
+constexpr int BETA_ZERO_M = 16;
+constexpr int BETA_ZERO_N = 2;
+constexpr int BETA_ZERO_K = 16;
+constexpr int BETA_ZERO_LDC = 32;
+constexpr int BETA_ZERO_BATCH_COUNT = 2;
+constexpr size_t BETA_ZERO_GUARD = 16;
+constexpr size_t BETA_ZERO_C_COUNT = BETA_ZERO_LDC * BETA_ZERO_N + 2 * BETA_ZERO_GUARD;
+constexpr uint16_t BETA_ZERO_SENTINEL = 0x3555;
+constexpr uint16_t BETA_ZERO_FP16_NAN = 0x7e00;
+
+void InitBetaZeroC(std::vector<uint16_t>& actual, std::vector<float>& golden)
+{
+    actual.assign(BETA_ZERO_C_COUNT, BETA_ZERO_SENTINEL);
+    golden.assign(BETA_ZERO_C_COUNT, blas_common::HalfToFloat(BETA_ZERO_SENTINEL));
+    for (int col = 0; col < BETA_ZERO_N; ++col) {
+        for (int row = 0; row < BETA_ZERO_M; ++row) {
+            const size_t index = BETA_ZERO_GUARD + col * BETA_ZERO_LDC + row;
+            actual[index] = 0x8000; // FP16 -0.0
+            golden[index] = -0.0f;
+        }
+    }
+    const size_t nanIndex = BETA_ZERO_GUARD + BETA_ZERO_LDC + BETA_ZERO_M - 1;
+    actual[nanIndex] = BETA_ZERO_FP16_NAN;
+    golden[nanIndex] = blas_common::HalfToFloat(BETA_ZERO_FP16_NAN);
+}
+
+void ExpectBetaZeroC(const std::vector<uint16_t>& actual, const std::vector<float>& golden)
+{
+    for (size_t index = 0; index < BETA_ZERO_C_COUNT; ++index) {
+        SCOPED_TRACE(::testing::Message() << "index=" << index);
+        const bool logical = index >= BETA_ZERO_GUARD && index < BETA_ZERO_GUARD + BETA_ZERO_LDC * BETA_ZERO_N &&
+                             (index - BETA_ZERO_GUARD) % BETA_ZERO_LDC < BETA_ZERO_M;
+        if (logical) {
+            EXPECT_EQ(blas_common::BitCast<uint32_t>(golden[index]), 0U);
+            EXPECT_EQ(actual[index], 0U); // FP16 +0.0, not merely numerically equal
+        } else {
+            EXPECT_EQ(actual[index], BETA_ZERO_SENTINEL) << "C guard or padding changed";
+        }
+    }
+}
+aclblasStatus_t RunBetaZeroGolden(aclblasHandle_t handle, float alpha, int reduction, void* const* goldenC)
+{
+    const float beta = 0.0f;
+    const std::vector<float> goldenAB(BETA_ZERO_M * BETA_ZERO_K, 0.0f);
+    const void* goldenA[] = {goldenAB.data(), goldenAB.data()};
+    const void* goldenB[] = {goldenAB.data(), goldenAB.data()};
+    return aclblasGemmBatchedEx_cpu(
+        handle, ACLBLAS_OP_N, ACLBLAS_OP_N, BETA_ZERO_M, BETA_ZERO_N, reduction,
+        &alpha, goldenA, ACL_FLOAT16, BETA_ZERO_M, goldenB, ACL_FLOAT16, BETA_ZERO_K,
+        &beta, goldenC, ACL_FLOAT16, BETA_ZERO_LDC, BETA_ZERO_BATCH_COUNT, ACLBLAS_COMPUTE_32F);
+}
+
+} // namespace
+
+TEST_F(GemmBatchedExArch35Test, BetaZeroClearsNegativeZero)
+{
+    const std::vector<uint16_t> ab(BETA_ZERO_M * BETA_ZERO_K, 0);
+    DeviceBuffer aDevice(ab.size() * sizeof(uint16_t));
+    DeviceBuffer bDevice(ab.size() * sizeof(uint16_t));
+    aDevice.copyFromHost(ab.data(), aDevice.size());
+    bDevice.copyFromHost(ab.data(), bDevice.size());
+    const void* aPtrs[] = {aDevice.ptr(), aDevice.ptr()};
+    const void* bPtrs[] = {bDevice.ptr(), bDevice.ptr()};
+    DeviceBuffer aArray(sizeof(aPtrs));
+    DeviceBuffer bArray(sizeof(bPtrs));
+    aArray.copyFromHost(aPtrs, sizeof(aPtrs));
+    bArray.copyFromHost(bPtrs, sizeof(bPtrs));
+    std::array<DeviceBuffer, BETA_ZERO_BATCH_COUNT> cDevice = {
+        DeviceBuffer(BETA_ZERO_C_COUNT * sizeof(uint16_t)), DeviceBuffer(BETA_ZERO_C_COUNT * sizeof(uint16_t))};
+    void* cPtrs[] = {cDevice[0].bytePtr() + BETA_ZERO_GUARD * sizeof(uint16_t),
+                     cDevice[1].bytePtr() + BETA_ZERO_GUARD * sizeof(uint16_t)};
+    DeviceBuffer cArray(sizeof(cPtrs));
+    cArray.copyFromHost(cPtrs, sizeof(cPtrs));
+
+    // Both beta-only entry paths must clear -0.0 and NaN without reading C.
+    for (bool zeroK : {false, true}) {
+        SCOPED_TRACE(zeroK ? "k=0" : "alpha=0");
+        const float alpha = zeroK ? 1.0f : 0.0f;
+        const float beta = 0.0f;
+        const int reduction = zeroK ? 0 : BETA_ZERO_K;
+        std::array<std::vector<uint16_t>, BETA_ZERO_BATCH_COUNT> actual;
+        std::array<std::vector<float>, BETA_ZERO_BATCH_COUNT> golden;
+        void* goldenC[BETA_ZERO_BATCH_COUNT];
+        for (int batch = 0; batch < BETA_ZERO_BATCH_COUNT; ++batch) {
+            InitBetaZeroC(actual[batch], golden[batch]);
+            cDevice[batch].copyFromHost(actual[batch].data(), cDevice[batch].size());
+            goldenC[batch] = golden[batch].data() + BETA_ZERO_GUARD;
+        }
+        ASSERT_EQ(RunBetaZeroGolden(handle_, alpha, reduction, goldenC), ACLBLAS_STATUS_SUCCESS);
+        ASSERT_EQ(aclblasGemmBatchedEx(
+            handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, BETA_ZERO_M, BETA_ZERO_N, reduction,
+            &alpha, static_cast<const void* const*>(aArray.ptr()), ACL_FLOAT16, BETA_ZERO_M,
+            static_cast<const void* const*>(bArray.ptr()), ACL_FLOAT16, BETA_ZERO_K,
+            &beta, static_cast<void* const*>(cArray.ptr()), ACL_FLOAT16, BETA_ZERO_LDC,
+            BETA_ZERO_BATCH_COUNT, ACLBLAS_COMPUTE_32F, ACLBLAS_GEMM_DEFAULT), ACLBLAS_STATUS_SUCCESS);
+        ASSERT_EQ(aclrtSynchronizeStream(stream_), ACL_SUCCESS);
+        for (int batch = 0; batch < BETA_ZERO_BATCH_COUNT; ++batch) {
+            cDevice[batch].copyToHost(actual[batch].data(), cDevice[batch].size());
+            SCOPED_TRACE(::testing::Message() << "batch=" << batch);
+            ExpectBetaZeroC(actual[batch], golden[batch]);
+        }
+    }
 }
 
 INSTANTIATE_TEST_SUITE_P(

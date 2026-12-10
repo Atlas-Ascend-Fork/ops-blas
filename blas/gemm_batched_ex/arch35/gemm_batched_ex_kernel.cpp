@@ -872,6 +872,25 @@ private:
     {
         uint64_t offset = static_cast<uint64_t>(col) * ldc_ + rowOffset;
 
+        // beta == 0 writes +0 without reading stale C, including NaN and -0.0.
+        if (!hasBeta_) {
+            LocalTensor<C_TYPE> zeroTile = outQue_.AllocTensor<C_TYPE>();
+            if constexpr (IS_FP32) {
+                Duplicate(zeroTile, 0.0f, count);
+            } else {
+                LocalTensor<float> fp32Tile = calcQue_.AllocTensor<float>();
+                Duplicate(fp32Tile, 0.0f, count);
+                Cast(zeroTile, fp32Tile, OUTPUT_ROUND, count);
+                PipeBarrier<PIPE_ALL>();
+                calcQue_.FreeTensor(fp32Tile);
+            }
+            outQue_.EnQue(zeroTile);
+            LocalTensor<C_TYPE> zeroReady = outQue_.DeQue<C_TYPE>();
+            DataCopy(cGlobal_[offset], zeroReady, count);
+            outQue_.FreeTensor(zeroReady);
+            return;
+        }
+
         // Read C tile
         LocalTensor<C_TYPE> inTile = inQue_.AllocTensor<C_TYPE>();
         DataCopy(inTile, cGlobal_[offset], count);

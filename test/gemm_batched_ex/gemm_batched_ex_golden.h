@@ -73,6 +73,22 @@ inline double ComputeBatchedDotProduct(
     return static_cast<double>(sum);
 }
 
+inline float QuantizeBatchedOutput(float value, aclDataType Ctype)
+{
+    switch (Ctype) {
+        case ACL_FLOAT16:
+            value = blas_common::HalfToFloat(blas_common::FloatToHalf(value)); break;
+        case ACL_BF16:
+            value = blas_common::Bf16ToFloat(blas_common::FloatToBf16(value)); break;
+        case ACL_FLOAT8_E4M3FN:
+            value = fp8E4m3ToFloat(floatToFp8E4m3(value)); break;
+        case ACL_FLOAT8_E5M2:
+            value = fp8E5m2ToFloat(floatToFp8E5m2(value)); break;
+        default: break;
+    }
+    return value;
+}
+
 // Apply alpha/beta and quantize output through Ctype
 inline float ApplyBatchedAlphaBetaAndQuantize(
     double sum, float cOrig, float alphaVal, float betaVal,
@@ -97,18 +113,7 @@ inline float ApplyBatchedAlphaBetaAndQuantize(
     if (isFp8 && !std::isfinite(resFloat)) {
         resFloat = NAN;
     }
-    switch (Ctype) {
-        case ACL_FLOAT16:
-            resFloat = blas_common::HalfToFloat(blas_common::FloatToHalf(resFloat)); break;
-        case ACL_BF16:
-            resFloat = blas_common::Bf16ToFloat(blas_common::FloatToBf16(resFloat)); break;
-        case ACL_FLOAT8_E4M3FN:
-            resFloat = fp8E4m3ToFloat(floatToFp8E4m3(resFloat)); break;
-        case ACL_FLOAT8_E5M2:
-            resFloat = fp8E5m2ToFloat(floatToFp8E5m2(resFloat)); break;
-        default: break;
-    }
-    return resFloat;
+    return QuantizeBatchedOutput(resFloat, Ctype);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -149,6 +154,17 @@ inline aclblasStatus_t aclblasGemmBatchedEx_cpu(
         const float* bData = static_cast<const float*>(Barray[batch]);
         float* cData = static_cast<float*>(Carray[batch]);
         if (cData == nullptr) continue;
+
+        if (alphaVal == 0.0f || k == 0) {
+            if (betaVal == 1.0f) continue;
+            for (int j = 0; j < n; j++) {
+                for (int i = 0; i < m; i++) {
+                    const size_t index = static_cast<size_t>(j) * ldc + i;
+                    cData[index] = betaVal == 0.0f ? 0.0f : QuantizeBatchedOutput(betaVal * cData[index], Ctype);
+                }
+            }
+            continue;
+        }
 
         for (int j = 0; j < n; j++) {
             for (int i = 0; i < m; i++) {
