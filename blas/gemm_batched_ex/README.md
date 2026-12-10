@@ -96,6 +96,7 @@ aclblasStatus_t aclblasGemmBatchedEx(aclblasHandle_t handle, aclblasOperation_t 
 | 5 | ACL_FLOAT8_E5M2 | ACL_FLOAT8_E5M2 | ACL_FLOAT16 | ACLBLAS_COMPUTE_32F | float (FP32) | FP8 E5M2 输入，FP16 输出 |
 | 6 | ACL_FLOAT8_E4M3FN | ACL_FLOAT8_E5M2 | ACL_FLOAT16 | ACLBLAS_COMPUTE_32F | float (FP32) | FP8 混合输入 (E4M3×E5M2) |
 | 7 | ACL_FLOAT8_E5M2 | ACL_FLOAT8_E4M3FN | ACL_FLOAT16 | ACLBLAS_COMPUTE_32F | float (FP32) | FP8 混合输入 (E5M2×E4M3) |
+| 8 | ACL_FLOAT | ACL_FLOAT | ACL_FLOAT | ACLBLAS_COMPUTE_32F | float (FP32) | FP32 输入、累加和输出（Ascend 950） |
 
 #### 调用示例
 

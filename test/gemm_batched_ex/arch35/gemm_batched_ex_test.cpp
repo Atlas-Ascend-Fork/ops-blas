@@ -175,6 +175,32 @@ inline void RunAndVerifyBatched(
 class GemmBatchedExArch35Test : public BlasTest<GemmBatchedExParam> { };
 
 // ── TEST_F: null handle ──
+TEST_F(GemmBatchedExArch35Test, Fp32FixturePreservesPrecision)
+{
+    const std::vector<float> values = {1.0001f, -0.33333334f};
+    ASSERT_NE(values[0], blas_common::HalfToFloat(blas_common::FloatToHalf(values[0])));
+    for (const auto& token : {"FP32", "ACL_FLOAT"}) {
+        const GemmBatchedExParam p(csv_map{{"Atype", token}, {"Btype", token}, {"Ctype", token}});
+        ASSERT_EQ(p.Atype, ACL_FLOAT);
+        ASSERT_EQ(p.Btype, ACL_FLOAT);
+        ASSERT_EQ(p.Ctype, ACL_FLOAT);
+        const auto raw = QuantizeMatrix(values, p.aFill, p.Atype, false);
+        ASSERT_EQ(raw.size(), values.size() * sizeof(float));
+        EXPECT_EQ(dequantizeFromBytes(raw, p.Ctype, values.size()), values);
+        EXPECT_EQ(PrepareGoldenData(values, p.Atype, false), values);
+        const auto sizes =
+            ComputeBatchedBufferSizes(ACLBLAS_OP_N, ACLBLAS_OP_N, 2, 1, 1, 2, 1, 2, p.Atype, p.Btype, p.Ctype);
+        EXPECT_EQ(sizes.aBytes, values.size() * sizeof(float));
+        EXPECT_EQ(sizes.bBytes, sizeof(float));
+        EXPECT_EQ(sizes.cBytes, values.size() * sizeof(float));
+        const float one = 1.0f;
+        for (int i = 0; i < 2; ++i) {
+            const double sum = ComputeBatchedDotProduct(values.data(), &one, i, 0, 1, 2, 1, ACLBLAS_OP_N, ACLBLAS_OP_N);
+            EXPECT_EQ(ApplyBatchedAlphaBetaAndQuantize(sum, 0.0f, one, 0.0f, p.Atype, p.Btype, p.Ctype), values[i]);
+        }
+    }
+}
+
 TEST_F(GemmBatchedExArch35Test, NullHandle)
 {
     float alpha = 1.0f, beta = 0.0f;

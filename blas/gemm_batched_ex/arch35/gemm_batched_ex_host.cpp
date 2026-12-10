@@ -14,11 +14,12 @@
  *
  * C[i] = alpha * op(A[i]) * op(B[i]) + beta * C[i]
  *
- * Supported dtype combinations (7 total):
+ * Supported dtype combinations (8 total):
  * 1. FP16 pure: COMPUTE_16F + FP16/FP16/FP16 (alpha/beta as float, see README #1155)
  * 2. FP16 mixed: COMPUTE_32F + FP16/FP16/FP16
  * 3. BF16: COMPUTE_32F + BF16/BF16/BF16
- * 4-7. FP8: COMPUTE_32F + FP8(E4M3/E5M2) input + FP16 output
+ * 4. FP32: COMPUTE_32F + FP32/FP32/FP32
+ * 5-8. FP8: COMPUTE_32F + FP8(E4M3/E5M2) input + FP16 output
  */
 
 #include <algorithm>
@@ -102,6 +103,7 @@ struct GemmBatchedDtypeCombo {
 };
 
 constexpr GemmBatchedDtypeCombo SUPPORTED_DTYPE_COMBOS[] = {
+    {ACL_FLOAT, ACL_FLOAT, ACL_FLOAT, ACLBLAS_COMPUTE_32F},
     {ACL_FLOAT16, ACL_FLOAT16, ACL_FLOAT16, ACLBLAS_COMPUTE_16F},
     {ACL_FLOAT16, ACL_FLOAT16, ACL_FLOAT16, ACLBLAS_COMPUTE_32F},
     {ACL_BF16, ACL_BF16, ACL_BF16, ACLBLAS_COMPUTE_32F},
@@ -559,6 +561,14 @@ aclblasStatus_t aclblasGemmBatchedEx(
     if (st != ACLBLAS_STATUS_SUCCESS) {
         OP_LOGE("aclblasGemmBatchedEx", "parameter validation failed, status=%d", static_cast<int>(st));
         return st;
+    }
+    // The typed backend consumes the same device pointer tables and preserves
+    // FP32 accumulation, scaling and quick-return behavior.
+    if (aType == ACL_FLOAT && bType == ACL_FLOAT && cType == ACL_FLOAT) {
+        return aclblasSgemmBatched(
+            handle, transa, transb, m, n, k, static_cast<const float*>(alpha),
+            reinterpret_cast<const float* const*>(aarray), lda, reinterpret_cast<const float* const*>(barray), ldb,
+            static_cast<const float*>(beta), reinterpret_cast<float* const*>(carray), ldc, batchCount);
     }
     ReadAlphaBeta(alpha, beta, computeType, &prob.alpha, &prob.beta);
     if (m == 0 || n == 0 || batchCount == 0) {

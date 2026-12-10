@@ -80,7 +80,7 @@ if(DEFINED TEST_NAMES AND NOT "${TEST_NAMES}" STREQUAL "")
     # host 代码复用 gemm_batched 同族 kernel（gemm_batched_kernel.cpp 中的发射函数）的算子：
     # 单算子构建（--ops）时保留该目录下的 kernel 源文件，保证测试可执行文件链接通过。
     # 新增算子复用 gemm_batched_* kernel 时须同步登记到本表。
-    set(_GEMM_BATCHED_FAMILY_OPS "hgemmBatched")
+    set(_GEMM_BATCHED_FAMILY_OPS "hgemmBatched;gemm_batched_ex")
     set(_KEEP_GEMM_BATCHED_KERNEL FALSE)
     foreach(_t ${TEST_NAMES})
         if(_t IN_LIST _GEMM_KERNEL_DEP_OPS)
