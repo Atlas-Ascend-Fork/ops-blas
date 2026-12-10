@@ -140,8 +140,8 @@ public:
         absIncx = (incx >= 0) ? static_cast<uint32_t>(incx) : static_cast<uint32_t>(-incx);
 
         apGM.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(ap), static_cast<uint64_t>(n) * (n + 1ULL) / 2ULL);
-        uint32_t xLen = (n == 0U) ? 1U : (((n - 1U) * absIncx) + 1U);
-        xGM.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(x), static_cast<uint64_t>(xLen));
+        const uint64_t xLen = (n == 0U) ? 1ULL : (static_cast<uint64_t>(n - 1U) * absIncx + 1ULL);
+        xGM.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(x), xLen);
 
         // n <= ACLBLAS_STPSV_MAX_N is enforced by the host, so the whole solution vector
         // always fits in UB. The extra block of slack absorbs the DataCopyPad tail writes.
@@ -191,10 +191,10 @@ private:
         return static_cast<uint64_t>(k) * (k + 1ULL) / 2ULL;
     }
 
-    // Physical offset of logical element i of x (handles negative incx like Netlib stpsv).
-    __aicore__ inline uint32_t XPhys(uint32_t i) const
+    __aicore__ inline uint64_t XPhys(uint32_t i) const
     {
-        return (incx >= 0) ? (i * absIncx) : ((n - 1U - i) * absIncx);
+        const uint64_t idx = (incx >= 0) ? static_cast<uint64_t>(i) : static_cast<uint64_t>(n - 1U - i);
+        return idx * absIncx;
     }
 
     __aicore__ inline float DiagInv(uint32_t k) const
