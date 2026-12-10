@@ -33,13 +33,21 @@ def checked(command):
     return result.stdout + result.stderr
 
 
+def positive_jobs(value):
+    jobs = int(value)
+    if jobs < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return jobs
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, required=True, help=SOURCE_URL)
     parser.add_argument("--output", type=Path, default=Path("third_party/reference-blas"))
     parser.add_argument("--cc", default="gcc")
     parser.add_argument("--fc", default="flang-new-18")
-    parser.add_argument("--jobs", type=int, default=8)
+    # argparse applies the type converter to string defaults.
+    parser.add_argument("--jobs", type=positive_jobs, default="8")
     return parser.parse_args()
 
 
@@ -51,14 +59,16 @@ def executable_path(name):
 
 
 def prepare_toolchain(args):
+    if args.jobs < 1:
+        raise RuntimeError("A positive --jobs value is required")
     cc = executable_path(args.cc)
     fc = executable_path(args.fc)
     cc_version = checked([cc, "-dumpfullversion"]).strip()
     fc_version = checked([fc, "--version"])
     if cc_version != "9.4.0" or not re.search(r"flang(?:-new)? version 18\.1\.8\b", fc_version):
         raise RuntimeError("The reference profile requires GCC 9.4.0 and LLVM Flang 18.1.8")
-    if platform.system() != "Linux" or args.jobs < 1:
-        raise RuntimeError("A Linux host and a positive --jobs value are required")
+    if platform.system() != "Linux":
+        raise RuntimeError("A Linux host is required")
     return {"cc": cc, "fc": fc, "fc_version": fc_version, "ar": executable_path("ar")}
 
 
