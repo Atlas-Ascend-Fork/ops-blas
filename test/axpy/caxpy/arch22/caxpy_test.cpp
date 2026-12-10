@@ -80,7 +80,10 @@ struct QueuedCaxpyBuffers {
     void* y = nullptr;
     ~QueuedCaxpyBuffers()
     {
-        aclrtSynchronizeStream(stream);
+        const aclError syncRet = aclrtSynchronizeStream(stream);
+        if (syncRet != ACL_SUCCESS) {
+            std::cerr << "FAILED: aclrtSynchronizeStream in ~QueuedCaxpyBuffers ERROR " << syncRet << std::endl;
+        }
         CaxpyFreeAll(x, y);
     }
 };
