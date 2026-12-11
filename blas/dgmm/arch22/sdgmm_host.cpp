@@ -59,16 +59,11 @@ aclblasStatus_t ValidateSdgmmBodyParams(
         OP_LOGE(OP_TAG, "in-place execution (A==C) requires lda==ldc, got lda=%d ldc=%d", lda, ldc);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    const int64_t aSpan = static_cast<int64_t>(lda) * static_cast<int64_t>(n);
-    const int64_t cSpan = static_cast<int64_t>(ldc) * static_cast<int64_t>(n);
-    const int64_t xLen = (mode == ACLBLAS_SIDE_LEFT) ? static_cast<int64_t>(m) : static_cast<int64_t>(n);
-    const int64_t absIncx = (incx >= 0) ? static_cast<int64_t>(incx) : -static_cast<int64_t>(incx);
-    const int64_t xSpan = (xLen - 1) * absIncx + 1;
-    if (aSpan > static_cast<int64_t>(UINT32_MAX) || cSpan > static_cast<int64_t>(UINT32_MAX) ||
-        xSpan > static_cast<int64_t>(UINT32_MAX)) {
-        OP_LOGE(OP_TAG, "matrix or vector span exceeds uint32 addressable index domain");
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
+    // issue #1832: the shared sdgmm_kernel_common.h kernel computes every GM offset in uint64
+    // (CalcXIndex/aOff/cOff), and CalcBatchCols keeps the batch DMA stride domain inside uint32
+    // by collapsing batch=1, so the former uint32 span rejection here only split the cross-arch
+    // contract: arch35 accepted the same inputs. Spans beyond uint32 elements are now accepted
+    // on both architectures; the README documents this boundary.
     return ACLBLAS_STATUS_SUCCESS;
 }
 

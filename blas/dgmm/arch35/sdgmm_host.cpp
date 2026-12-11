@@ -166,7 +166,7 @@ static aclblasStatus_t LaunchSdgmmKernel(
 
     // issue #1222: launch 状态不得丢弃，发射失败必须显式上报，避免静默假成功
     const aclError launchErr = sdgmm_kernel_do(
-        reinterpret_cast<const GM_ADDR>(x), reinterpret_cast<const GM_ADDR>(A), reinterpret_cast<GM_ADDR>(C), tiling,
+        reinterpret_cast<const uint8_t*>(x), reinterpret_cast<const uint8_t*>(A), reinterpret_cast<uint8_t*>(C), tiling,
         numBlocks, stream);
     if (launchErr != ACL_SUCCESS) {
         OP_LOGE("aclblasSdgmm", "sdgmm_kernel_do launch failed: %d", static_cast<int>(launchErr));

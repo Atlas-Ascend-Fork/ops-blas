@@ -21,10 +21,6 @@
 #include "acl/acl.h"
 #include "sdgmm_tiling_data.h"
 
-#ifndef GM_ADDR
-#define GM_ADDR uint8_t*
-#endif
-
 /*!
  * \brief Kernel launcher: asynchronously launches the kernel.
  *
@@ -33,6 +29,12 @@
  * x pointer without pre-offsetting. Tiling is passed by value through the
  * <<<>>> launch (small H2D copy). The launch is asynchronous: the caller
  * must not call aclrtSynchronizeStream.
+ *
+ * Explicit uint8_t* types instead of the GM_ADDR macro: the toolchain
+ * unconditionally redefines GM_ADDR as "__gm__ uint8_t*" in kernel TUs
+ * (kernel_utils_macros.h), so a macro-typed signature mangles differently
+ * in the host TU and the kernel TU and the 950 test link fails
+ * (cdgmm_kernel.h carries the same explicit-type precedent).
  *
  * \param x         GM address of vector x (original pointer, not pre-offset)
  * \param A         GM address of matrix A (column-major, lda x n)
@@ -43,4 +45,4 @@
  * \return ACL_SUCCESS on successful launch, otherwise the thread-level ACL error
  */
 aclError sdgmm_kernel_do(
-    const GM_ADDR x, const GM_ADDR A, GM_ADDR C, const SdgmmTilingData& tiling, uint32_t numBlocks, void* stream);
+    const uint8_t* x, const uint8_t* A, uint8_t* C, const SdgmmTilingData& tiling, uint32_t numBlocks, void* stream);

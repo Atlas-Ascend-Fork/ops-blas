@@ -29,8 +29,11 @@ extern "C" __global__ __aicore__ void sdgmm_aiv_kernel(
 
 // Kernel launcher: asynchronously launches the kernel.
 // tiling.mode is the normalized value (SDGMM_MODE_LEFT / SDGMM_MODE_RIGHT).
+// Explicit uint8_t* signature (see sdgmm_kernel.h): the GM_ADDR macro is
+// redefined by the toolchain in kernel TUs, which split the host/kernel
+// mangling of this symbol and broke the 950 test link.
 aclError sdgmm_kernel_do(
-    const GM_ADDR x, const GM_ADDR A, const GM_ADDR C, const SdgmmTilingData& tiling, uint32_t numBlocks, void* stream)
+    const uint8_t* x, const uint8_t* A, uint8_t* C, const SdgmmTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     // Drain any stale thread-level error so the post-launch check only reports
     // this pipeline's own launch failures (issue #1181 precedent).

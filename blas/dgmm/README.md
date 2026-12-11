@@ -79,6 +79,7 @@ aclblasStatus_t aclblasSdgmm(aclblasHandle_t handle, aclblasSideMode_t mode, int
 - ldc >= max(1, m)，否则返回 ACLBLAS_STATUS_INVALID_VALUE
 - A、x、C 不能为 nullptr，否则返回 ACLBLAS_STATUS_INVALID_VALUE
 - 原地执行（A==C）要求 lda == ldc，否则返回 ACLBLAS_STATUS_INVALID_VALUE
+- 矩阵/向量的寻址跨度（A/C 的 lda*n、ldc*n 或 x 的 (xLen-1)*|incx|+1）不设 uint32 元素域上限：arch22 与 arch35 共享 sdgmm_kernel_common.h 内核按 uint64 计算 GM 偏移，批量 DMA 的 stride 域由 CalcBatchCols 收敛 batch=1 保证（issue #1832：arch22 移除旧的 uint32 span 拒绝，与 arch35 口径一致）；实际可分配的 Device 显存仍是最终边界
 
 #### 精度验证
 
