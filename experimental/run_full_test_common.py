@@ -17,6 +17,7 @@
 import argparse
 import csv
 import glob
+import math
 import logging
 import os
 import shutil
@@ -147,8 +148,10 @@ class Harness:
                     next(reader, None)
                     row = next(reader, [])
                 duration = float(row[2])
-            except (OSError, IndexError, ValueError, csv.Error):
-                logging.error("Cannot read Task Duration from msprof report: %s", csvs[0])
+                if not math.isfinite(duration) or duration < 0:
+                    raise ValueError(f"invalid Task Duration: {row[2]!r}")
+            except (OSError, IndexError, ValueError, csv.Error) as error:
+                logging.error("Cannot read Task Duration from msprof report %s: %s", csvs[0], error)
                 return []
             durs.append((int(name), duration))
         durs.sort()
