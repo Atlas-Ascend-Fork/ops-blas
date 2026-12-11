@@ -41,6 +41,11 @@ import xml.etree.ElementTree as ET
 from run_self_test import SUITE, execution_env, read_cases, test_completed_cleanly
 
 DIRECTORY = Path(__file__).resolve().parent
+_KERNEL_START_RE = re.compile(r"Start memcheck sanitizer on kernel\s+(\S+)")
+_KERNEL_FINISH_RE = re.compile(
+    r"Sanitizer finished on kernel\s+(\S+)\. No error detected\."
+)
+_DIAGNOSTIC_RE = re.compile(r"\b(?:WARNING|ERROR|FATAL)\b", re.IGNORECASE)
 
 # Representative positive shapes: the FLOAT16 direct copy-out fast path
 # (alpha == 1, beta == 0) plus one beta!=0 (temporary-output) path, spanning all
@@ -104,11 +109,11 @@ def select_cases(rows):
 
 
 def sanitizer_result(text):
-    starts = Counter(re.findall(r"Start memcheck sanitizer on kernel\s+(\S+)", text))
-    finished = Counter(re.findall(r"Sanitizer finished on kernel\s+(\S+)\. No error detected\.", text))
+    starts = Counter(_KERNEL_START_RE.findall(text))
+    finished = Counter(_KERNEL_FINISH_RE.findall(text))
     diagnostics = []
     for line in text.splitlines():
-        if not re.search(r"\b(?:WARNING|ERROR|FATAL)\b", line, re.IGNORECASE):
+        if not _DIAGNOSTIC_RE.search(line):
             continue
         if "No error detected." in line:
             continue
