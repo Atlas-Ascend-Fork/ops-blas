@@ -112,15 +112,21 @@ IcamaxTilingData CalcIcamaxTiling(uint32_t n, uint32_t incx, uint32_t numBlocks)
     return tiling;
 }
 
+// The kernel moves the per-core summaries in whole 32 B blocks and appends the gather offsets
+// (strided path), so the requirement must cover the padded payload rather than the exact size.
+size_t IcamaxRequiredWorkspace(const IcamaxTilingData& tiling)
+{
+    constexpr size_t WORKSPACE_ALIGN_BYTES = 32U;
+    const size_t rawWorkspace = static_cast<size_t>(tiling.offsetStart + 2U * tiling.strideChunk) * sizeof(float);
+    return (rawWorkspace + WORKSPACE_ALIGN_BYTES - 1U) / WORKSPACE_ALIGN_BYTES * WORKSPACE_ALIGN_BYTES;
+}
+
 aclblasStatus_t LaunchIcamax(
     aclblasHandle_t handle, const aclblasComplex* x, int* result, const IcamaxTilingData& tiling)
 {
-    // The kernel moves the per-core summaries in whole 32 B blocks, so the check must cover the
-    // padded size rather than the exact payload.
-    constexpr size_t WORKSPACE_ALIGN_BYTES = 32U;
-    const size_t rawWorkspace = static_cast<size_t>(tiling.offsetStart + 2U * tiling.strideChunk) * sizeof(float);
-    const size_t requiredWorkspace =
-        (rawWorkspace + WORKSPACE_ALIGN_BYTES - 1U) / WORKSPACE_ALIGN_BYTES * WORKSPACE_ALIGN_BYTES;
+    // Fallback guard: aclblasIcamax already rejects an undersized workspace before any device
+    // write; keep the check so the kernel never launches without enough room either way.
+    const size_t requiredWorkspace = IcamaxRequiredWorkspace(tiling);
     const size_t workspaceSize = GetEffectiveWorkspaceSize(handle);
     if (workspaceSize < requiredWorkspace) {
         OP_LOGE(
@@ -155,6 +161,16 @@ aclblasStatus_t aclblasIcamax(aclblasHandle_t handle, int n, const aclblasComple
     }
     // Every reported AIV core takes part; work beyond n is trimmed inside CalcIcamaxTiling.
     IcamaxTilingData tiling = CalcIcamaxTiling(static_cast<uint32_t>(n), static_cast<uint32_t>(incx), aivCoreNum);
+    // issue #1831: the gather offset table lands at offsetStart inside the workspace, so the
+    // upload below would run past the end of an undersized workspace before the launch-time
+    // check fires. Reject the small workspace before ANY device write enters the stream.
+    const size_t requiredWorkspace = IcamaxRequiredWorkspace(tiling);
+    const size_t workspaceSize = GetEffectiveWorkspaceSize(handle);
+    if (workspaceSize < requiredWorkspace) {
+        OP_LOGE(
+            "aclblasIcamax", "workspace too small: need %zu bytes, got %zu bytes", requiredWorkspace, workspaceSize);
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     if (tiling.strideChunk != 0U) {
         // Host-built gather offsets: complex i starts at float 2*i*incx inside the strided span.
         std::vector<uint32_t> offsets(2U * tiling.strideChunk);

@@ -323,3 +323,34 @@ TEST_F(IcamaxTest, BoundaryBlockAndTileEdges)
             RunBoundaryCase({"group_edge_first_max", logical, 1, 32}, IcamaxTest::handle_, IcamaxTest::stream_), 32);
     }
 }
+
+TEST_F(IcamaxTest, UndersizedWorkspaceRejectedBeforeUpload)
+{
+    // Issue #1831: on the strided path the gather offset table must not be uploaded into a
+    // workspace smaller than the tiling requirement; the call fails before any device write
+    // enters the stream instead of failing only at kernel launch.
+    aclblasHandle_t limited = nullptr;
+    ASSERT_EQ(aclblasCreate(&limited), ACLBLAS_STATUS_SUCCESS);
+    ASSERT_EQ(aclblasSetStream(limited, IcamaxTest::stream_), ACLBLAS_STATUS_SUCCESS);
+    constexpr size_t SMALL_WORKSPACE_BYTES = 256U;
+    void* workspace = nullptr;
+    ASSERT_EQ(aclrtMalloc(&workspace, SMALL_WORKSPACE_BYTES, ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclblasSetWorkspace(limited, workspace, SMALL_WORKSPACE_BYTES), ACLBLAS_STATUS_SUCCESS);
+
+    // n=64, incx=2 keeps strideChunk != 0 (gather offsets needed) while the 256-byte workspace
+    // is far below the required offsetStart + 2*strideChunk float footprint.
+    std::vector<aclblasComplex> logical(64U, aclblasComplex{1.0F, 0.0F});
+    const std::vector<aclblasComplex> physical = MakeStridedVector(logical, 2);
+    const size_t xBytes = physical.size() * sizeof(aclblasComplex);
+    DeviceBuffer deviceX(xBytes);
+    deviceX.copyFromHost(physical.data(), xBytes);
+    DeviceBuffer deviceResult(sizeof(int32_t));
+    EXPECT_EQ(
+        aclblasIcamax(
+            limited, 64, static_cast<const aclblasComplex*>(deviceX.ptr()), 2,
+            static_cast<int32_t*>(deviceResult.ptr())),
+        ACLBLAS_STATUS_EXECUTION_FAILED);
+
+    ASSERT_EQ(aclrtFree(workspace), ACL_SUCCESS);
+    aclblasDestroy(limited);
+}
