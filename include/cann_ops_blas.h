@@ -27,6 +27,12 @@ typedef struct _aclblas_handle* aclblasHandle_t;
 /** IEEE 754 binary16 storage. Host scalar pointers contain the half bit pattern. */
 typedef uint16_t aclblasHalf;
 
+/** Interleaved signed complex-int8 input for aclblasCherkEx (ACL_INT8). */
+typedef struct aclblasComplex8I {
+    int8_t real;
+    int8_t imag;
+} aclblasComplex8I;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -856,6 +862,11 @@ aclblasStatus_t aclblasCsyrkx(
 aclblasStatus_t aclblasCherk(
     aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k, const float* alpha,
     const aclblasComplex* A, int lda, const float* beta, aclblasComplex* C, int ldc);
+
+/** Hermitian rank-k update of a complex64 triangle using complex64 or packed complex-int8 A. */
+aclblasStatus_t aclblasCherkEx(
+    aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k, const float* alpha,
+    const void* A, aclDataType Atype, int lda, const float* beta, aclblasComplex* C, aclDataType Ctype, int ldc);
 
 aclblasStatus_t aclblasCherk3mEx(
     aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k, const float* alpha,

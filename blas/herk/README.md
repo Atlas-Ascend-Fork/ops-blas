@@ -18,6 +18,7 @@ trans='C': C = alpha * A^H * A + beta * C
 | 接口名 | 功能简述 |
 |--------|---------|
 | aclblasCherk | 单精度复数 Hermitian 秩-k更新 |
+| aclblasCherkEx | 950PR 上的 Hermitian 秩-k 更新，支持 complex64 与 complex-int8 输入 |
 | aclblasCherk3mEx | 950PR 上的 3M Hermitian 秩-k 更新，支持交错 complex-int8 和 complex64 输入 |
 
 ## 算子执行接口
@@ -296,3 +297,25 @@ int main()
 支持 Ascend 950PR（arch35），使用 handle 绑定的 stream。A 和 C 均按列主序存储，前导维度以复元素为单位。A 支持 `ACL_COMPLEX64` 和 `ACL_INT8`（实部、虚部各一个有符号字节），C 使用 `ACL_COMPLEX64`。alpha 和 beta 为 FP32 实数标量，可位于 host 或 device。
 
 令 X 为 A（OP_N）或 A 的共轭转置（OP_C）。算子将 alpha·X·Xᴴ + beta·C 原地写入 uplo 指定的三角，正常写回时将对角虚部清零。OP_T 返回 INVALID_ENUM。n=0 时直接返回，k=0 或 alpha=0 时只处理 beta 缩放，beta=1 时直接返回。beta=0 时忽略旧 C。接口签名见 `include/cann_ops_blas.h`。
+
+## aclblasCherkEx
+
+本接口用于 Ascend 950PR（arch35），需要 CANN 9.1.0 或以上。输入 A 支持
+`ACL_COMPLEX64` 和 `ACL_INT8`，输出 C 使用 `ACL_COMPLEX64`。使用 `ACL_INT8`
+时，调用方按 `aclblasComplex8I` 存放 A 的实部与虚部，每个复数占两个字节。
+`lda`、`ldc` 按复元素计数。标量 `alpha`、`beta` 为 FP32，支持 Host 和 Device 指针。
+
+```cpp
+aclblasStatus_t aclblasCherkEx(
+    aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k,
+    const float* alpha, const void* A, aclDataType Atype, int lda, const float* beta,
+    aclblasComplex* C, aclDataType Ctype, int ldc);
+```
+
+`ACLBLAS_OP_N` 计算 $C = \alpha A A^H + \beta C$，`ACLBLAS_OP_C` 计算
+$C = \alpha A^H A + \beta C$。`ACLBLAS_OP_T` 返回 `ACLBLAS_STATUS_INVALID_ENUM`。
+算子只写指定三角，对角虚部在更新时写零。`n=0` 时完成结构参数检查后返回。
+`alpha=0` 或 `k=0` 时 A 可以为空；此时若 `beta=1` 则直接返回，保留原 C。
+`n>0` 时 C 必须有效。调用方读取结果前应同步 handle 绑定的 stream。
+
+[测试数据与运行步骤](../../test/herk/cherk_ex/README.md)

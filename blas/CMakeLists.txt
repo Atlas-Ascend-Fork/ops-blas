@@ -190,6 +190,14 @@ if(DEFINED TEST_NAMES AND NOT "${TEST_NAMES}" STREQUAL "")
     set(ARCH_SRC_FILES ${_FILTERED_ARCH_SRC_FILES})
 endif()
 
+# 加载算子目录下的本地 CMakeLists.txt，由各算子自行维护专属编译规则与单算子依赖
+foreach(_op_dir ${children})
+    set(_op_cmake "${CMAKE_CURRENT_SOURCE_DIR}/${_op_dir}/CMakeLists.txt")
+    if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${_op_dir}" AND EXISTS "${_op_cmake}")
+        include("${_op_cmake}")
+    endif()
+endforeach()
+
 # 列表驱动：遍历 TENSOR_API_OPS，低版本时过滤对应算子源文件
 # TRSM_BLOCKED 为特例（仅按文件名过滤 ARCH_SRC_FILES），保持单独处理
 foreach(entry ${TENSOR_API_OPS})

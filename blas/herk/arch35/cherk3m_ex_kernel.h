@@ -15,9 +15,14 @@ struct Cherk3mShape {
     bool conjugate, upper, int8;
     float alpha, beta;
     uint64_t inputPlane, productPlane; // strides in float elements
+    bool netlibOrder;
 };
 void Cherk3mPack(const void* a, void* work, Cherk3mShape t, uint32_t blocks, void* stream);
 void Cherk3mUpdate(const void* a, void* c, const void* products, Cherk3mShape t, uint32_t blocks, void* stream);
 void Cherk3mSmallUnit(const void* a, void* c, Cherk3mShape t, uint32_t blocks, void* stream);
 void Cherk3mPackContiguous(const void* a, void* w, Cherk3mShape t, uint32_t blocks, void* stream);
 void Cherk3mStoreSingle(const void* a, void* c, const void* p, Cherk3mShape t, uint32_t blocks, void* stream);
+void CherkExUnitStore(const void* a, void* c, const void* p, Cherk3mShape t, uint32_t blocks, void* stream);
+void CherkExOrdered(const void* a, void* c, Cherk3mShape shape, uint32_t blocks, void* stream);
+void CherkExSmallUnit(const void* a, void* c, Cherk3mShape shape, uint32_t cores, void* stream);
+void CherkExDirectGram(const void* a, void* c, Cherk3mShape t, uint32_t blocks, void* stream);

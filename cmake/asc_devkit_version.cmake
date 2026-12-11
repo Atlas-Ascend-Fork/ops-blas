@@ -45,6 +45,7 @@ function(ops_blas_detect_asc_devkit_version)
       "SSYRKX|/syrkx/arch35/ssyrkx|ssyrkx"
       "CSYRKX|/syrkx/arch35/csyrkx|csyrkx"
       "CHERK|/herk/arch35/cherk|cherk"
+      "CHERK_EX|/herk/arch35/cherk_ex_|cherk_ex"
       "CHER2K|/her2k/arch35/cher2k|cher2k"
       "CHERKX|/herkx/arch35/cherkx|cherkx"
       "STRSMBATCHED|/trsmbatched/arch35/strsmbatched|strsmbatched"
