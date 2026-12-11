@@ -328,29 +328,65 @@ TEST_F(IcamaxTest, UndersizedWorkspaceRejectedBeforeUpload)
 {
     // Issue #1831: on the strided path the gather offset table must not be uploaded into a
     // workspace smaller than the tiling requirement; the call fails before any device write
-    // enters the stream instead of failing only at kernel launch.
+    // enters the stream instead of failing only at kernel launch.  A sentinel region right
+    // behind the declared workspace locks that in: the pre-fix implementation queued the
+    // offset upload first and its out-of-bounds tail would overwrite the sentinel bytes.
+    constexpr uint32_t N = 64U;
+    constexpr int INCX = 2;
+    // Mirror of the host tiling for n=64 / incx=2 (CalcIcamaxTiling + IcamaxRequiredWorkspace
+    // in icamax_host.cpp): offsetStart = 8 floats and strideChunk = 2048 floats, so the
+    // requirement is Align32((8 + 2*2048) * 4) = 16416 bytes.  Update this constant together
+    // with the host formula if it ever changes.
+    constexpr size_t REQUIRED_WORKSPACE_BYTES = 16416U;
+    constexpr size_t WORKSPACE_ALIGN_BYTES = 32U;
+    constexpr size_t SENTINEL_BYTES = 128U;
+    constexpr uint8_t SENTINEL_VALUE = 0xA5U;
+    static_assert(REQUIRED_WORKSPACE_BYTES % WORKSPACE_ALIGN_BYTES == 0U, "requirement must be 32B aligned");
+    // One alignment step below the requirement keeps the pre-check failing while the sentinel
+    // sits immediately behind the declared workspace.
+    const size_t smallWorkspaceBytes = REQUIRED_WORKSPACE_BYTES - WORKSPACE_ALIGN_BYTES;
+
     aclblasHandle_t limited = nullptr;
     ASSERT_EQ(aclblasCreate(&limited), ACLBLAS_STATUS_SUCCESS);
-    ASSERT_EQ(aclblasSetStream(limited, IcamaxTest::stream_), ACLBLAS_STATUS_SUCCESS);
-    constexpr size_t SMALL_WORKSPACE_BYTES = 256U;
-    void* workspace = nullptr;
-    ASSERT_EQ(aclrtMalloc(&workspace, SMALL_WORKSPACE_BYTES, ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
-    ASSERT_EQ(aclblasSetWorkspace(limited, workspace, SMALL_WORKSPACE_BYTES), ACLBLAS_STATUS_SUCCESS);
-
-    // n=64, incx=2 keeps strideChunk != 0 (gather offsets needed) while the 256-byte workspace
-    // is far below the required offsetStart + 2*strideChunk float footprint.
-    std::vector<aclblasComplex> logical(64U, aclblasComplex{1.0F, 0.0F});
-    const std::vector<aclblasComplex> physical = MakeStridedVector(logical, 2);
+    std::vector<aclblasComplex> logical(N, aclblasComplex{1.0F, 0.0F});
+    const std::vector<aclblasComplex> physical = MakeStridedVector(logical, INCX);
     const size_t xBytes = physical.size() * sizeof(aclblasComplex);
     DeviceBuffer deviceX(xBytes);
     deviceX.copyFromHost(physical.data(), xBytes);
     DeviceBuffer deviceResult(sizeof(int32_t));
+
+    // Workspace and sentinel share one device allocation: [0, smallWorkspaceBytes) is the
+    // declared user workspace (never freed by the library), the bytes behind it are the
+    // sentinel.  RAII buffers keep the device memory freed on every early exit below.
+    DeviceBuffer workspaceAndSentinel(smallWorkspaceBytes + SENTINEL_BYTES);
+    ASSERT_EQ(aclblasSetStream(limited, IcamaxTest::stream_), ACLBLAS_STATUS_SUCCESS);
+    ASSERT_EQ(
+        aclblasSetWorkspace(limited, workspaceAndSentinel.bytePtr(), smallWorkspaceBytes), ACLBLAS_STATUS_SUCCESS);
+    ASSERT_EQ(
+        aclrtMemsetAsync(
+            workspaceAndSentinel.bytePtr() + smallWorkspaceBytes, SENTINEL_BYTES, SENTINEL_VALUE, SENTINEL_BYTES,
+            IcamaxTest::stream_),
+        ACL_SUCCESS);
+    ASSERT_EQ(aclrtSynchronizeStream(IcamaxTest::stream_), ACL_SUCCESS);
+
+    // n=64 with incx=2 keeps strideChunk != 0 (gather offsets needed) while the declared
+    // workspace is one alignment step below the required offsetStart + 2*strideChunk footprint.
     EXPECT_EQ(
         aclblasIcamax(
-            limited, 64, static_cast<const aclblasComplex*>(deviceX.ptr()), 2,
+            limited, static_cast<int>(N), static_cast<const aclblasComplex*>(deviceX.ptr()), INCX,
             static_cast<int32_t*>(deviceResult.ptr())),
         ACLBLAS_STATUS_EXECUTION_FAILED);
+    ASSERT_EQ(aclrtSynchronizeStream(IcamaxTest::stream_), ACL_SUCCESS);
 
-    ASSERT_EQ(aclrtFree(workspace), ACL_SUCCESS);
-    aclblasDestroy(limited);
+    std::vector<uint8_t> observed(SENTINEL_BYTES, 0U);
+    ASSERT_EQ(
+        aclrtMemcpy(
+            observed.data(), observed.size(), workspaceAndSentinel.bytePtr() + smallWorkspaceBytes, SENTINEL_BYTES,
+            ACL_MEMCPY_DEVICE_TO_HOST),
+        ACL_SUCCESS);
+    for (size_t i = 0U; i < SENTINEL_BYTES; ++i) {
+        ASSERT_EQ(observed[i], SENTINEL_VALUE) << "sentinel byte " << i << " written before the rejection";
+    }
+
+    EXPECT_EQ(aclblasDestroy(limited), ACLBLAS_STATUS_SUCCESS);
 }
