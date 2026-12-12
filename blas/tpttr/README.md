@@ -1,5 +1,7 @@
 # Tpttr算子
 
+[English](README_en.md)
+
 ## 算子概述
 
 Tpttr（Triangular matrix, Packed format To Triangular matrix, Regular storage）算子将 LAPACK 压缩格式（packed format）中的三角矩阵展开为按列主序存储的常规二维矩阵。展开是 packed 与常规存储之间的纯搬运，不做转置或共轭运算（复数接口同样只搬运元素值）。仅写入 `uplo` 指定的三角区域，矩阵另一三角及未参与运算的元素保持原值不变。属于 LAPACK 格式转换算子。
@@ -210,6 +212,7 @@ int main()
 
 | 产品 | 支持情况 |
 |---|---|
+| Atlas A2/A3 | arch22 |
 | Ascend 950PR | 支持 |
 | Ascend 950DT | 支持 |
 
@@ -226,9 +229,21 @@ aclblasStatus_t aclblasCtpttr(
 ```
 
 将单精度复数 packed 数组 AP 按列解包到前导维度为 lda 的列主序矩阵 A。
-UPPER 每列写入第 0 行到对角线，LOWER 每列写入对角线到最后一行。另一三角和 padding 保留原值。
+
+- UPPER 每列写入第 0 行到对角线。
+- LOWER 每列写入对角线到最后一行。
+
+另一三角和 padding 保留原值。
 
 - uplo 取 ACLBLAS_UPPER 或 ACLBLAS_LOWER。
-- n ≥ 0，lda ≥ max(1, n)，AP 至少包含 n × (n + 1) / 2 个复数，A 至少容纳 lda × n 个复数。
-- AP 和 A 均在 Device 内存且须互不重叠。n = 0 时在校验 handle、n、uplo 和 lda 后直接返回。
+- `n` 须非负。对于 `n > 0`，`lda >= n`，AP 至少包含 `n * (n + 1) / 2` 个复数，A 至少容纳 `lda * n` 个复数。
+- AP 和 A 均在 Device 内存且须互不重叠。
 - 通过 handle 绑定的 stream 异步执行。调用方需要等待 stream 完成后再读取 A。
+
+| 架构 | `n = 0` 时的行为 | 非法 `uplo` 的返回码 |
+| --- | --- | --- |
+| arch22（Atlas A2/A3） | 校验 `handle` 和 `uplo` 后返回成功，允许 AP/A 为空，`lda` 不受下界约束。 | `ACLBLAS_STATUS_INVALID_ENUM` |
+| arch35（Ascend 950PR/950DT） | 校验 `handle`、`uplo`，且要求 `lda >= 1`，校验通过后返回成功。 | `ACLBLAS_STATUS_INVALID_VALUE` |
+
+精度按逐位一致判定。
+目标三角内每个复数的实部和虚部均保留输入的位模式，包括 NaN、正负无穷及正负零。

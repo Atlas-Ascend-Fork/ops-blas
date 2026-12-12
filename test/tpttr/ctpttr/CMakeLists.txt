@@ -9,3 +9,15 @@
 # ----------------------------------------------------------------------------------------------------------
 
 ops_blas_add_gtest_tests(${OPS_BLAS} ctpttr_test)
+if("arch22" IN_LIST SOC_ARCH_DIRS AND TARGET ctpttr_test)
+    target_link_libraries(ctpttr_test PRIVATE ${CMAKE_DL_LIBS})
+
+    function(_ctpttr_link_combined_runner)
+        if(TARGET blas_all_test)
+            target_link_libraries(blas_all_test PRIVATE ${CMAKE_DL_LIBS})
+        endif()
+    endfunction()
+
+    # The test directory creates the combined runner after registering each operator.
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}/test" CALL _ctpttr_link_combined_runner)
+endif()

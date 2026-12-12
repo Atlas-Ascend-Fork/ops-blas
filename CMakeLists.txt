@@ -335,6 +335,7 @@ set_property(SOURCE
     "${CMAKE_CURRENT_LIST_DIR}/blas/herk/arch22/cherk_kernel.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/blas/herk/arch22/cherk_compute_kernel.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/blas/herk/arch22/cherk_pack_kernel.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/blas/tpttr/arch22/ctpttr_kernel.cpp"
     APPEND PROPERTY COMPILE_OPTIONS "$<$<COMPILE_LANGUAGE:ASC>:--cce-auto-sync=off>")
 
 # ========= 安全加固: 完整 RELRO(BIND_NOW)、符号表裁剪(Strip)、栈保护(SP) =========
