@@ -153,7 +153,13 @@ inline bool ReadFile(const std::string& filePath, size_t bufferSize, void* buffe
     }
 
     file.seekg(0, std::ios::end);
-    size_t fileSize = file.tellg();
+    const std::streamoff rawSize = file.tellg();
+    if (!file || rawSize < 0) {
+        ERROR_LOG("Get file size failed. path = %s", filePath.c_str());
+        file.close();
+        return false;
+    }
+    const size_t fileSize = static_cast<size_t>(rawSize);
     file.seekg(0, std::ios::beg);
 
     if (fileSize != bufferSize) {
