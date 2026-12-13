@@ -16,7 +16,11 @@
 #include "kernel_operator.h"
 #include "kernel_tiling/kernel_tiling.h"
 #define ASCENDC_CUBE_ONLY
+#if __has_include("lib/matmul_intf.h")
 #include "lib/matmul_intf.h"
+#else
+#include "adv_api/matmul_intf.h"
+#endif
 #include "simt_api/asc_simt.h"
 
 // Error compensation needs separately rounded products; explicit fmaf remains fused.

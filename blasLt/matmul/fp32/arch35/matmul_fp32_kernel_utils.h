@@ -21,7 +21,11 @@
 #else
 #include "kernel_operator.h"
 #endif
+#if __has_include("lib/matmul_intf.h")
 #include "lib/matmul_intf.h"
+#else
+#include "adv_api/matmul_intf.h"
+#endif
 
 constexpr static uint16_t TWO_ALIGN = 2;
 constexpr static uint64_t DOUBLE_BUFFER_COUNT = 2;
