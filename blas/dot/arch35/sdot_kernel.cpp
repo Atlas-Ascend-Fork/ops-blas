@@ -105,9 +105,9 @@ __aicore__ inline void SdotKernel<T>::Init(
 template <typename T>
 __aicore__ inline void SdotKernel<T>::SyncMTEToV()
 {
-    int32_t eid = static_cast<int32_t>(pipe_->FetchEventID(HardEvent::MTE3_V));
-    SetFlag<HardEvent::MTE3_V>(eid);
-    WaitFlag<HardEvent::MTE3_V>(eid);
+    int32_t eid = static_cast<int32_t>(pipe_->FetchEventID(HardEvent::MTE2_V));
+    SetFlag<HardEvent::MTE2_V>(eid);
+    WaitFlag<HardEvent::MTE2_V>(eid);
 }
 
 template <typename T>
@@ -152,6 +152,7 @@ __aicore__ inline void SdotKernel<T>::ProcessContiguous()
         LocalTensor<T> sharedTmp = prd[alignedCur];
 
         Mul<T>(prd, xC, yC, static_cast<int32_t>(cur));
+        PipeBarrier<PIPE_V>();
         // dst与src为同一tensor，inplace归约：对prd中cur个元素求和，结果存入prd[0]
         ReduceSum<T>(prd, prd, sharedTmp, static_cast<int32_t>(cur));
         PipeBarrier<PIPE_V>();
@@ -194,6 +195,7 @@ __aicore__ inline void SdotKernel<T>::ProcessStrided()
         xE = xQueue_.DeQue<T>();
         yE = yQueue_.DeQue<T>();
         Mul<T>(xE, xE, yE, 1);
+        PipeBarrier<PIPE_V>();
         Add<T>(acc, acc, xE, 1);
         PipeBarrier<PIPE_V>();
         xQueue_.FreeTensor(xE);
@@ -220,8 +222,9 @@ __aicore__ inline void SdotKernel<T>::Process()
 
     // 各分支（ProcessContiguous/ProcessStrided/calCount_==0）均已在其写出 workspace 的
     // DataCopyPad 前完成 V→MTE 同步，此处汇合点无新的向量写，无需重复同步
+    // Publish each MTE3 partial write before MTE2 can read the workspace.
     AscendC::CrossCoreSetFlag<0, PIPE_MTE3>(0);
-    AscendC::CrossCoreWaitFlag<0, PIPE_MTE3>(0);
+    AscendC::CrossCoreWaitFlag<0, PIPE_MTE2>(0);
 
     if (coreIdx_ == 0) {
         LocalTensor<T> ws = tmpBuf_.Get<T>();

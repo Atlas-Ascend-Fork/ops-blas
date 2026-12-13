@@ -65,3 +65,17 @@ TEST_P(SdotArch35Test, CsvDriven)
     applyMixedTolerance(cfg, ACL_FLOAT, golden);
     EXPECT_TRUE(Verifier::verifyScalar(result, golden, cfg, p.caseName));
 }
+
+
+TEST_F(SdotArch35Test, ExactDotWithSingleAndMultipleCoreInputs)
+{
+    for (const int n : {1, 8, 65}) {
+        SCOPED_TRACE(n);
+        const std::vector<float> x(n, 1.0f);
+        const std::vector<float> y(n, 2.0f);
+        float result = 0.0f;
+
+        ASSERT_EQ(aclblasSdot_npu(handle_, n, x.data(), 1, y.data(), 1, &result), ACLBLAS_STATUS_SUCCESS);
+        EXPECT_FLOAT_EQ(result, 2.0f * n);
+    }
+}
