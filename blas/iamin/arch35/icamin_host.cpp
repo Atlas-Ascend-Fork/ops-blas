@@ -91,9 +91,7 @@ static IcaminTilingData CalcIcaminTiling(int n, uint32_t numBlocks, int incx)
 
     tiling.tileSize = ICAMIN_TILE_COMPLEX;
 
-    // The scalar SIMT kernel runs this many threads. It serves the strided scan
-    // and the unit-stride NaN fallback, so it is needed for every stride: aim for
-    // one complex element per thread (128-aligned), capped at SIMT_MAX_THREAD_NUM.
+    // For strided scans, aim for one complex element per SIMT thread.
     tiling.nthreads = std::min(CeilAlign<uint32_t>(tiling.perCoreN, SIMT_MIN_THREAD_NUM), SIMT_MAX_THREAD_NUM);
 
     return tiling;

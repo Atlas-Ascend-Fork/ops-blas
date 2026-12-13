@@ -9,6 +9,7 @@
  */
 
 #include <cmath>
+#include <cfloat>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -213,4 +214,44 @@ TEST_P(IcaminArch35Test, CsvDriven)
     EXPECT_EQ(static_cast<int>(goldenRet), static_cast<int>(ACLBLAS_STATUS_SUCCESS))
         << "[" << p.caseName << "] CPU golden failed: " << static_cast<int>(goldenRet);
     EXPECT_EQ(result, golden) << "[" << p.caseName << "] index mismatch: NPU=" << result << " golden=" << golden;
+}
+
+TEST_F(IcaminArch35Test, OnlyGlobalFirstNaNSeedsMinimum)
+{
+    struct Case {
+        int n;
+        int stride;
+        int nanIndex;
+        int minimum;
+    };
+    const Case cases[] = {{4, 2, 1, 3},         {16, 1, 4, 6}, {16, 1, 4, 9},
+                          {262144, 3, 1, 1025}, {16, 1, 0, 9}, {262144, 2, 0, 1024}};
+    for (const auto& sample : cases) {
+        for (bool imaginary : {false, true}) {
+            SCOPED_TRACE(sample.n);
+            std::vector<aclblasComplex> x((sample.n - 1) * sample.stride + 1, {3.0f, 0.0f});
+            auto& element = x[sample.nanIndex * sample.stride];
+            if (imaginary) {
+                element.imag = NAN;
+            } else {
+                element.real = NAN;
+            }
+            x[sample.minimum * sample.stride].real = 1.0f;
+            int result = 0;
+            const auto status = aclblasIcamin_npu(handle_, sample.n, x.data(), sample.stride, &result);
+            ASSERT_EQ(status, ACLBLAS_STATUS_SUCCESS);
+            EXPECT_EQ(result, sample.nanIndex == 0 ? 1 : sample.minimum + 1);
+        }
+    }
+}
+
+TEST_F(IcaminArch35Test, MaximumFiniteMagnitudeBeatsInfinity)
+{
+    constexpr int n = 1048579; // Multiple tiles per core with a partial final tile.
+    std::vector<aclblasComplex> x(n, {INFINITY, 0.0f});
+    x[1].imag = NAN;
+    x.back().real = FLT_MAX;
+    int result = 0;
+    ASSERT_EQ(aclblasIcamin_npu(handle_, n, x.data(), 1, &result), ACLBLAS_STATUS_SUCCESS);
+    EXPECT_EQ(result, n);
 }

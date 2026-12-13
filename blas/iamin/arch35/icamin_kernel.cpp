@@ -68,6 +68,11 @@ __simt_callee__ __aicore__ inline void IcaminAccumulate(
     float& bestVal, uint32_t& bestIdx, bool& hasValue, float val, uint32_t idx)
 {
     if (!hasValue) {
+        // A lane or workspace slot can start in the middle of the vector.
+        // Only the global first element may seed the strict minimum with NaN.
+        if (idx != 0 && val != val) {
+            return;
+        }
         bestVal = val;
         bestIdx = idx;
         hasValue = true;
@@ -120,11 +125,10 @@ __simt_callee__ __aicore__ inline void IcaminSimtTreeReduce(
 
 // ---------------------------------------------------------------------------
 // Scalar scan of a GM slice, one strided element per thread iteration.
-// writeMode 0 -> (minVal,minIdx) slot, 1 -> 1-based INT32 (single-core path).
+// Write one (minVal,minIdx) slot per core for the final reduction.
 // ---------------------------------------------------------------------------
 __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void IcaminSimtCompute(
-    uint32_t calNum, uint32_t blockStartOffset, uint32_t stride, __gm__ const float* xGm, __gm__ float* wsSlotPtr,
-    uint32_t writeMode, __gm__ int32_t* resultPtr)
+    uint32_t calNum, uint32_t blockStartOffset, uint32_t stride, __gm__ const float* xGm, __gm__ float* wsSlotPtr)
 {
     if (calNum == 0) {
         return;
@@ -160,12 +164,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void IcaminSimtC
         if (outIdx == ICAMIN_EMPTY_IDX) {
             outIdx = blockStartOffset;
         }
-        if (writeMode == 0) {
-            wsSlotPtr[0] = ubPartialVals[0];
-            *reinterpret_cast<__gm__ uint32_t*>(wsSlotPtr + 1) = outIdx;
-        } else {
-            resultPtr[0] = static_cast<int32_t>(outIdx + 1);
-        }
+        wsSlotPtr[0] = ubPartialVals[0];
+        *reinterpret_cast<__gm__ uint32_t*>(wsSlotPtr + 1) = outIdx;
     }
 }
 
@@ -196,16 +196,13 @@ protected:
     TBuf<TPosition::VECCALC> outBufT_;
     TBuf<TPosition::VECCALC> workBufT_;
     GlobalTensor<float> gmX_;
-    GM_ADDR x_;
     int32_t blockIdx_;
     uint32_t calNum_;
     uint32_t startOffset_;
     uint32_t tileComplex_;
-    uint32_t nthreads_;
     uint32_t maxTiles_;
     float bestVal_;
     uint32_t bestIdx_;
-    bool hasValue_;
     uint32_t writeMode_;
     __gm__ float* wsSlotPtr_;
     __gm__ int32_t* resultPtr_;
@@ -213,13 +210,11 @@ protected:
     __aicore__ inline void InitBase(TPipe* pipe, GM_ADDR inDevice, const IcaminTilingData& tdata)
     {
         pipe_ = pipe;
-        x_ = inDevice;
         blockIdx_ = GetBlockIdx();
         uint32_t blockId = static_cast<uint32_t>(blockIdx_);
         startOffset_ = blockId * tdata.perCoreN;
         calNum_ = (blockId == tdata.useCoreNum - 1) ? tdata.lastCoreN : tdata.perCoreN;
         tileComplex_ = tdata.tileSize;
-        nthreads_ = tdata.nthreads;
         writeMode_ = 0u;
         wsSlotPtr_ = nullptr;
         resultPtr_ = nullptr;
@@ -245,7 +240,6 @@ protected:
 
         bestVal_ = NAN;
         bestIdx_ = 0;
-        hasValue_ = false;
     }
 
     // Magnitude count a tile is folded and reduced over, rounded up to the
@@ -363,7 +357,6 @@ protected:
             if (re0 != re0 || im0 != im0) {
                 bestVal_ = NAN;
                 bestIdx_ = 0;
-                hasValue_ = true;
                 return false;
             }
         }
@@ -386,14 +379,10 @@ protected:
         }
         bestVal_ = bestVal;
         bestIdx_ = bestIdx;
-        hasValue_ = hasValue;
-        return sawNaN || !hasValue;
+        return sawNaN || !hasValue || bestVal >= FLT_MAX;
     }
 
-    // The slot/result write stays on MTE3. Handing it to a __simt_vf__ body ended
-    // the block with errcode 341 (VEC access to UB out of bounds) in this build,
-    // even though the same shape works when the SIMT call is the block's only
-    // remaining work (the fallback path below).
+    // Keep the slot/result write on MTE3 after using the vector tile buffers.
     __aicore__ inline void PublishSlice()
     {
         if (writeMode_ == 0u) {
@@ -423,34 +412,31 @@ protected:
         DataCopyPad(resultGM, outLocal, writeParams);
     }
 
-    // Short-slice scan: one DataCopy into UB, then cblas-style strict-< walk
-    // (seed with first magnitude, NaN never updates). The V-pipe fold is not used
-    // below ICAMIN_SCALAR_MAX because indexed ReduceMin is unreliable on short
-    // tiles. No §3.3 shape reaches this branch (min per-core slice ~18728).
+    // Walk short slices and ambiguous vector reductions in input order.
+    // Reuse the unit-stride tile buffers even when the slice spans many tiles.
     __aicore__ inline void ProcessScalar()
     {
-        CopyInTile(startOffset_, calNum_);
-        LocalTensor<float> inLocal = inQue_.DeQue<float>();
-        PipeBarrier<PIPE_ALL>();
-
-        float re0 = inLocal.GetValue(0);
-        float im0 = inLocal.GetValue(1);
-        float bestVal = ((re0 < 0.0f) ? -re0 : re0) + ((im0 < 0.0f) ? -im0 : im0);
+        float bestVal = __builtin_bit_cast(float, ICAMIN_INF_BITS);
         uint32_t bestIdx = startOffset_;
-        for (uint32_t i = 1; i < calNum_; ++i) {
-            const uint32_t local = i * 2;
-            float re = inLocal.GetValue(local);
-            float im = inLocal.GetValue(local + 1);
-            float mag = ((re < 0.0f) ? -re : re) + ((im < 0.0f) ? -im : im);
-            if (mag < bestVal) {
-                bestVal = mag;
-                bestIdx = startOffset_ + i;
+        for (uint32_t t = 0; t < maxTiles_; ++t) {
+            const uint32_t start = startOffset_ + t * tileComplex_;
+            const uint32_t count = TileSize(t);
+            CopyInTile(start, count);
+            LocalTensor<float> inLocal = inQue_.DeQue<float>();
+            PipeBarrier<PIPE_ALL>();
+            for (uint32_t i = 0; i < count; ++i) {
+                float re = inLocal.GetValue(i * 2);
+                float im = inLocal.GetValue(i * 2 + 1);
+                float mag = ((re < 0.0f) ? -re : re) + ((im < 0.0f) ? -im : im);
+                if (start + i == 0 || mag < bestVal) {
+                    bestVal = mag;
+                    bestIdx = start + i;
+                }
             }
+            inQue_.FreeTensor(inLocal);
         }
-        inQue_.FreeTensor(inLocal);
         bestVal_ = bestVal;
         bestIdx_ = bestIdx;
-        hasValue_ = true;
         PublishSlice();
     }
 
@@ -465,12 +451,9 @@ protected:
         }
         ProcessTiles();
         if (CombineSlice()) {
-            // Only reachable if a slot came back NaN despite the magnitude
-            // sanitize; redo the slice element by element rather than publish a
-            // value the fold cannot vouch for.
-            asc_vf_call<IcaminSimtCompute>(
-                dim3{nthreads_, 1, 1}, calNum_, startOffset_, 1u, reinterpret_cast<__gm__ const float*>(x_), wsSlotPtr_,
-                writeMode_, resultPtr_);
+            // ReduceMin can return FLT_MAX for an all-infinite tile. Recheck
+            // ambiguous slots so a real FLT_MAX still beats infinity.
+            ProcessScalar();
             return;
         }
         PublishSlice();
@@ -536,7 +519,7 @@ extern "C" __global__ __aicore__ void icamin_simt_kernel(GM_ADDR x, GM_ADDR work
         __gm__ float* wsSlotPtr = reinterpret_cast<__gm__ float*>(workSpace) + blockId * 2;
         asc_vf_call<IcaminSimtCompute>(
             dim3{tdata.nthreads, 1, 1}, calNum, startOffset, tdata.incx, reinterpret_cast<__gm__ const float*>(x),
-            wsSlotPtr, 0u, nullptr);
+            wsSlotPtr);
     }
 }
 
