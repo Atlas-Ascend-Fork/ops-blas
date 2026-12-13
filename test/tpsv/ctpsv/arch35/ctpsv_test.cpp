@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -349,4 +350,38 @@ TEST_F(CtpsvTest, RejectsUint32SpanOverflowBeforeKernelLaunch)
     const aclblasStatus_t ret =
         aclblasCtpsv(handle_, ACLBLAS_LOWER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, 4, ap, x, 1431655765);
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_NOT_SUPPORTED));
+}
+
+TEST_F(CtpsvTest, FiniteQuotientWithLargeComplexComponents)
+{
+    constexpr float largest = std::numeric_limits<float>::max();
+    struct Case {
+        aclblasComplex diagonal;
+        aclblasComplex rhs;
+        aclblasComplex solution;
+    };
+    const Case cases[] = {
+        {{largest, largest}, {largest, largest}, {1.0f, 0.0f}},
+        {{largest * 0.5f, largest}, {largest, -largest}, {-0.4f, -1.2f}},
+        {{1.0f, 1.0f}, {largest, -largest}, {0.0f, -largest}},
+        {{largest, largest}, {largest * 0.5f, largest * 0.5f}, {0.5f, 0.0f}},
+    };
+    for (int n : {1, 128}) { // scalar and SIMT
+        for (const auto& sample : cases) {
+            SCOPED_TRACE(n);
+            std::vector<aclblasComplex> ap(n * (n + 1) / 2, {0.0f, 0.0f});
+            std::vector<aclblasComplex> x(n, sample.rhs);
+            for (int j = 0; j < n; ++j) {
+                ap[j * (j + 3) / 2] = sample.diagonal;
+            }
+            ASSERT_EQ(
+                aclblasCtpsv_npu(handle_, ACLBLAS_UPPER, ACLBLAS_OP_N, ACLBLAS_NON_UNIT, n, ap.data(), x.data(), 1),
+                ACLBLAS_STATUS_SUCCESS);
+            for (const auto& value : x) {
+                ASSERT_TRUE(std::isfinite(value.real) && std::isfinite(value.imag));
+                EXPECT_FLOAT_EQ(value.real, sample.solution.real);
+                EXPECT_FLOAT_EQ(value.imag, sample.solution.imag);
+            }
+        }
+    }
 }

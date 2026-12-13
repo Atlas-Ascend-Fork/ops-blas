@@ -49,10 +49,9 @@ __simt_callee__ inline uint64_t CtpsvPackedLowerIdxSimt(uint32_t i, uint32_t j, 
 
 // Shared complex-division implementation for the scalar (CtpsvCdiv) and SIMT (CtpsvSimtCdiv)
 // paths. ABSF is the abs helper available in the calling context (CtpsvAbsf on the scalar path,
-// CtpsvSimtAbsf on the SIMT path). A single definition keeps the Smith divide (matching libgcc
-// __divsc3, hence the reference BLAS golden) identical across both paths and avoids duplicated code.
-// The defensive zero-divisor guards are unreachable in normal operation: the divisor is always a
-// diagonal element kept non-zero by the host-side boost = max(5, n).
+// CtpsvSimtAbsf on the SIMT path). The Smith ratio is bounded by one,
+// but either two-term sum can overflow. Halve large operands independently
+// before summation, then compensate the quotient by the inverse scale ratio.
 #define CTPSV_DEFINE_CDIV(MODIFIER, NAME, ABSF)                                             \
     MODIFIER inline void NAME(float ar, float ai, float br, float bi, float& cr, float& ci) \
     {                                                                                       \
@@ -71,6 +70,17 @@ __simt_callee__ inline uint64_t CtpsvPackedLowerIdxSimt(uint32_t i, uint32_t j, 
             ci = -ar / bi;                                                                  \
             return;                                                                         \
         }                                                                                   \
+        constexpr float halfMax = 0x1.fffffep126f;                                          \
+        const bool largeRhs = ABSF(ar) > halfMax || ABSF(ai) > halfMax;                     \
+        const bool largeDiag = ABSF(br) > halfMax || ABSF(bi) > halfMax;                    \
+        if (largeRhs) {                                                                     \
+            ar *= 0.5f;                                                                     \
+            ai *= 0.5f;                                                                     \
+        }                                                                                   \
+        if (largeDiag) {                                                                    \
+            br *= 0.5f;                                                                     \
+            bi *= 0.5f;                                                                     \
+        }                                                                                   \
         float ratio;                                                                        \
         float den;                                                                          \
         if (ABSF(br) < ABSF(bi)) {                                                          \
@@ -83,5 +93,10 @@ __simt_callee__ inline uint64_t CtpsvPackedLowerIdxSimt(uint32_t i, uint32_t j, 
             den = bi * ratio + br;                                                          \
             cr = (ai * ratio + ar) / den;                                                   \
             ci = (ai - ar * ratio) / den;                                                   \
+        }                                                                                   \
+        if (largeRhs != largeDiag) {                                                        \
+            const float factor = largeRhs ? 2.0f : 0.5f;                                    \
+            cr *= factor;                                                                   \
+            ci *= factor;                                                                   \
         }                                                                                   \
     }
