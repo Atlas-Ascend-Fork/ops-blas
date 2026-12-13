@@ -26,6 +26,26 @@ TEST_F(Snrm2Arch35Test, NullHandle)
     EXPECT_EQ(ret, ACLBLAS_STATUS_HANDLE_IS_NULLPTR);
 }
 
+TEST_F(Snrm2Arch35Test, TinyScale)
+{
+    constexpr int n = 4096;
+    for (int incx : {1, 3}) {
+        for (float magnitude : {0x1p-149f, 0x1p-128f, 0x1p-126f}) {
+            std::vector<float> input((n - 1) * incx + 1, 1.0f);
+            double sum = 0.0;
+            for (int i = 0; i < n; ++i) {
+                float value = (i % 2 == 0) ? magnitude : -0.5f * magnitude;
+                input[i * incx] = value;
+                sum += static_cast<double>(value) * value;
+            }
+            float result = 0.0f;
+            auto status = aclblasSnrm2_npu(Snrm2Arch35Test::handle_, n, input.data(), incx, &result);
+            ASSERT_EQ(status, ACLBLAS_STATUS_SUCCESS);
+            EXPECT_FLOAT_EQ(result, static_cast<float>(std::sqrt(sum))) << "incx=" << incx << ", scale=" << magnitude;
+        }
+    }
+}
+
 INSTANTIATE_TEST_SUITE_P(
     Snrm2, Snrm2Arch35Test, ::testing::ValuesIn(GetCasesFromCsv<Snrm2Param>(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<Snrm2Param>);

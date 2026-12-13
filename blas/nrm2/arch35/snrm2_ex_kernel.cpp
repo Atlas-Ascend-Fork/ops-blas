@@ -27,6 +27,10 @@ constexpr uint32_t ELEMENTS_PER_BLOCK = UB_BYTENUM_PER_BLOCK / BYTENUM_PER_FLOAT
 // ReduceSum/ReduceMax Level-1 单元：256B repeat = 64 个 FP32 元素。
 constexpr uint32_t REDUCE_REPEAT_BYTES = 256;
 constexpr uint32_t ELEMENTS_PER_REPEAT = REDUCE_REPEAT_BYTES / BYTENUM_PER_FLOAT32; // 64
+// 2^24 将最小 FP32 次正规数提升到正规范围，分子和分母同步缩放，保持比值。
+// scale >= 2^-96 时次正规分量的比值小于 2^-30，即便 2^32 项的平方和也小于 2^-28。
+constexpr float SMALL_SCALE_LIMIT = 0x1p-96f;
+constexpr float SCALE_UP = 0x1p24f;
 constexpr float FLOAT32_MAX_VALUE = 3.402823466e38f;
 
 // ===========================================================================
@@ -185,6 +189,11 @@ __aicore__ inline float Snrm2ExAIV<T_in>::ComputeScaledSsq(uint32_t dataCount, f
     } else {
         // inLocal 是 FP32；原地复用为计算缓冲区。
         LocalTensor<float> computeLocal = inLocal.template ReinterpretCast<float>();
+        if (scale < SMALL_SCALE_LIMIT) {
+            Muls(computeLocal, computeLocal, SCALE_UP, dataCount);
+            PipeBarrier<PIPE_V>();
+            scale *= SCALE_UP;
+        }
         Divs(computeLocal, computeLocal, scale, dataCount);
         PipeBarrier<PIPE_V>();
         Mul(computeLocal, computeLocal, computeLocal, dataCount);
@@ -315,6 +324,18 @@ __aicore__ inline void Snrm2ExAIV<T_in>::Process()
 // thread 0 合并所有线程的 (scale, ssq) 对，并将该 core 的
 // (scale_local, ssq_local) 写入 workspace[blkIdx*2 .. +1]。
 // ===========================================================================
+__simt_callee__ inline float ScaleRatio(float value, float scale)
+{
+    // 合并空段时两个尺度都为零，对平方和的贡献为零。
+    if (scale == 0.0f) {
+        return 0.0f;
+    }
+    if (scale < SMALL_SCALE_LIMIT) {
+        return (value * SCALE_UP) / (scale * SCALE_UP);
+    }
+    return value / scale;
+}
+
 __simt_callee__ inline void Snrm2ExSimtMerge(
     const __ubuf__ float* sBuf, const __ubuf__ float* qBuf, uint32_t blockDimX, __gm__ float* wsOut)
 {
@@ -330,10 +351,10 @@ __simt_callee__ inline void Snrm2ExSimtMerge(
             gScale = s;
             gSsq = q;
         } else if (gScale >= s) {
-            float r = s / gScale;
+            float r = ScaleRatio(s, gScale);
             gSsq += q * r * r;
         } else {
-            float r = gScale / s;
+            float r = ScaleRatio(gScale, s);
             gSsq = q + gSsq * r * r;
             gScale = s;
         }
@@ -368,11 +389,11 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void Snrm2ExSimt
         // 增量缩放平方和（可结合，溢出安全）。
         if (ax != 0.0f) {
             if (tScale < ax) {
-                float ratio = tScale / ax;
+                float ratio = ScaleRatio(tScale, ax);
                 tSsq = 1.0f + tSsq * ratio * ratio;
                 tScale = ax;
             } else {
-                float ratio = ax / tScale;
+                float ratio = ScaleRatio(ax, tScale);
                 tSsq = tSsq + ratio * ratio;
             }
         }
