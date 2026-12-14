@@ -56,7 +56,7 @@ aclblasStatus_t aclblasSsymv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 - incx != 0
 - incy != 0
 - lda >= max(1, n)
-- n == 0 时直接返回成功，不访问 alpha、beta、A、x、y，允许这些指针为空。
+- n == 0 时直接返回成功，不访问 alpha、beta、A、x、y，允许这些指针为空；uplo 与 handle 的校验先于 n == 0 早退，uplo 非法时即使 n == 0 也返回 ACLBLAS_STATUS_INVALID_VALUE，两个 arch 在「uplo、handle 校验先于 n == 0 早退」这一语义上口径一致（n < 0 等其余参数校验口径两 arch 仍存在差异）。
 - 对 n > 0 的调用，成功返回只表示 beta 缩放与 alpha * A * x 计算已在 handle stream 上入队，不表示 y 已更新完成；读取或复用 y 前需同步该 stream。
 - Atlas A2/A3（Arch22）上，alpha 或 beta 位于 Device 时，主机分别在 handle stream 上执行 D2H 标量读取并同步该 stream。该同步只完成标量读取，不代表后续 y 更新已完成。
 

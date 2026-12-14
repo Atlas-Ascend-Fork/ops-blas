@@ -75,6 +75,8 @@ static const std::vector<TestCase> gSsymvTests = {
     {"alpha=0 UPPER n=32", ACLBLAS_UPPER, 32, 32, 0.0f, 0.8f, 1, 1, ACLBLAS_STATUS_SUCCESS, 1e-5f},
     {"error: invalid uplo", static_cast<aclblasFillMode_t>(0), 10, 10, 1.0f, 0.0f, 1, 1, ACLBLAS_STATUS_INVALID_VALUE,
      0.f},
+    {"error: invalid uplo n=0", static_cast<aclblasFillMode_t>(0), 0, 1, 1.0f, 0.0f, 1, 1, ACLBLAS_STATUS_INVALID_VALUE,
+     0.f},
     {"error: incx=0", ACLBLAS_LOWER, 10, 10, 1.0f, 0.0f, 0, 1, ACLBLAS_STATUS_INVALID_VALUE, 0.f},
     {"error: incy=0", ACLBLAS_LOWER, 10, 10, 1.0f, 0.0f, 1, 0, ACLBLAS_STATUS_INVALID_VALUE, 0.f},
     {"error: lda < max(1,n)", ACLBLAS_LOWER, 10, 5, 1.0f, 0.0f, 1, 1, ACLBLAS_STATUS_INVALID_VALUE, 0.f},
@@ -128,8 +130,8 @@ static void ComputeSsymvGolden(
             // 列主序 A(i,j) = a[j*lda+i]；非引用三角由对称性取镜像位置的存储值
             uint32_t hi = std::max(row, col);
             uint32_t lo = std::min(row, col);
-            size_t aIdx = (uplo == ACLBLAS_UPPER) ? (static_cast<size_t>(hi) * lda + lo)
-                                                  : (static_cast<size_t>(lo) * lda + hi);
+            size_t aIdx =
+                (uplo == ACLBLAS_UPPER) ? (static_cast<size_t>(hi) * lda + lo) : (static_cast<size_t>(lo) * lda + hi);
             sum += a[aIdx] * x[PhysicalPos(col, n, incx, absIncx)];
         }
         uint32_t yPos = PhysicalPos(row, n, incy, absIncy);

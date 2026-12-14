@@ -33,13 +33,9 @@ aclError ssymv_kernel_do(
     void* stream);
 
 static aclblasStatus_t ValidateSsymvParams(
-    aclblasFillMode_t uplo, int n, int lda, int incx, int incy, const float* alpha, const float* beta, const float* A,
-    const float* x, const float* y)
+    int n, int lda, int incx, int incy, const float* alpha, const float* beta, const float* A, const float* x,
+    const float* y)
 {
-    if (uplo != ACLBLAS_UPPER && uplo != ACLBLAS_LOWER) {
-        OP_LOGE("aclblasSsymv", "invalid uplo=%d", static_cast<int>(uplo));
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
     if (lda < std::max(1, n)) {
         OP_LOGE("aclblasSsymv", "invalid lda=%d, n=%d", lda, n);
         return ACLBLAS_STATUS_INVALID_VALUE;
@@ -81,11 +77,18 @@ aclblasStatus_t aclblasSsymv(
     int incx, const float* beta, float* y, int incy)
 {
     CHECK_RET(n >= 0, OP_LOGE("aclblasSsymv", "invalid n=%d", n); return ACLBLAS_STATUS_INVALID_VALUE);
+    // Same check order as the arch22 entry: validate uplo and handle before the
+    // n == 0 early return so both arches reject (invalid uplo, n == 0) with
+    // ACLBLAS_STATUS_INVALID_VALUE.
+    if (uplo != ACLBLAS_UPPER && uplo != ACLBLAS_LOWER) {
+        OP_LOGE("aclblasSsymv", "invalid uplo=%d", static_cast<int>(uplo));
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
     CHECK_RET(handle != nullptr, OP_LOGE("aclblasSsymv", "handle is nullptr"); return ACLBLAS_STATUS_HANDLE_IS_NULLPTR);
     if (n == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
-    aclblasStatus_t st = ValidateSsymvParams(uplo, n, lda, incx, incy, alpha, beta, A, x, y);
+    aclblasStatus_t st = ValidateSsymvParams(n, lda, incx, incy, alpha, beta, A, x, y);
     if (st != ACLBLAS_STATUS_SUCCESS) {
         return st;
     }
