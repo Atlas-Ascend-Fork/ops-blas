@@ -199,7 +199,7 @@ test/tbsv/ctbsv/
 
 ### 编译
 
-在 ops-blas 仓库根目录运行。
+编译与运行命令均需在 ops-blas 仓库根目录执行。
 
 ```bash
 # 将 CANN_HOME 改为本机 set_env.sh 所在的目录。
