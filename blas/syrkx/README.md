@@ -340,7 +340,7 @@ aclblasStatus_t aclblasCsyrkx(
 
 #### 参数与约束
 
-矩阵为列主序单精度复数（`aclblasComplex`，实部/虚部各 FP32），`A`、`B`、`C` 位于 Device 内存；`alpha`、`beta` 支持 Host 或 Device 标量指针（arch22 通过统一指针探测读取），计算在 handle 绑定的 stream 上异步提交。`uplo` 为 `ACLBLAS_UPPER` 或 `ACLBLAS_LOWER`，仅更新 C 的相应三角（包含对角线，对角线虚部按公式保留、不强制清零），另一三角及 `ldc` 填充保持调用前原值逐位不变。
+矩阵为列主序单精度复数（`aclblasComplex`，实部/虚部各 FP32），`A`、`B`、`C` 位于 Device 内存；`alpha`、`beta` 支持 Host 或 Device 标量指针（Atlas A2/A3 与 Ascend 950PR/950DT 两架构均按指针位置自动探测，Device 标量经 D2H 拷贝并同步 stream 后读取），计算在 handle 绑定的 stream 上异步提交。`uplo` 为 `ACLBLAS_UPPER` 或 `ACLBLAS_LOWER`，仅更新 C 的相应三角（包含对角线，对角线虚部按公式保留、不强制清零），另一三角及 `ldc` 填充保持调用前原值逐位不变。
 
 - `trans = ACLBLAS_OP_N` 时计算 `C = alpha * A * B^T + beta * C`；`A` 和 `B` 为 n×k，`lda`、`ldb` 不小于 `max(1, n)`。
 - `trans = ACLBLAS_OP_T` 或 `ACLBLAS_OP_C` 时计算 `C = alpha * A^T * B + beta * C`；`A` 和 `B` 为 k×n，`lda`、`ldb` 不小于 `max(1, k)`。该对称运算中 `OP_C` 按 `OP_T` 处理，**不取共轭**（ops-blas 扩展语义，与 `aclblasCherkx` 区分）。

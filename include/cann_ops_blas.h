@@ -852,7 +852,11 @@ aclblasStatus_t aclblasSsyrkx(
     const float* A, int lda, const float* B, int ldb, const float* beta, float* C, int ldc);
 
 /** Column-major complex symmetric rank-k cross update of the selected triangle.
- * OP_C is equivalent to OP_T (no conjugation). Scalars reside on the host.
+ * OP_C is equivalent to OP_T (no conjugation). The alpha/beta scalars passed to
+ * aclblasCsyrkx() may be Host or Device pointers on both Atlas A2/A3 and
+ * Ascend 950PR/950DT; the pointer location is auto-detected, and Device
+ * scalars are copied to Host with the handle stream synchronized before the
+ * call returns.
  */
 aclblasStatus_t aclblasCsyrkx(
     aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k, const aclblasComplex* alpha,
