@@ -131,11 +131,11 @@ BLAS 接口遵循严格的参数顺序：
 
 ```c
 // 向量操作
-void cblas_saxpy(const int n, const float alpha, const float *x, 
+void cblas_saxpy(const int n, const float alpha, const float *x,
                  const int incx, float *y, const int incy);
 
 // 点积
-float cblas_sdot(const int n, const float *x, const int incx, 
+float cblas_sdot(const int n, const float *x, const int incx,
                  const float *y, const int incy);
 
 // 范数
@@ -150,16 +150,16 @@ void cblas_sscal(const int n, const float alpha, float *x, const int incx);
 ```c
 // 通用矩阵-向量乘法
 void cblas_sgemv(const enum CBLAS_ORDER order,
-                 const enum CBLAS_TRANSPOSE trans, 
+                 const enum CBLAS_TRANSPOSE trans,
                  const int m, const int n,
                  const float alpha, const float *A, const int lda,
                  const float *x, const int incx,
                  const float beta, float *y, const int incy);
 
 // 三角矩阵-向量乘法
-void cblas_strmv(const enum CBLAS_ORDER order, 
+void cblas_strmv(const enum CBLAS_ORDER order,
                  const enum CBLAS_UPLO uplo,
-                 const enum CBLAS_TRANSPOSE trans, 
+                 const enum CBLAS_TRANSPOSE trans,
                  const enum CBLAS_DIAG diag,
                  const int n, const float *A, const int lda,
                  float *x, const int incx);
