@@ -27,7 +27,7 @@ class ReferenceBlasDiscoveryTest(unittest.TestCase):
 
     def test_installer_finds_installed_cblas_header(self):
         result = subprocess.run(
-            [str(ROOT / "tests/host/test_installer_cblas_header.sh")],
+            [str(ROOT / "test/host/test_installer_cblas_header.sh")],
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

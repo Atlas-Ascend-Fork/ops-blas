@@ -68,10 +68,9 @@
 ├── .agent                                              # Agent 工作流配置（技能定义与初始化脚本）
 │   ├── init.sh                                         # Agent 环境初始化脚本
 │   └── skills                                          # Agent 技能定义（repo-build-guide、repo-coding-rules 等）
-├── tests                                               # Host 侧脚本自测（区别于 test/ 的算子级 C++ 测试）
-│   └── host                                            # 脚本自测用例（安装、依赖探测、设备选择等）
-├── test                                                # 算子级测试（BUILD_TEST=ON 且配置 TEST_NAMES 时参与构建）
+├── test                                                # 测试目录：算子级 C++ 测试（BUILD_TEST=ON 且配置 TEST_NAMES 时参与构建）与 Host 侧脚本自测
 │   ├── CMakeLists.txt                                  # 按 TEST_NAMES 批量 add_subdirectory
+│   ├── host                                            # Host 侧脚本自测用例（安装、依赖探测、设备选择等）
 │   └── ${op}                                           # 算子目录（如 gbmv、dot、scal）
 │       └── ${interface}                                # 精度接口子目录（如 sgbmv、sdot、sscal），对应单个接口的测试
 │           ├── CMakeLists.txt
