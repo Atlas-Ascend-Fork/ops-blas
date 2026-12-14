@@ -9,17 +9,35 @@
  */
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
 #include "verify.h"
 #include "blas_test.h"
 #include "csv_loader.h"
+#include "../../../../blas/geqrf_batched/arch35/sgeqrf_batched_tiling_data.h"
 #include "sgeqrf_batched_param.h"
 #include "sgeqrf_batched_golden.h"
 #include "sgeqrf_batched_npu_wrapper.h"
 
 class SgeqrfBatchedArch35Test : public BlasTest<SgeqrfBatchedParam> {};
+
+// Test-side mirror of the documented n-limit contract (README constraint): the
+// arch35 SIMT kernel stores Householder coefficients in a fixed 2048-element UB
+// array behind the warp reduction area, whose last slot is numWarps + n - 2.
+// Constants come from sgeqrf_batched_tiling_data.h, shared with host validation.
+static uint32_t SgeqrfBatchedTestNumWarps(int m)
+{
+    uint32_t numThreads = (static_cast<uint32_t>(m) + 31U) / 32U * 32U;
+    if (numThreads < 32U) {
+        numThreads = 32U;
+    }
+    if (numThreads > GEQRF_SIMT_THREADS) {
+        numThreads = GEQRF_SIMT_THREADS;
+    }
+    return numThreads / 32U;
+}
 
 // Null handle test — separate TEST_F per convention
 TEST_F(SgeqrfBatchedArch35Test, NullHandle)
@@ -78,11 +96,32 @@ static void VerifyBatchOutputs(
     for (int b = 0; b < effectiveBatch; b++) {
         if (tauSize > 0) {
             std::string batchCaseId = p.caseName + "_Tau_batch" + std::to_string(b);
-            EXPECT_TRUE(
-                Verifier::verifyVector(
-                    tauPtrs[b], tauGoldenPtrs[b], static_cast<size_t>(tauSize), 1, cfg, batchCaseId));
+            EXPECT_TRUE(Verifier::verifyVector(
+                tauPtrs[b], tauGoldenPtrs[b], static_cast<size_t>(tauSize), 1, cfg, batchCaseId));
         }
     }
+}
+
+static int ExpectedInfoFor(const SgeqrfBatchedParam& p, float* const* aArrayPtr, float* const* tauArrayPtr)
+{
+    int expectedInfo = ACLBLAS_LAPACK_INFO_OK;
+    if (p.m < 0)
+        expectedInfo = ACLBLAS_LAPACK_INFO_ARG_1;
+    else if (p.n < 0)
+        expectedInfo = ACLBLAS_LAPACK_INFO_ARG_2;
+    else if (
+        p.m > 0 && p.batchSize > 0 && p.n >= 2 &&
+        SgeqrfBatchedTestNumWarps(p.m) + static_cast<uint32_t>(p.n - 2) >= GEQRF_SMEM_SIZE)
+        expectedInfo = ACLBLAS_LAPACK_INFO_ARG_2;
+    else if (p.lda < std::max(1, p.m))
+        expectedInfo = ACLBLAS_LAPACK_INFO_ARG_4;
+    else if (p.batchSize < 0)
+        expectedInfo = ACLBLAS_LAPACK_INFO_ARG_6;
+    else if (p.batchSize > 0 && aArrayPtr == nullptr)
+        expectedInfo = ACLBLAS_LAPACK_INFO_ARG_3;
+    else if (p.batchSize > 0 && p.m > 0 && p.n > 0 && tauArrayPtr == nullptr)
+        expectedInfo = ACLBLAS_LAPACK_INFO_ARG_5;
+    return expectedInfo;
 }
 
 TEST_P(SgeqrfBatchedArch35Test, CsvDriven)
@@ -103,19 +142,7 @@ TEST_P(SgeqrfBatchedArch35Test, CsvDriven)
     float** tauArrayPtr = p.tauArrayNull ? nullptr : (tauPtrs.empty() ? nullptr : tauPtrs.data());
     std::vector<int> infoHost(std::max(1, effectiveBatch), 0);
 
-    int expectedInfo = ACLBLAS_LAPACK_INFO_OK;
-    if (p.m < 0)
-        expectedInfo = ACLBLAS_LAPACK_INFO_ARG_1;
-    else if (p.n < 0)
-        expectedInfo = ACLBLAS_LAPACK_INFO_ARG_2;
-    else if (p.lda < std::max(1, p.m))
-        expectedInfo = ACLBLAS_LAPACK_INFO_ARG_4;
-    else if (p.batchSize < 0)
-        expectedInfo = ACLBLAS_LAPACK_INFO_ARG_6;
-    else if (p.batchSize > 0 && aArrayPtr == nullptr)
-        expectedInfo = ACLBLAS_LAPACK_INFO_ARG_3;
-    else if (p.batchSize > 0 && p.m > 0 && p.n > 0 && tauArrayPtr == nullptr)
-        expectedInfo = ACLBLAS_LAPACK_INFO_ARG_5;
+    const int expectedInfo = ExpectedInfoFor(p, aArrayPtr, tauArrayPtr);
 
     aclblasStatus_t ret = aclblasSgeqrfBatched_npu(
         SgeqrfBatchedArch35Test::handle_, p.m, p.n, reinterpret_cast<float* const*>(aArrayPtr), p.lda,

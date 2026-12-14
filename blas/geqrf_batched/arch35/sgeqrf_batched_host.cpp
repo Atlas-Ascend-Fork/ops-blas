@@ -22,6 +22,20 @@ aclError sgeqrf_batched_kernel_do(
 
 static const char* const TAG = "aclblasSgeqrfBatched";
 
+// Mirrors the kernel-side thread setup in sgeqrf_batched_kernel.cpp: threads =
+// round_up(m, 32) clamped to [32, GEQRF_SIMT_THREADS], warps = threads / 32.
+static uint32_t GetGeqrfBatchedNumWarps(uint32_t m)
+{
+    uint32_t numThreads = (m + 31U) / 32U * 32U;
+    if (numThreads < 32U) {
+        numThreads = 32U;
+    }
+    if (numThreads > GEQRF_SIMT_THREADS) {
+        numThreads = GEQRF_SIMT_THREADS;
+    }
+    return numThreads / 32U;
+}
+
 static aclblasStatus_t ValidateGeqrfBatchedParams(
     int m, int n, float* const Aarray[], int lda, float* const TauArray[], int batchSize, int* info)
 {
@@ -32,6 +46,20 @@ static aclblasStatus_t ValidateGeqrfBatchedParams(
     }
     if (n < 0) {
         OP_LOGE(TAG, "n must be >= 0, got %d", n);
+        *info = ACLBLAS_LAPACK_INFO_ARG_2;
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    // The SIMT kernel keeps Householder coefficients in a fixed-size UB scratch
+    // array behind the warp reduction area: column c of step i uses slot
+    // numWarps + (c - i - 1), whose maximum index numWarps + n - 2 (i = 0,
+    // c = n - 1) must stay within GEQRF_SMEM_SIZE. The limit only applies to
+    // calls that actually launch the kernel: m == 0 or batchSize == 0 hits the
+    // SUCCESS fast return below and never touches the scratch array.
+    const uint32_t numWarps = GetGeqrfBatchedNumWarps(static_cast<uint32_t>(m));
+    if (m > 0 && batchSize > 0 && n >= 2 && numWarps + static_cast<uint32_t>(n - 2) >= GEQRF_SMEM_SIZE) {
+        OP_LOGE(
+            TAG, "n must satisfy numWarps + n - 2 < %u (numWarps=%u derived from m=%d), got n=%d", GEQRF_SMEM_SIZE,
+            numWarps, m, n);
         *info = ACLBLAS_LAPACK_INFO_ARG_2;
         return ACLBLAS_STATUS_INVALID_VALUE;
     }

@@ -38,7 +38,7 @@ aclblasStatus_t aclblasSgeqrfBatched(aclblasHandle_t handle, int m, int n, float
 |--------|----------|---------|------|
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，Host 内存 |
 | m | 输入 | int | 每个矩阵 Aarray[i] 的行数，要求 m >= 0，Host 内存 |
-| n | 输入 | int | 每个矩阵 Aarray[i] 的列数，要求 n >= 0，Host 内存 |
+| n | 输入 | int | 每个矩阵 Aarray[i] 的列数，要求 n >= 0，且 n + numWarps <= 2049，其中 numWarps = min(max(round_up(m, 32), 32), 2048) / 32 为 kernel 单 block 的 warp 数，Host 内存 |
 | Aarray | 输入/输出 | float *const []（FP32） | 设备端指针数组，每个元素指向一个 m x n 列主序矩阵。输入时包含原始矩阵，输出时下三角存储 Householder 向量 v，上三角存储 R，Device 内存 |
 | lda | 输入 | int | 矩阵 Aarray[i] 的前导维度，要求 lda >= max(1, m)，Host 内存 |
 | TauArray | 输出 | float *const []（FP32） | 设备端指针数组，每个元素指向维度 min(m, n) 的向量，存储 Householder 标量因子 tau，Device 内存 |
@@ -49,12 +49,13 @@ aclblasStatus_t aclblasSgeqrfBatched(aclblasHandle_t handle, int m, int n, float
 
 - m >= 0, n >= 0, batchSize >= 0
 - lda >= max(1, m)
+- n + numWarps <= 2049，其中 numWarps = min(max(round_up(m, 32), 32), 2048) / 32 为 kernel 单 block 的 warp 数。kernel 将 Householder 系数存放在固定 2048 元素的 UB 共享数组中 warp 归约区之后，最大下标为 numWarps + n - 2，超出容量时为越界访问，故对 n 施加上限；不满足时返回 `ACLBLAS_STATUS_INVALID_VALUE`，`info` 置为 `-2`，不启动 kernel。该上限仅约束实际下发 kernel 的调用（`m > 0` 且 `batchSize > 0` 且 `n >= 2`）；`m == 0` 或 `batchSize == 0` 的调用不会访问该共享数组，按快速返回语义返回 `ACLBLAS_STATUS_SUCCESS`，不受该上限影响
 
 #### info 返回值与错误状态
 
 - `handle == NULL` 时返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`，此时不写入 `info`；`info == NULL` 时返回 `ACLBLAS_STATUS_INVALID_VALUE`，因没有可写的输出指针，不写入 `info`。
 - `info` 使用 LAPACK 风格的参数编号，不计入 `handle` 和 `info` 本身。参数校验失败时返回 `ACLBLAS_STATUS_INVALID_VALUE`，并将 `info` 设为对应的负参数序号：`m` 为 `-1`，`n` 为 `-2`，`Aarray` 为 `-3`，`lda` 为 `-4`，`TauArray` 为 `-5`，`batchSize` 为 `-6`。
-- 参数校验顺序为 `handle`、`info`、`m`、`n`、`lda`、`batchSize`、数组指针。`batchSize > 0` 时 `Aarray` 不能为空；仅当 `batchSize > 0` 且 `m > 0` 且 `n > 0` 时 `TauArray` 不能为空。
+- 参数校验顺序为 `handle`、`info`、`m`、`n`（含 `n + numWarps <= 2049` 上限）、`lda`、`batchSize`、数组指针。`batchSize > 0` 时 `Aarray` 不能为空；仅当 `batchSize > 0` 且 `m > 0` 且 `n > 0` 时 `TauArray` 不能为空。
 - 参数有效且 `m == 0`、`n == 0` 或 `batchSize == 0` 时，不执行分解，返回 `ACLBLAS_STATUS_SUCCESS` 并将 `info` 设为 `0`。正常完成分解时也将 `info` 设为 `0`。
 
 #### 调用示例

@@ -16,9 +16,6 @@
 
 using namespace AscendC;
 
-constexpr uint32_t GEQRF_SIMT_THREADS = 2048;
-constexpr uint32_t GEQRF_SMEM_SIZE = 2048;
-
 __ubuf__ float g_smem[GEQRF_SMEM_SIZE];
 
 __simt_callee__ __aicore__ inline float WarpReduceSum(float val)

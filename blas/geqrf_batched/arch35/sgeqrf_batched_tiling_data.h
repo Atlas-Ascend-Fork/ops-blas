@@ -12,6 +12,12 @@
 
 #include <cstdint>
 
+// Shared between host-side validation and the arch35 SIMT kernel.
+constexpr uint32_t GEQRF_SIMT_THREADS = 2048;
+// Fixed-size UB scratch array in the SIMT kernel: warp reduction area plus
+// Householder coefficient area (see sgeqrf_batched_kernel.cpp).
+constexpr uint32_t GEQRF_SMEM_SIZE = 2048;
+
 #pragma pack(push, 4)
 struct GeqrfBatchedTilingData {
     uint32_t m;
@@ -24,4 +30,3 @@ struct GeqrfBatchedTilingData {
     uint32_t batchTail;
 };
 #pragma pack(pop)
-
