@@ -597,11 +597,11 @@ aclblasStatus_t aclblasStrttp(
  *         - ACLBLAS_STATUS_SUCCESS            成功；
  *         - ACLBLAS_STATUS_NOT_INITIALIZED    handle 未初始化；
  *         - ACLBLAS_STATUS_INVALID_VALUE      参数非法（如 n < 0 或 lda < max(1, n)）；
- *         - ACLBLAS_STATUS_INVALID_HANDLE     handle 无效；
+ *         - ACLBLAS_STATUS_HANDLE_IS_NULLPTR  handle 为空指针；
  *         - ACLBLAS_STATUS_EXECUTION_FAILED   设备端执行失败。
  *
  * @note 复数类型为 aclblasComplex（与库内其他复数例程保持一致，例如 aclblasCgemm）。
- * @note 本函数为同步接口；异步版本（如后续提供 aclblasCtrttpAsync）需单独声明。
+ * @note aclblasCtrttp() 为异步下发接口，调用方须在使用结果前同步绑定的 stream。
  * @see aclblasStrttp
  */
 
@@ -885,9 +885,9 @@ aclblasStatus_t aclblasCsyrk(
     const aclblasComplex* A, int lda, const aclblasComplex* beta, aclblasComplex* C, int ldc);
 
 aclblasStatus_t aclblasCsyrkEx(
-    aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k,
-    const aclblasComplex* alpha, const void* A, aclDataType Atype, int lda, const aclblasComplex* beta,
-    aclblasComplex* C, aclDataType Ctype, int ldc);
+    aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k, const aclblasComplex* alpha,
+    const void* A, aclDataType Atype, int lda, const aclblasComplex* beta, aclblasComplex* C, aclDataType Ctype,
+    int ldc);
 
 aclblasStatus_t aclblasCsymm(
     aclblasHandle_t handle, aclblasSideMode_t side, aclblasFillMode_t uplo, int m, int n, const aclblasComplex* alpha,
