@@ -374,11 +374,11 @@ bool LaunchStrictNarrowIfNeeded(const Csyr2kLaunchArgs& args)
     Csyr2kStrictNarrowTilingData tiling{args.n, args.k, args.lda, args.ldb, args.ldc, static_cast<uint8_t>(args.uplo)};
     OP_LOGI(OP_TAG, "launching ordered narrow reduction: n=%u k=%u", args.n, args.k);
     csyr2k_strict_narrow_kernel_do(
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.a)),
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.b)),
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.alpha)),
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.beta)), reinterpret_cast<GM_ADDR>(args.c), tiling, 1,
-        args.handle->stream);
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.a)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.b)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.alpha)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.beta)), reinterpret_cast<uint8_t*>(args.c), tiling,
+        1, args.handle->stream);
     return true;
 }
 
@@ -396,9 +396,9 @@ aclblasStatus_t LaunchExactFastPrepare(const Csyr2kLaunchArgs& args, const Csyr2
     }
     Csyr2kFastPrepareTilingData tiling{state.matrixRows, state.matrixCols, args.lda, args.ldb};
     csyr2k_half_prepare_kernel_do(
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.a)),
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.b)),
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.alpha)), state.workspace.arHalf,
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.a)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.b)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.alpha)), state.workspace.arHalf,
         state.workspace.arLow, state.workspace.adHalf, state.workspace.adLow, state.workspace.asHalf,
         state.workspace.asLow, state.workspace.brHalf, state.workspace.brLow, state.workspace.biHalf,
         state.workspace.biLow, state.workspace.bsHalf, state.workspace.bsLow, state.workspace.fastFlags, tiling,
@@ -415,8 +415,8 @@ void LaunchDeinterleave(const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& s
                                         args.ldb,         state.fastFlagCount, state.deinterleaveBlocks};
     OP_LOGI(OP_TAG, "launching SIMD deinterleave kernel: blocks=%u", state.deinterleaveBlocks);
     csyr2k_deinterleave_kernel_do(
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.a)),
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.b)), state.workspace.ar, state.workspace.ai,
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.a)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.b)), state.workspace.ar, state.workspace.ai,
         state.workspace.br, state.workspace.bi, state.workspace.fastFlags, tiling, state.deinterleaveBlocks,
         args.handle->stream);
 }
@@ -442,16 +442,16 @@ aclblasStatus_t PrepareCsyr2kLaunch(const Csyr2kLaunchArgs& args, Csyr2kLaunchSt
     state.enableExactFast =
         ((args.n >= CSYR2K_ARCH35_EXACT_FAST_MIN_N && args.k >= CSYR2K_ARCH35_EXACT_FAST_MIN_K) ||
          (args.n >= CSYR2K_ARCH35_EXACT_FAST_LARGE_N && args.k >= CSYR2K_ARCH35_EXACT_FAST_LARGE_N_MIN_K)) &&
-                            args.k <= CSYR2K_ARCH35_EXACT_FAST_MAX_K;
+        args.k <= CSYR2K_ARCH35_EXACT_FAST_MAX_K;
     state.fastFlagCount = state.enableExactFast ? 1U : 0U;
     state.routeFlagCount = state.fastFlagCount;
     state.directTriangleTile = std::min<uint32_t>(args.n, CSYR2K_ARCH35_DIRECT_TRIANGLE_TILE);
-    state.useMixEpilogue =
-        state.enableExactFast && args.n == CSYR2K_ARCH35_MIX_Q8_MATRIX_SIZE &&
-        args.k == CSYR2K_ARCH35_MIX_Q8_MATRIX_SIZE && args.uplo == ACLBLAS_UPPER &&
-        args.normalizedTrans == ACLBLAS_OP_N && state.directTriangleTile == CSYR2K_ARCH35_MIX_Q8_MACRO_TILE &&
-        state.usedAicCoreNum == CSYR2K_ARCH35_MIX_Q8_AIC_CORE_COUNT &&
-        state.deinterleaveBlocks == CSYR2K_ARCH35_MIX_Q8_DEINTERLEAVE_BLOCK_COUNT;
+    state.useMixEpilogue = state.enableExactFast && args.n == CSYR2K_ARCH35_MIX_Q8_MATRIX_SIZE &&
+                           args.k == CSYR2K_ARCH35_MIX_Q8_MATRIX_SIZE && args.uplo == ACLBLAS_UPPER &&
+                           args.normalizedTrans == ACLBLAS_OP_N &&
+                           state.directTriangleTile == CSYR2K_ARCH35_MIX_Q8_MACRO_TILE &&
+                           state.usedAicCoreNum == CSYR2K_ARCH35_MIX_Q8_AIC_CORE_COUNT &&
+                           state.deinterleaveBlocks == CSYR2K_ARCH35_MIX_Q8_DEINTERLEAVE_BLOCK_COUNT;
     aclblasStatus_t status = PrepareWorkspace(
         args.handle, args.n, args.k, state.matrixRows, state.matrixCols, state.enableExactFast, state.fastFlagCount,
         state.workspace);
@@ -491,11 +491,12 @@ void LaunchMixEpilogue(
     combineTiling.uploMode = static_cast<uint8_t>(args.uplo);
     combineTiling.mixOffdiagEnabled = 1;
     csyr2k_gemm_mix_epilogue_kernel_do(
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.a)),
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.b)), ws.ar, ws.ai, ws.br, ws.bi, ws.arHalf, ws.arLow,
-        ws.adHalf, ws.adLow, ws.asHalf, ws.asLow, ws.brHalf, ws.brLow, ws.biHalf, ws.biLow, ws.bsHalf, ws.bsLow, ws.t1,
-        ws.t2, ws.t3, ws.t4, ws.fastAggregateFlag, reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.alpha)),
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.beta)), reinterpret_cast<GM_ADDR>(args.c),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.a)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.b)), ws.ar, ws.ai, ws.br, ws.bi, ws.arHalf,
+        ws.arLow, ws.adHalf, ws.adLow, ws.asHalf, ws.asLow, ws.brHalf, ws.brLow, ws.biHalf, ws.biLow, ws.bsHalf,
+        ws.bsLow, ws.t1, ws.t2, ws.t3, ws.t4, ws.fastAggregateFlag,
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.alpha)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.beta)), reinterpret_cast<uint8_t*>(args.c),
         gemmTiling, deinterleaveTiling, combineTiling, state.usedAicCoreNum, args.handle->stream);
 }
 
@@ -587,8 +588,8 @@ void LaunchCombine(const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& state)
         state.workspace.totalBytes);
     csyr2k_combine_kernel_do(
         state.workspace.t1, state.workspace.t2, state.workspace.t3, state.workspace.t4,
-        state.workspace.fastAggregateFlag, reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.alpha)),
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(args.beta)), reinterpret_cast<GM_ADDR>(args.c), tiling,
+        state.workspace.fastAggregateFlag, reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.alpha)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.beta)), reinterpret_cast<uint8_t*>(args.c), tiling,
         blocks, args.handle->stream);
 }
 

@@ -894,7 +894,7 @@ extern "C" __global__ __aicore__ void cgeam_merged_transpose_kernel(
 }
 
 aclError cgeam_kernel_do(
-    GM_ADDR A, GM_ADDR B, GM_ADDR C, const CgeamTilingData& tiling, uint32_t numBlocks, aclrtStream stream)
+    uint8_t* A, uint8_t* B, uint8_t* C, const CgeamTilingData& tiling, uint32_t numBlocks, aclrtStream stream)
 {
     // issue #1783: 预清线程历史残留错误后发射并返回本次发射状态，host 据此判定，
     // 替代 PeekAtLastError 的不消费检查（对齐 sdot kernel_do 口径）

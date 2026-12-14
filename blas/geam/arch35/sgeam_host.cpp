@@ -123,12 +123,12 @@ aclblasStatus_t LaunchSgeamKernel(
         "aclblasSgeam", "Tiling: tileM=%u, colBlocks=%u, mBlocks=%u, totalBlocks=%u", tiling.tileM, tiling.colBlocks,
         tiling.mBlocks, numBlocks);
 
-    // Convert pointers to GM_ADDR. When alpha/beta value is 0, A/B may be nullptr;
+    // Convert pointers to uint8_t*. When alpha/beta value is 0, A/B may be nullptr;
     // use C as a dummy valid GM address to avoid hardware issues with null descriptors.
     // (Kernel skips reading A/B based on alphaIsZero/betaIsZero tiling flags.)
-    GM_ADDR gmC = reinterpret_cast<GM_ADDR>(C);
-    GM_ADDR gmA = (A != nullptr) ? reinterpret_cast<GM_ADDR>(const_cast<float*>(A)) : gmC;
-    GM_ADDR gmB = (B != nullptr) ? reinterpret_cast<GM_ADDR>(const_cast<float*>(B)) : gmC;
+    uint8_t* gmC = reinterpret_cast<uint8_t*>(C);
+    uint8_t* gmA = (A != nullptr) ? reinterpret_cast<uint8_t*>(const_cast<float*>(A)) : gmC;
+    uint8_t* gmB = (B != nullptr) ? reinterpret_cast<uint8_t*>(const_cast<float*>(B)) : gmC;
 
     // Launch kernel
     // issue #1783: kernel_do 内部已预清线程残留错误并返回本次发射状态，

@@ -144,13 +144,15 @@ __aicore__ inline void LoadATile(
     ndA.dstNzMatrixStride = 0;
     ndA.srcNdMatrixStride = 0;
     if (!st.tiling.isTransA) {
-        aOffset = st.aBaseOffset + static_cast<uint64_t>(mi) * BASE_M * st.tiling.lda + static_cast<uint64_t>(kIdx) * BASE_K;
+        aOffset =
+            st.aBaseOffset + static_cast<uint64_t>(mi) * BASE_M * st.tiling.lda + static_cast<uint64_t>(kIdx) * BASE_K;
         ndA.nValue = curM;
         ndA.dValue = curK;
         ndA.srcDValue = static_cast<uint32_t>(st.tiling.lda);
         ndA.dstNzC0Stride = RoundUp(curM, CUBE_BLOCK);
     } else {
-        aOffset = st.aBaseOffset + static_cast<uint64_t>(kIdx) * BASE_K * st.tiling.lda + static_cast<uint64_t>(mi) * BASE_M;
+        aOffset =
+            st.aBaseOffset + static_cast<uint64_t>(kIdx) * BASE_K * st.tiling.lda + static_cast<uint64_t>(mi) * BASE_M;
         ndA.nValue = curK;
         ndA.dValue = curM;
         ndA.srcDValue = static_cast<uint32_t>(st.tiling.lda);
@@ -192,15 +194,15 @@ __aicore__ inline void LoadBTile(
     ndB.dstNzMatrixStride = 0;
     ndB.srcNdMatrixStride = 0;
     if (!st.tiling.isTransB) {
-        bOffset = st.bBaseOffset + static_cast<uint64_t>(kIdx) * BASE_K * st.tiling.ldb +
-                  static_cast<uint64_t>(ni) * BASE_N;
+        bOffset =
+            st.bBaseOffset + static_cast<uint64_t>(kIdx) * BASE_K * st.tiling.ldb + static_cast<uint64_t>(ni) * BASE_N;
         ndB.nValue = curK;
         ndB.dValue = curN;
         ndB.srcDValue = static_cast<uint32_t>(st.tiling.ldb);
         ndB.dstNzC0Stride = RoundUp(curK, CUBE_BLOCK);
     } else {
-        bOffset = st.bBaseOffset + static_cast<uint64_t>(ni) * BASE_N * st.tiling.ldb +
-                  static_cast<uint64_t>(kIdx) * BASE_K;
+        bOffset =
+            st.bBaseOffset + static_cast<uint64_t>(ni) * BASE_N * st.tiling.ldb + static_cast<uint64_t>(kIdx) * BASE_K;
         ndB.nValue = curN;
         ndB.dValue = curK;
         ndB.srcDValue = static_cast<uint32_t>(st.tiling.ldb);
@@ -232,12 +234,8 @@ __aicore__ inline void LoadBTile(
 
 template <uint32_t BASE_M, uint32_t BASE_K, uint32_t BASE_N, uint32_t C0_VAL>
 __aicore__ inline void ProcessNTile(
-    const SgemmCubeState& st,
-    AscendC::GlobalTensor<float>& bGM,
-    AscendC::LocalTensor<float>& a2,
-    AscendC::LocalTensor<float>& b1,
-    AscendC::LocalTensor<float>& b2,
-    uint32_t mi, uint32_t ni, uint32_t kIdx,
+    const SgemmCubeState& st, AscendC::GlobalTensor<float>& bGM, AscendC::LocalTensor<float>& a2,
+    AscendC::LocalTensor<float>& b1, AscendC::LocalTensor<float>& b2, uint32_t mi, uint32_t ni, uint32_t kIdx,
     uint32_t mStart, uint32_t nStart, uint32_t curM, uint32_t curK)
 {
     constexpr uint32_t C0_TILE_BYTES = BASE_M * BASE_N * sizeof(float);
@@ -262,9 +260,8 @@ __aicore__ inline void ProcessNTile(
 // Direct-write-C scenario: ldc=original ldc, aligned when ldc >= ni*BASE_N + CeilAlign(tailN,16).
 template <uint32_t BASE_M, uint32_t BASE_N>
 __aicore__ inline void WriteFixpipeBlock(
-    const SgemmCubeState& st,
-    AscendC::GlobalTensor<float>& cGM,
-    uint32_t mStart, uint32_t mEnd, uint32_t nStart, uint32_t nEnd)
+    const SgemmCubeState& st, AscendC::GlobalTensor<float>& cGM, uint32_t mStart, uint32_t mEnd, uint32_t nStart,
+    uint32_t nEnd)
 {
     constexpr uint32_t C0_TILE_BYTES = BASE_M * BASE_N * sizeof(float);
     for (uint32_t mi = mStart; mi < mEnd; mi++) {
@@ -273,10 +270,8 @@ __aicore__ inline void WriteFixpipeBlock(
         for (uint32_t ni = nStart; ni < nEnd; ni++) {
             uint32_t curN = (ni != st.baseNCount) ? BASE_N : st.tailN;
             uint32_t cTileIdx = (mi - mStart) * st.nBlockSize + (ni - nStart);
-            AscendC::LocalTensor<float> c0(
-                AscendC::TPosition::CO1, cTileIdx * C0_TILE_BYTES, BASE_M * BASE_N);
-            uint64_t cOffset = st.cBaseOffset +
-                               static_cast<uint64_t>(mi) * BASE_M * st.tiling.ldc +
+            AscendC::LocalTensor<float> c0(AscendC::TPosition::CO1, cTileIdx * C0_TILE_BYTES, BASE_M * BASE_N);
+            uint64_t cOffset = st.cBaseOffset + static_cast<uint64_t>(mi) * BASE_M * st.tiling.ldc +
                                static_cast<uint64_t>(ni) * BASE_N;
             // Tail block nSize alignment: align to 16 when safe, fallback to curN otherwise
             uint32_t nSizeFixpipe = curN;
@@ -326,16 +321,13 @@ extern "C" __global__ __cube__ void sgemm_ex_cube_kernel(
             uint32_t nStart = nb * st.nBlockSize;
             uint32_t nEnd = (nStart + st.nBlockSize < st.nLoopCount) ? nStart + st.nBlockSize : st.nLoopCount;
             for (uint32_t kIdx = 0; kIdx < st.kLoopCount; kIdx++) {
-                uint32_t curK = (kIdx == st.kLoopCount - 1)
-                                    ? (static_cast<uint32_t>(st.tiling.k) - kIdx * 8)
-                                    : 8;
+                uint32_t curK = (kIdx == st.kLoopCount - 1) ? (static_cast<uint32_t>(st.tiling.k) - kIdx * 8) : 8;
                 for (uint32_t mi = mStart; mi < mEnd; mi++) {
                     uint32_t curM = (mi != st.baseMCount) ? 32 : st.tailM;
                     uint32_t curMAlign = (mi != st.baseMCount) ? 32 : st.tailMAlign;
                     LoadATile<32, 8, 8>(st, aGM, a1, a2, mi, kIdx, curM, curK, curMAlign);
                     for (uint32_t ni = nStart; ni < nEnd; ni++) {
-                        ProcessNTile<32, 8, 16, 8>(
-                            st, bGM, a2, b1, b2, mi, ni, kIdx, mStart, nStart, curM, curK);
+                        ProcessNTile<32, 8, 16, 8>(st, bGM, a2, b1, b2, mi, ni, kIdx, mStart, nStart, curM, curK);
                     }
                 }
             }
@@ -348,9 +340,7 @@ extern "C" __global__ __cube__ void sgemm_ex_cube_kernel(
 
 // Cube kernel launcher
 void sgemm_ex_kernel_do(
-    uint32_t numBlocks, void* stream,
-    GM_ADDR a, GM_ADDR b, GM_ADDR c,
-    const SgemmExTilingData& tilingData)
+    uint32_t numBlocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, const SgemmExTilingData& tilingData)
 {
     sgemm_ex_cube_kernel<<<numBlocks, nullptr, stream>>>(a, b, c, tilingData);
 }
@@ -367,14 +357,13 @@ constexpr int32_t AB_BUF_NUM = 1;
 class SgemmExAlphaBetaKernel {
 public:
     __aicore__ inline void Init(
-        __gm__ uint8_t* tempAB, __gm__ uint8_t* cOrig, __gm__ uint8_t* cOut,
-        SgemmExTilingData tiling, TPipe* pipe)
+        __gm__ uint8_t* tempAB, __gm__ uint8_t* cOrig, __gm__ uint8_t* cOut, SgemmExTilingData tiling, TPipe* pipe)
     {
         pipe_ = pipe;
         m_ = tiling.m;
         n_ = tiling.n;
-        ldc_ = tiling.ldc;     // tempAB row stride (= CeilAlign(m, 16))
-        cLdc_ = tiling.cLdc;   // C matrix original ldc
+        ldc_ = tiling.ldc;   // tempAB row stride (= CeilAlign(m, 16))
+        cLdc_ = tiling.cLdc; // C matrix original ldc
         alpha_ = tiling.alpha;
         beta_ = tiling.beta;
         hasBeta_ = tiling.hasBeta;
@@ -485,8 +474,7 @@ private:
 };
 
 extern "C" __global__ __aicore__ void sgemm_ex_alpha_beta_kernel(
-    __gm__ uint8_t* tempAB, __gm__ uint8_t* cOrig, __gm__ uint8_t* cOut,
-    SgemmExTilingData tiling)
+    __gm__ uint8_t* tempAB, __gm__ uint8_t* cOrig, __gm__ uint8_t* cOut, SgemmExTilingData tiling)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     TPipe pipe;
@@ -497,8 +485,7 @@ extern "C" __global__ __aicore__ void sgemm_ex_alpha_beta_kernel(
 
 // Vector kernel launcher
 void sgemm_ex_alpha_beta_do(
-    uint32_t numBlocks, void* stream,
-    GM_ADDR tempAB, GM_ADDR cOrig, GM_ADDR cOut,
+    uint32_t numBlocks, void* stream, uint8_t* tempAB, uint8_t* cOrig, uint8_t* cOut,
     const SgemmExTilingData& tilingData)
 {
     sgemm_ex_alpha_beta_kernel<<<numBlocks, nullptr, stream>>>(tempAB, cOrig, cOut, tilingData);

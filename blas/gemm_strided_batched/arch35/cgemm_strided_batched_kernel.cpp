@@ -10,6 +10,7 @@
 
 #include "cgemm_strided_batched_cube.h"
 #include "cgemm_strided_batched_vector.h"
+#include "cgemm_strided_batched_kernel.h"
 
 // Vector packing primitives and compensated-input preparation.
 namespace {
@@ -953,7 +954,7 @@ extern "C" __global__ __aicore__ void cgemm_sb_fused_kernel(
     }
 }
 void cgemm_sb_fused_do(
-    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR ws, const CgemmSbTiling& t)
+    uint32_t blocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* ws, const CgemmSbTiling& t)
 {
     cgemm_sb_fused_kernel<<<blocks, nullptr, stream>>>(a, b, c, ws, t);
 }
@@ -966,7 +967,7 @@ extern "C" __global__ __aicore__ void cgemm_sb_dense_vector_kernel(
     CgemmSbRunVector<false>(a, b, c, ws, t, pack);
 }
 void cgemm_sb_dense_vector_do(
-    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR workspace, const CgemmSbTiling& t,
+    uint32_t blocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* workspace, const CgemmSbTiling& t,
     bool pack)
 {
     cgemm_sb_dense_vector_kernel<<<blocks, nullptr, stream>>>(a, b, c, workspace, t, pack);
@@ -1220,7 +1221,7 @@ extern "C" __global__ __aicore__ void cgemm_sb_normalize_kernel(GM_ADDR a, GM_AD
     NormalizeMatrix(b, bf, t, false);
 }
 
-void cgemm_sb_normalize_do(uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR ws, const CgemmSbTiling& t)
+void cgemm_sb_normalize_do(uint32_t blocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* ws, const CgemmSbTiling& t)
 {
     cgemm_sb_normalize_kernel<<<blocks, nullptr, stream>>>(a, b, ws, t);
 }
@@ -1284,7 +1285,7 @@ extern "C" __global__ __aicore__ void cgemm_sb_vector_kernel(
 }
 
 void cgemm_sb_vector_do(
-    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR workspace, const CgemmSbTiling& t,
+    uint32_t blocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* workspace, const CgemmSbTiling& t,
     uint32_t mode)
 {
     if (mode == CGEMM_SB_MODE_PACK || mode == CGEMM_SB_MODE_COMBINE) {

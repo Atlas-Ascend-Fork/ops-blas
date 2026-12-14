@@ -10,9 +10,6 @@
 
 #pragma once
 #include <cstdint>
-#ifndef GM_ADDR
-#define GM_ADDR uint8_t*
-#endif
 
 // Vector and DMA units. An FP32 register holds 64 lanes; interleaved complex
 // loads contain one real and one imaginary FP32 value for each lane.
@@ -144,20 +141,20 @@ struct CgemmSbTiling {
 };
 
 void cgemm_sb_vector_do(
-    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR workspace, const CgemmSbTiling& t,
+    uint32_t blocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* workspace, const CgemmSbTiling& t,
     uint32_t mode);
-void cgemm_sb_cube_do(uint32_t blocks, void* stream, GM_ADDR workspace, const CgemmSbTiling& t);
+void cgemm_sb_cube_do(uint32_t blocks, void* stream, uint8_t* workspace, const CgemmSbTiling& t);
 
 void cgemm_sb_fused_do(
-    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR ws, const CgemmSbTiling& t);
+    uint32_t blocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* ws, const CgemmSbTiling& t);
 void cgemm_sb_dense_vector_do(
-    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR workspace, const CgemmSbTiling& t,
+    uint32_t blocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* workspace, const CgemmSbTiling& t,
     bool pack);
 
 void cgemm_sb_local_do(
-    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR ws, const CgemmSbTiling& t);
+    uint32_t blocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* ws, const CgemmSbTiling& t);
 
 void cgemm_sb_hybrid_do(
-    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR ws, const CgemmSbTiling& t);
+    uint32_t blocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* ws, const CgemmSbTiling& t);
 
-void cgemm_sb_normalize_do(uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR ws, const CgemmSbTiling& t);
+void cgemm_sb_normalize_do(uint32_t blocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* ws, const CgemmSbTiling& t);

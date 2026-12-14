@@ -21,7 +21,7 @@
 #include "common/helper/aclblas_handle_internal.h"
 #include "common/helper/syrk_host_utils.h"
 
-static inline GM_ADDR ToGmAddr(const float* p) { return reinterpret_cast<GM_ADDR>(const_cast<float*>(p)); }
+static inline uint8_t* ToGmAddr(const float* p) { return reinterpret_cast<uint8_t*>(const_cast<float*>(p)); }
 
 static aclblasStatus_t ValidateSsyr2kParams(
     aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k, int lda, int ldb, int ldc, const float* alpha,

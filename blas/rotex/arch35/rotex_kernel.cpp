@@ -293,7 +293,7 @@ extern "C" __global__ __aicore__ void rotex_kernel(GM_ADDR x, GM_ADDR y, RotExTi
     }
 }
 
-aclError rotex_kernel_do(GM_ADDR x, GM_ADDR y, const RotExTilingData& tilingData, uint32_t numBlocks, void* stream)
+aclError rotex_kernel_do(uint8_t* x, uint8_t* y, const RotExTilingData& tilingData, uint32_t numBlocks, void* stream)
 {
     // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);

@@ -59,8 +59,7 @@ constexpr uint32_t GEMM_SB_VEC_BLOCK = 8; // 32B / sizeof(float): FP32 elements 
 
 template <typename TensorGM, typename TensorL1>
 __aicore__ inline void GemmSbCopyGM2L1(
-    TensorGM gmTensor, TensorL1 tensorL1,
-    uint64_t off0, uint64_t off1, uint64_t dim0, uint64_t dim1)
+    TensorGM gmTensor, TensorL1 tensorL1, uint64_t off0, uint64_t off1, uint64_t dim0, uint64_t dim1)
 {
     auto gmBlock = gmTensor.Slice(MakeCoord(off0, off1), MakeShape(dim0, dim1));
     auto copyGM2L1 = MakeCopy(CopyGM2L1{});
@@ -69,10 +68,8 @@ __aicore__ inline void GemmSbCopyGM2L1(
 
 template <typename TensorAL1, typename TensorBL1>
 __aicore__ inline void GemmSbL0MmadLoop(
-    TensorAL1 tensorAL1, TensorBL1 tensorBL1,
-    uint64_t curML1, uint64_t curKL1, uint64_t nL0,
-    uint64_t kL1Iter, uint64_t iter0, uint64_t baseK,
-    uint64_t& l0PingPong)
+    TensorAL1 tensorAL1, TensorBL1 tensorBL1, uint64_t curML1, uint64_t curKL1, uint64_t nL0, uint64_t kL1Iter,
+    uint64_t iter0, uint64_t baseK, uint64_t& l0PingPong)
 {
     using T = float;
     uint64_t kL0Iter = CeilDiv<uint64_t>(curKL1, baseK);
@@ -96,12 +93,11 @@ __aicore__ inline void GemmSbL0MmadLoop(
         bool isFirstK = (iter0 == 0 && iter1 == 0);
         uint8_t unitFlag = isLastK ? GEMM_SB_FINAL_ACCUMULATION : GEMM_SB_NON_FINAL_ACCUMULATION;
         MmadParams mmadParams{
-            static_cast<uint16_t>(curML1), static_cast<uint16_t>(nL0),
-            static_cast<uint16_t>(curKL0), unitFlag, isFirstK};
+            static_cast<uint16_t>(curML1), static_cast<uint16_t>(nL0), static_cast<uint16_t>(curKL0), unitFlag,
+            isFirstK};
         auto layoutL0C = MakeFrameLayout<NZLayoutPtn, AscendC::Std::Int<GEMM_SB_L0C_C0>>(curML1, nL0);
         auto tensorL0C = MakeTensor(MakeMemPtr<Location::L0C, float>(0), layoutL0C);
-        Mmad(MmadAtom<MmadTraits<MmadOperation>>{}.with(mmadParams),
-            tensorL0C, tensorAL0, tensorBL0);
+        Mmad(MmadAtom<MmadTraits<MmadOperation>>{}.with(mmadParams), tensorL0C, tensorAL0, tensorBL0);
         AscendC::SetFlag<AscendC::HardEvent::M_MTE1>(l0BufId);
         l0PingPong++;
     }
@@ -109,13 +105,9 @@ __aicore__ inline void GemmSbL0MmadLoop(
 
 template <typename TensorLeft, typename TensorRight, typename TensorAL1, typename TensorBL1>
 __aicore__ inline void GemmSbProcessKChunk(
-    TensorLeft gmLeftTensor, TensorRight gmRightTensor,
-    TensorAL1 tensorAL1, TensorBL1 tensorBL1,
-    uint64_t l1BufId,
-    uint64_t mOff, uint64_t nOff, uint64_t kOff, uint64_t curK,
-    uint64_t mL0, uint64_t nL0,
-    uint64_t kL1Iter, uint64_t iter0, uint64_t baseK,
-    uint64_t& l0PingPong)
+    TensorLeft gmLeftTensor, TensorRight gmRightTensor, TensorAL1 tensorAL1, TensorBL1 tensorBL1, uint64_t l1BufId,
+    uint64_t mOff, uint64_t nOff, uint64_t kOff, uint64_t curK, uint64_t mL0, uint64_t nL0, uint64_t kL1Iter,
+    uint64_t iter0, uint64_t baseK, uint64_t& l0PingPong)
 {
     AscendC::WaitFlag<AscendC::HardEvent::MTE1_MTE2>(l1BufId);
     GemmSbCopyGM2L1(gmLeftTensor, tensorAL1, mOff, kOff, mL0, curK);
@@ -128,10 +120,9 @@ __aicore__ inline void GemmSbProcessKChunk(
 
 template <typename TensorLeft, typename TensorRight>
 __aicore__ inline void GemmSbProcessKChunks(
-    TensorLeft gmLeftTensor, TensorRight gmRightTensor,
-    uint32_t kEff, uint32_t tileKChunk, uint64_t kL1Iter, uint64_t baseK,
-    uint64_t mOff, uint64_t nOff, uint64_t mL0, uint64_t nL0,
-    uint64_t& abL1LoopCnt, uint64_t& l0PingPong)
+    TensorLeft gmLeftTensor, TensorRight gmRightTensor, uint32_t kEff, uint32_t tileKChunk, uint64_t kL1Iter,
+    uint64_t baseK, uint64_t mOff, uint64_t nOff, uint64_t mL0, uint64_t nL0, uint64_t& abL1LoopCnt,
+    uint64_t& l0PingPong)
 {
     using T = float;
     for (uint32_t kOff = 0; kOff < kEff; kOff += tileKChunk) {
@@ -140,12 +131,15 @@ __aicore__ inline void GemmSbProcessKChunks(
         uint64_t l1OffsetA = l1BufId * (GEMM_SB_L1_SIZE / GEMM_SB_L1_BUF_NUM);
         uint64_t aSideL1Size = RoundUp<uint64_t>(mL0, GEMM_SB_FRACTAL) * RoundUp<uint64_t>(curK, GEMM_SB_FP32_C0);
         uint64_t l1OffsetB = l1OffsetA + aSideL1Size * sizeof(T);
-        auto tensorAL1 = MakeTensor(MakeMemPtr<Location::L1, T>(l1OffsetA),
+        auto tensorAL1 = MakeTensor(
+            MakeMemPtr<Location::L1, T>(l1OffsetA),
             MakeFrameLayout<NZLayoutPtn, AscendC::Std::Int<GEMM_SB_FP32_C0>>(mL0, curK));
-        auto tensorBL1 = MakeTensor(MakeMemPtr<Location::L1, T>(l1OffsetB),
+        auto tensorBL1 = MakeTensor(
+            MakeMemPtr<Location::L1, T>(l1OffsetB),
             MakeFrameLayout<ZNLayoutPtn, AscendC::Std::Int<GEMM_SB_FP32_C0>>(curK, nL0));
-        GemmSbProcessKChunk(gmLeftTensor, gmRightTensor, tensorAL1, tensorBL1, l1BufId,
-            mOff, nOff, kOff, curK, mL0, nL0, kL1Iter, kOff / tileKChunk, baseK, l0PingPong);
+        GemmSbProcessKChunk(
+            gmLeftTensor, gmRightTensor, tensorAL1, tensorBL1, l1BufId, mOff, nOff, kOff, curK, mL0, nL0, kL1Iter,
+            kOff / tileKChunk, baseK, l0PingPong);
         abL1LoopCnt++;
     }
 }
@@ -155,27 +149,25 @@ __aicore__ inline void GemmSbCopyOutL0C2GM(
     TensorOut gmOutTensor, uint64_t mOff, uint64_t nOff, uint64_t mL0, uint64_t nL0)
 {
     auto gmBlockC = gmOutTensor.Slice(MakeCoord(mOff, nOff), MakeShape(mL0, nL0));
-    auto tensorL0C = MakeTensor(MakeMemPtr<Location::L0C, float>(0),
-        MakeFrameLayout<NZLayoutPtn, AscendC::Std::Int<GEMM_SB_L0C_C0>>(mL0, nL0));
+    auto tensorL0C = MakeTensor(
+        MakeMemPtr<Location::L0C, float>(0), MakeFrameLayout<NZLayoutPtn, AscendC::Std::Int<GEMM_SB_L0C_C0>>(mL0, nL0));
     MakeCopy(CopyL0C2GM{}).Call(gmBlockC, tensorL0C, FixpipeParams{GEMM_SB_FINAL_ACCUMULATION});
 }
 
 template <typename TensorLeft, typename TensorRight, typename TensorOut>
 __aicore__ inline void GemmSbProcessTile(
-    TensorLeft gmLeftTensor, TensorRight gmRightTensor, TensorOut gmOutTensor,
-    uint32_t kEff, uint32_t tileKChunk, uint64_t kL1Iter, uint64_t baseK,
-    uint32_t mStart, uint32_t mEnd, uint32_t nStart, uint32_t nEnd,
-    uint32_t tileM, uint32_t tileN,
-    uint64_t& abL1LoopCnt, uint64_t& l0PingPong)
+    TensorLeft gmLeftTensor, TensorRight gmRightTensor, TensorOut gmOutTensor, uint32_t kEff, uint32_t tileKChunk,
+    uint64_t kL1Iter, uint64_t baseK, uint32_t mStart, uint32_t mEnd, uint32_t nStart, uint32_t nEnd, uint32_t tileM,
+    uint32_t tileN, uint64_t& abL1LoopCnt, uint64_t& l0PingPong)
 {
     for (uint32_t mOff = mStart; mOff < mEnd; mOff += tileM) {
         uint32_t curTileM = Min<uint32_t>(tileM, mEnd - mOff);
         for (uint32_t nOff = nStart; nOff < nEnd; nOff += tileN) {
             uint32_t curTileN = Min<uint32_t>(tileN, nEnd - nOff);
             AscendC::WaitFlag<AscendC::HardEvent::FIX_M>(GEMM_SB_PIPE_FLAG);
-            GemmSbProcessKChunks(gmLeftTensor, gmRightTensor,
-                kEff, tileKChunk, kL1Iter, baseK,
-                mOff, nOff, curTileM, curTileN, abL1LoopCnt, l0PingPong);
+            GemmSbProcessKChunks(
+                gmLeftTensor, gmRightTensor, kEff, tileKChunk, kL1Iter, baseK, mOff, nOff, curTileM, curTileN,
+                abL1LoopCnt, l0PingPong);
             AscendC::SetFlag<AscendC::HardEvent::M_FIX>(GEMM_SB_PIPE_FLAG);
             AscendC::WaitFlag<AscendC::HardEvent::M_FIX>(GEMM_SB_PIPE_FLAG);
             GemmSbCopyOutL0C2GM(gmOutTensor, mOff, nOff, curTileM, curTileN);
@@ -234,11 +226,11 @@ __aicore__ inline void GemmSbGemmCompute(
         }
         uint32_t mStart = coreIdxM * tiling.singleCoreM;
         uint32_t nStart = coreIdxN * tiling.singleCoreN;
-        GemmSbProcessTile(gmLeftTensor, gmRightTensor, gmOutTensor,
-            tiling.kEff, tiling.tileKChunk, kL1Iter, tiling.baseK,
-            mStart, Min<uint32_t>(mStart + tiling.singleCoreM, tiling.mEff),
-            nStart, Min<uint32_t>(nStart + tiling.singleCoreN, tiling.nEff),
-            tiling.tileM, tiling.tileN, abL1LoopCnt, l0PingPong);
+        GemmSbProcessTile(
+            gmLeftTensor, gmRightTensor, gmOutTensor, tiling.kEff, tiling.tileKChunk, kL1Iter, tiling.baseK, mStart,
+            Min<uint32_t>(mStart + tiling.singleCoreM, tiling.mEff), nStart,
+            Min<uint32_t>(nStart + tiling.singleCoreN, tiling.nEff), tiling.tileM, tiling.tileN, abL1LoopCnt,
+            l0PingPong);
     }
     AscendC::WaitFlag<AscendC::HardEvent::MTE1_MTE2>(0);
     AscendC::WaitFlag<AscendC::HardEvent::MTE1_MTE2>(1);
@@ -269,7 +261,7 @@ extern "C" __global__ __aicore__ void gemm_sb_gemm_kernel(
 }
 
 void gemm_sb_gemm_kernel_do(
-    uint32_t numBlocks, void* stream, GM_ADDR gmLeft, GM_ADDR gmRight, GM_ADDR gmOut,
+    uint32_t numBlocks, void* stream, uint8_t* gmLeft, uint8_t* gmRight, uint8_t* gmOut,
     const GemmSbGemmTilingData& tiling)
 {
     gemm_sb_gemm_kernel<<<numBlocks, nullptr, stream>>>(gmLeft, gmRight, gmOut, tiling);
@@ -286,8 +278,8 @@ using namespace AscendC;
 
 constexpr uint32_t GEMM_SB_COMBINE_BUF_NUM = 2;
 
-__aicore__ inline void GsbPartitionColumns(uint32_t n, uint32_t coreNum, uint32_t blockIdx,
-    uint32_t& colStart, uint32_t& colEnd)
+__aicore__ inline void GsbPartitionColumns(
+    uint32_t n, uint32_t coreNum, uint32_t blockIdx, uint32_t& colStart, uint32_t& colEnd)
 {
     if (coreNum == 0) {
         colStart = 0;
@@ -308,8 +300,8 @@ __aicore__ inline void GsbPartitionColumns(uint32_t n, uint32_t coreNum, uint32_
 class GemmSbCombineAIV {
 public:
     __aicore__ inline GemmSbCombineAIV() {}
-    __aicore__ inline void Init(GM_ADDR temp, GM_ADDR cOrig, GM_ADDR cOut,
-        const GemmSbCombineTilingData& tiling, TPipe* pipe);
+    __aicore__ inline void Init(
+        GM_ADDR temp, GM_ADDR cOrig, GM_ADDR cOut, const GemmSbCombineTilingData& tiling, TPipe* pipe);
     __aicore__ inline void Process();
 
 private:
@@ -332,8 +324,8 @@ private:
     uint32_t colEnd_;
 };
 
-__aicore__ inline void GemmSbCombineAIV::Init(GM_ADDR temp, GM_ADDR cOrig, GM_ADDR cOut,
-    const GemmSbCombineTilingData& tiling, TPipe* pipe)
+__aicore__ inline void GemmSbCombineAIV::Init(
+    GM_ADDR temp, GM_ADDR cOrig, GM_ADDR cOut, const GemmSbCombineTilingData& tiling, TPipe* pipe)
 {
     alpha_ = tiling.alpha;
     beta_ = tiling.beta;
@@ -433,7 +425,7 @@ extern "C" __global__ __aicore__ void gemm_sb_combine_kernel(
 }
 
 void gemm_sb_combine_kernel_do(
-    uint32_t numBlocks, void* stream, GM_ADDR gmTemp, GM_ADDR gmCOrig, GM_ADDR gmCOut,
+    uint32_t numBlocks, void* stream, uint8_t* gmTemp, uint8_t* gmCOrig, uint8_t* gmCOut,
     const GemmSbCombineTilingData& tiling)
 {
     gemm_sb_combine_kernel<<<numBlocks, nullptr, stream>>>(gmTemp, gmCOrig, gmCOut, tiling);
@@ -527,8 +519,7 @@ __aicore__ inline void GemmSbBetaScaleAIV::Process()
     }
 }
 
-extern "C" __global__ __aicore__ void gemm_sb_beta_scale_kernel(
-    GM_ADDR gmC, const GemmSbCombineTilingData tiling)
+extern "C" __global__ __aicore__ void gemm_sb_beta_scale_kernel(GM_ADDR gmC, const GemmSbCombineTilingData tiling)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     TPipe pipe;
@@ -537,8 +528,7 @@ extern "C" __global__ __aicore__ void gemm_sb_beta_scale_kernel(
     op.Process();
 }
 
-void gemm_sb_beta_scale_kernel_do(
-    uint32_t numBlocks, void* stream, GM_ADDR gmC, const GemmSbCombineTilingData& tiling)
+void gemm_sb_beta_scale_kernel_do(uint32_t numBlocks, void* stream, uint8_t* gmC, const GemmSbCombineTilingData& tiling)
 {
     gemm_sb_beta_scale_kernel<<<numBlocks, nullptr, stream>>>(gmC, tiling);
 }

@@ -44,6 +44,7 @@
 #include "simt_api/device_sync_functions.h"
 #include "common/helper/kernel_constant.h"
 #include "icamin_tiling_data.h"
+#include "icamin_kernel.h"
 
 using namespace AscendC;
 
@@ -585,7 +586,7 @@ extern "C" __global__ __aicore__ void icamin_reduce_kernel(GM_ADDR workSpace, GM
 }
 
 void icamin_kernel_do(
-    GM_ADDR x, GM_ADDR result, GM_ADDR workSpace, const IcaminTilingData& tiling, uint32_t numBlocks, void* stream)
+    uint8_t* x, uint8_t* result, uint8_t* workSpace, const IcaminTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     auto aclStream = static_cast<aclrtStream>(stream);
     // The unit-stride host may pack slices 4-complex-aligned and end up using

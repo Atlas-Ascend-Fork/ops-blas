@@ -409,8 +409,8 @@ extern "C" __global__ __aicore__ void cher2k_deinterleave_kernel(
 }
 
 void cher2k_deinterleave_kernel_do(
-    GM_ADDR a, GM_ADDR b, GM_ADDR ar, GM_ADDR ai, GM_ADDR br, GM_ADDR bi, const Cher2kDeinterleaveTilingData& tiling,
-    uint32_t numBlocks, void* stream)
+    uint8_t* a, uint8_t* b, uint8_t* ar, uint8_t* ai, uint8_t* br, uint8_t* bi,
+    const Cher2kDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     cher2k_deinterleave_kernel<<<numBlocks, nullptr, stream>>>(a, b, ar, ai, br, bi, tiling);
 }
@@ -1572,7 +1572,7 @@ extern "C" __global__ __aicore__ void cher2k_combine_kernel(
 }
 
 void cher2k_combine_kernel_do(
-    GM_ADDR t1, GM_ADDR t2, GM_ADDR t3, GM_ADDR t4, GM_ADDR c, GM_ADDR alphaGm, GM_ADDR betaGm,
+    uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* c, uint8_t* alphaGm, uint8_t* betaGm,
     const Cher2kCombineTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     cher2k_combine_kernel<<<numBlocks, nullptr, stream>>>(t1, t2, t3, t4, c, alphaGm, betaGm, tiling);
@@ -1716,9 +1716,9 @@ struct FusedPairWalkCursor {
     uint32_t p;                            // next global pair index to scan
     uint32_t loads[CHER2K_PAIR_MAX_CORES]; // per-core water-filling replay state
     Cher2kTilePair pair;
-    bool havePair;                         // a pair owned by this core is mid-expansion
-    uint32_t tileIdx;                      // 0 or 1 within the pair (which combine tile)
-    uint32_t fusedCol;                     // index within the combine tile's fused n-columns
+    bool havePair;     // a pair owned by this core is mid-expansion
+    uint32_t tileIdx;  // 0 or 1 within the pair (which combine tile)
+    uint32_t fusedCol; // index within the combine tile's fused n-columns
     // [perf-iter84] Incremental enumeration position. `Cher2kBuildPair` locates
     // row i with a prefix walk linear in the grid size, and it was called TWICE
     // per pair (once for the pair, once more inside Cher2kPairWeight for the
@@ -2618,8 +2618,7 @@ __aicore__ inline void FusedWalkKChunks(
         // one wait plus one set per group use). The segment index is derived
         // from the chunk offset (one scalar division per k-chunk, negligible
         // next to the L1 fill and the Mmad ladder it brackets).
-        const FusedSegGeometry seg =
-            FusedCalcSegGeometry(st.segEnabled, kOffset / tkc, tileL0cBase, tileFixMFlag);
+        const FusedSegGeometry seg = FusedCalcSegGeometry(st.segEnabled, kOffset / tkc, tileL0cBase, tileFixMFlag);
         if (st.segEnabled) {
             AscendC::WaitFlag<AscendC::HardEvent::FIX_M>(seg.fixMFlag);
         }
@@ -2717,8 +2716,7 @@ __aicore__ inline void FusedProcessTile(
     if (!st.segEnabled) {
         AscendC::WaitFlag<AscendC::HardEvent::FIX_M>(fixMFlag);
     }
-    FusedWalkKChunks(
-        st, gmX1, gmX2, gmY1, gmY2, mi, ni, geo, l0cBase, fixMFlag, l1ChunkBytes, l1PingPong, l0PingPong);
+    FusedWalkKChunks(st, gmX1, gmX2, gmY1, gmY2, mi, ni, geo, l0cBase, fixMFlag, l1ChunkBytes, l1PingPong, l0PingPong);
     if (st.segEnabled) {
         return; // each segment already folded out inside FusedWalkKChunks
     }
@@ -3051,15 +3049,15 @@ extern "C" __global__ __aicore__ void cher2k_fused4_mix_kernel(
 }
 
 void cher2k_fused4_do(
-    uint32_t numBlocks, void* stream, GM_ADDR x1, GM_ADDR x2, GM_ADDR y1, GM_ADDR y2, GM_ADDR c1, GM_ADDR c2,
-    GM_ADDR c3, GM_ADDR c4, const GemmTilingData& tilingData)
+    uint32_t numBlocks, void* stream, uint8_t* x1, uint8_t* x2, uint8_t* y1, uint8_t* y2, uint8_t* c1, uint8_t* c2,
+    uint8_t* c3, uint8_t* c4, const GemmTilingData& tilingData)
 {
     cher2k_fused4_kernel<<<numBlocks, nullptr, stream>>>(x1, x2, y1, y2, c1, c2, c3, c4, tilingData);
 }
 
 void cher2k_fused4_mix_do(
-    uint32_t numBlocks, void* stream, GM_ADDR x1, GM_ADDR x2, GM_ADDR y1, GM_ADDR y2, GM_ADDR c1, GM_ADDR c2,
-    GM_ADDR c3, GM_ADDR c4, const GemmTilingData& tilingData, uint32_t foldMode,
+    uint32_t numBlocks, void* stream, uint8_t* x1, uint8_t* x2, uint8_t* y1, uint8_t* y2, uint8_t* c1, uint8_t* c2,
+    uint8_t* c3, uint8_t* c4, const GemmTilingData& tilingData, uint32_t foldMode,
     const Cher2kCombineParams& combineParams)
 {
     cher2k_fused4_mix_kernel<<<numBlocks, nullptr, stream>>>(
@@ -3255,7 +3253,7 @@ extern "C" __global__ __aicore__ void cher2k_simt_small_kernel(
 }
 
 void cher2k_simt_small_do(
-    GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR alphaGm, GM_ADDR betaGm, const Cher2kSimtTilingData& tiling,
+    uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* alphaGm, uint8_t* betaGm, const Cher2kSimtTilingData& tiling,
     uint32_t numBlocks, void* stream)
 {
     cher2k_simt_small_kernel<<<numBlocks, nullptr, stream>>>(a, b, c, alphaGm, betaGm, tiling);

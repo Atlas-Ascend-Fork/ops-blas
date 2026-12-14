@@ -9,6 +9,7 @@
  */
 
 #include "cgemm_strided_batched_cube.h"
+#include "cgemm_strided_batched_kernel.h"
 
 // Local packing is private to the Cube execution paths below.
 namespace {
@@ -22,23 +23,13 @@ constexpr uint32_t LOCAL_PACK_COLUMN_BLOCK = 4;
 struct LocalPackShape {
     uint32_t mp, np, kp, trans, localInputPad, batchGroup;
 };
+// Resolve per-lane row/col coordinates and the interleave parity terms for the A or B plane.
 template <class Register, class Mask>
-__simd_callee__ inline void LocalPackIndices(
-    LocalPackShape t, bool isA, Register& bits, Register& sign, Register& mag, uint32_t& stepK, uint32_t& stepC,
-    Mask mask)
+__simd_callee__ inline void LocalPackRoles(
+    bool isA, Register& row, Register& col, Register& neg, Register& part, Register& one, Mask mask)
 {
     namespace M = AscendC::MicroAPI;
-    M::RegTensor<uint32_t> lane, lo, hi, row, col, part, tmp, neg, one;
-    M::Arange(reinterpret_cast<M::RegTensor<int32_t>&>(lane), int32_t(0));
-    M::Duplicate(one, uint32_t(LOCAL_FRACTAL_LANE_MASK), mask);
-    M::And(lo, lane, one, mask);
-    M::ShiftRights(hi, lane, int16_t(LOCAL_FRACTAL_LANE_SHIFT), mask);
-    M::Duplicate(one, uint32_t(1), mask);
-    uint32_t trans = t.trans;
-    uint32_t ld =
-        (isA ? (trans == ACLBLAS_OP_N ? t.mp : t.kp) : (trans == ACLBLAS_OP_N ? t.kp : t.np)) + t.localInputPad;
-    M::Move(row, hi, mask);
-    M::Move(col, lo, mask);
+    Register tmp;
     if (isA) {
         M::Xor(part, row, col, mask);
         M::And(part, part, one, mask);
@@ -55,6 +46,26 @@ __simd_callee__ inline void LocalPackIndices(
         M::Move(col, row, mask);
         M::Move(row, tmp, mask);
     }
+}
+
+template <class Register, class Mask>
+__simd_callee__ inline void LocalPackIndices(
+    LocalPackShape t, bool isA, Register& bits, Register& sign, Register& mag, uint32_t& stepK, uint32_t& stepC,
+    Mask mask)
+{
+    namespace M = AscendC::MicroAPI;
+    M::RegTensor<uint32_t> lane, lo, hi, row, col, part, neg, one;
+    M::Arange(reinterpret_cast<M::RegTensor<int32_t>&>(lane), int32_t(0));
+    M::Duplicate(one, uint32_t(LOCAL_FRACTAL_LANE_MASK), mask);
+    M::And(lo, lane, one, mask);
+    M::ShiftRights(hi, lane, int16_t(LOCAL_FRACTAL_LANE_SHIFT), mask);
+    M::Duplicate(one, uint32_t(1), mask);
+    uint32_t trans = t.trans;
+    uint32_t ld =
+        (isA ? (trans == ACLBLAS_OP_N ? t.mp : t.kp) : (trans == ACLBLAS_OP_N ? t.kp : t.np)) + t.localInputPad;
+    M::Move(row, hi, mask);
+    M::Move(col, lo, mask);
+    LocalPackRoles(isA, row, col, neg, part, one, mask);
     if (trans == ACLBLAS_OP_N) {
         M::Muls(bits, col, ld, mask);
         M::Add(bits, bits, row, mask);
@@ -554,6 +565,24 @@ __aicore__ inline void LocalFullProduct(
     SetFlag<HardEvent::M_MTE1>(1);
 }
 
+// Fixpipe the finished L0C tile of one batch cube back to the C matrix in GM.
+template <bool Merge>
+__aicore__ inline void LocalStoreL0CTile(
+    GM_ADDR c, const CgemmSbTiling& t, uint32_t batch, uint32_t cm, uint32_t outputRows, uint64_t cOffset)
+{
+    auto out = MakeTensor(
+        MakeMemPtr<Location::GM>(reinterpret_cast<__gm__ float*>(c) + 2 * int64_t(batch) * t.strideC),
+        MakeFrameLayout<NDExtLayoutPtn>(outputRows, 2 * t.ldc));
+    auto cc = MakeTensor(
+        MakeMemPtr<Location::L0C, float>(cOffset),
+        MakeFrameLayout<NZLayoutPtn, AscendC::Std::Int<CGEMM_SB_FRACTAL_EDGE>>(cm, 2 * t.mp));
+    MakeCopy(CopyL0C2GM{})
+        .Call(
+            out.Slice(MakeCoord(0, 0), MakeShape(outputRows, 2 * t.m)),
+            cc.Slice(MakeCoord(0, 0), MakeShape(outputRows, 2 * t.m)),
+            AscendC::Te::FixpipeParams{CGEMM_HALF_FINAL_ACCUMULATION});
+}
+
 template <bool Merge>
 __aicore__ inline void LocalCubeBatch(
     GM_ADDR c, GM_ADDR ws, const CgemmSbTiling& t, uint32_t batch, uint32_t core, uint32_t count, uint32_t sub,
@@ -596,17 +625,7 @@ __aicore__ inline void LocalCubeBatch(
     }
     SetFlag<HardEvent::M_FIX>(0);
     WaitFlag<HardEvent::M_FIX>(0);
-    auto out = MakeTensor(
-        MakeMemPtr<Location::GM>(reinterpret_cast<__gm__ float*>(c) + 2 * int64_t(batch) * t.strideC),
-        MakeFrameLayout<NDExtLayoutPtn>(outputRows, 2 * t.ldc));
-    auto cc = MakeTensor(
-        MakeMemPtr<Location::L0C, float>(cOffset),
-        MakeFrameLayout<NZLayoutPtn, AscendC::Std::Int<CGEMM_SB_FRACTAL_EDGE>>(cm, 2 * t.mp));
-    MakeCopy(CopyL0C2GM{})
-        .Call(
-            out.Slice(MakeCoord(0, 0), MakeShape(outputRows, 2 * t.m)),
-            cc.Slice(MakeCoord(0, 0), MakeShape(outputRows, 2 * t.m)),
-            AscendC::Te::FixpipeParams{CGEMM_HALF_FINAL_ACCUMULATION});
+    LocalStoreL0CTile<Merge>(c, t, batch, cm, outputRows, cOffset);
     SetFlag<HardEvent::FIX_M>(outputSlot);
 }
 
@@ -726,7 +745,7 @@ extern "C" __global__ __aicore__ void cgemm_sb_local_kernel(
     }
 }
 void cgemm_sb_local_do(
-    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR ws, const CgemmSbTiling& t)
+    uint32_t blocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* ws, const CgemmSbTiling& t)
 {
     cgemm_sb_local_kernel<<<blocks, nullptr, stream>>>(a, b, c, ws, t);
 }
@@ -1079,7 +1098,7 @@ extern "C" __global__ __aicore__ void cgemm_sb_cube_kernel(GM_ADDR workspace, Cg
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIC_ONLY);
     CgemmSbRunCube(workspace, t);
 }
-void cgemm_sb_cube_do(uint32_t blocks, void* stream, GM_ADDR workspace, const CgemmSbTiling& t)
+void cgemm_sb_cube_do(uint32_t blocks, void* stream, uint8_t* workspace, const CgemmSbTiling& t)
 {
     cgemm_sb_cube_kernel<<<blocks, nullptr, stream>>>(workspace, t);
 }
@@ -1130,7 +1149,7 @@ extern "C" __global__ __aicore__ void cgemm_sb_hybrid_kernel(
 }
 
 void cgemm_sb_hybrid_do(
-    uint32_t blocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR ws, const CgemmSbTiling& t)
+    uint32_t blocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* ws, const CgemmSbTiling& t)
 {
     cgemm_sb_hybrid_kernel<<<blocks, nullptr, stream>>>(a, b, c, ws, t);
 }

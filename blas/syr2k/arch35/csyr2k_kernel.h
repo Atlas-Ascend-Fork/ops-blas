@@ -18,41 +18,37 @@
 #include <cstdint>
 #include "csyr2k_tiling_data.h"
 
-#ifndef GM_ADDR
-#define GM_ADDR uint8_t*
-#endif
-
 void csyr2k_strict_narrow_kernel_do(
-    GM_ADDR a, GM_ADDR b, GM_ADDR alpha, GM_ADDR beta, GM_ADDR c, const Csyr2kStrictNarrowTilingData& tiling,
+    uint8_t* a, uint8_t* b, uint8_t* alpha, uint8_t* beta, uint8_t* c, const Csyr2kStrictNarrowTilingData& tiling,
     uint32_t numBlocks, void* stream);
 
 void csyr2k_half_prepare_kernel_do(
-    GM_ADDR a, GM_ADDR b, GM_ADDR alpha, GM_ADDR arHalf, GM_ADDR arLow, GM_ADDR adHalf, GM_ADDR adLow, GM_ADDR asHalf,
-    GM_ADDR asLow, GM_ADDR brHalf, GM_ADDR brLow, GM_ADDR biHalf, GM_ADDR biLow, GM_ADDR bsHalf, GM_ADDR bsLow,
-    GM_ADDR fastFlags, const Csyr2kFastPrepareTilingData& tiling, uint32_t numBlocks, void* stream);
+    uint8_t* a, uint8_t* b, uint8_t* alpha, uint8_t* arHalf, uint8_t* arLow, uint8_t* adHalf, uint8_t* adLow,
+    uint8_t* asHalf, uint8_t* asLow, uint8_t* brHalf, uint8_t* brLow, uint8_t* biHalf, uint8_t* biLow, uint8_t* bsHalf,
+    uint8_t* bsLow, uint8_t* fastFlags, const Csyr2kFastPrepareTilingData& tiling, uint32_t numBlocks, void* stream);
 
 void csyr2k_deinterleave_kernel_do(
-    GM_ADDR a, GM_ADDR b, GM_ADDR ar, GM_ADDR ai, GM_ADDR br, GM_ADDR bi, GM_ADDR fastFlags,
+    uint8_t* a, uint8_t* b, uint8_t* ar, uint8_t* ai, uint8_t* br, uint8_t* bi, uint8_t* fastFlags,
     const Csyr2kDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream);
 
 void csyr2k_gemm_dispatch_kernel_do(
-    GM_ADDR ar, GM_ADDR ai, GM_ADDR br, GM_ADDR bi, GM_ADDR arHalf, GM_ADDR arLow, GM_ADDR adHalf, GM_ADDR adLow,
-    GM_ADDR asHalf, GM_ADDR asLow, GM_ADDR brHalf, GM_ADDR brLow, GM_ADDR biHalf, GM_ADDR biLow, GM_ADDR bsHalf,
-    GM_ADDR bsLow, GM_ADDR t1, GM_ADDR t2, GM_ADDR t3, GM_ADDR t4, GM_ADDR fastFlags,
+    uint8_t* ar, uint8_t* ai, uint8_t* br, uint8_t* bi, uint8_t* arHalf, uint8_t* arLow, uint8_t* adHalf,
+    uint8_t* adLow, uint8_t* asHalf, uint8_t* asLow, uint8_t* brHalf, uint8_t* brLow, uint8_t* biHalf, uint8_t* biLow,
+    uint8_t* bsHalf, uint8_t* bsLow, uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* fastFlags,
     const Csyr2kGemmTilingData& tiling, uint32_t numBlocks, void* stream);
 
 void csyr2k_partial_accumulate_kernel_do(
-    GM_ADDR t1, GM_ADDR t2, GM_ADDR t3, GM_ADDR t4, GM_ADDR t5, GM_ADDR t6, GM_ADDR t7, GM_ADDR t8,
+    uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* t5, uint8_t* t6, uint8_t* t7, uint8_t* t8,
     const Csyr2kPartialAccumulateTilingData& tiling, uint32_t numBlocks, void* stream);
 
 void csyr2k_gemm_mix_epilogue_kernel_do(
-    GM_ADDR a, GM_ADDR b, GM_ADDR ar, GM_ADDR ai, GM_ADDR br, GM_ADDR bi, GM_ADDR arHalf, GM_ADDR arLow, GM_ADDR adHalf,
-    GM_ADDR adLow, GM_ADDR asHalf, GM_ADDR asLow, GM_ADDR brHalf, GM_ADDR brLow, GM_ADDR biHalf, GM_ADDR biLow,
-    GM_ADDR bsHalf, GM_ADDR bsLow, GM_ADDR t1, GM_ADDR t2, GM_ADDR t3, GM_ADDR t4, GM_ADDR fastFlags, GM_ADDR alpha,
-    GM_ADDR beta, GM_ADDR c, const Csyr2kGemmTilingData& gemmTiling,
+    uint8_t* a, uint8_t* b, uint8_t* ar, uint8_t* ai, uint8_t* br, uint8_t* bi, uint8_t* arHalf, uint8_t* arLow,
+    uint8_t* adHalf, uint8_t* adLow, uint8_t* asHalf, uint8_t* asLow, uint8_t* brHalf, uint8_t* brLow, uint8_t* biHalf,
+    uint8_t* biLow, uint8_t* bsHalf, uint8_t* bsLow, uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4,
+    uint8_t* fastFlags, uint8_t* alpha, uint8_t* beta, uint8_t* c, const Csyr2kGemmTilingData& gemmTiling,
     const Csyr2kDeinterleaveTilingData& deinterleaveTiling, const Csyr2kCombineTilingData& combineTiling,
     uint32_t numBlocks, void* stream);
 
 void csyr2k_combine_kernel_do(
-    GM_ADDR t1, GM_ADDR t2, GM_ADDR t3, GM_ADDR t4, GM_ADDR fastFlags, GM_ADDR alpha, GM_ADDR beta, GM_ADDR c,
+    uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* fastFlags, uint8_t* alpha, uint8_t* beta, uint8_t* c,
     const Csyr2kCombineTilingData& tiling, uint32_t numBlocks, void* stream);

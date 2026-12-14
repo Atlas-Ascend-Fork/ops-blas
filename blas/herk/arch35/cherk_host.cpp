@@ -301,8 +301,8 @@ static aclblasStatus_t RunCherkGemmPhase(
 
     OP_LOGI(OP_TAG, "launching deinterleave kernel: aivBlocks=%u", deintBlocks);
     cherk_deinterleave_kernel_do(
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(A)), reinterpret_cast<GM_ADDR>(dAr),
-        reinterpret_cast<GM_ADDR>(dAi), deintTiling, deintBlocks, stream);
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)), reinterpret_cast<uint8_t*>(dAr),
+        reinterpret_cast<uint8_t*>(dAi), deintTiling, deintBlocks, stream);
 
     // Phase 1: 4 real GEMM launches (transa/transb derived from HERK trans)
     aclblasOperation_t transaGemm = (trans == ACLBLAS_OP_N) ? ACLBLAS_OP_N : ACLBLAS_OP_T;
@@ -385,8 +385,8 @@ static aclblasStatus_t LaunchCherkKernel(
     OP_LOGI(OP_TAG, "launching combine kernel: aivCores=%u", usedAivCoreNum);
     aclrtStream stream = h->stream;
     cherk_combine_kernel_do(
-        reinterpret_cast<GM_ADDR>(dT1), reinterpret_cast<GM_ADDR>(dT2), reinterpret_cast<GM_ADDR>(dT3),
-        reinterpret_cast<GM_ADDR>(dT4), reinterpret_cast<GM_ADDR>(C), combineTiling, usedAivCoreNum, stream);
+        reinterpret_cast<uint8_t*>(dT1), reinterpret_cast<uint8_t*>(dT2), reinterpret_cast<uint8_t*>(dT3),
+        reinterpret_cast<uint8_t*>(dT4), reinterpret_cast<uint8_t*>(C), combineTiling, usedAivCoreNum, stream);
 
     return ACLBLAS_STATUS_SUCCESS;
 }

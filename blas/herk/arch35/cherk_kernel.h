@@ -22,16 +22,10 @@
 #include <cstdint>
 #include "cherk_tiling_data.h"
 
-#ifndef GM_ADDR
-#define GM_ADDR uint8_t*
-#endif
-
 // Phase 0: Deinterleave complex A → Ar, Ai (AIV-only)
 // Reads complex A from GM, splits into real/imag float matrices in GM.
 void cherk_deinterleave_kernel_do(
-    GM_ADDR a, GM_ADDR ar, GM_ADDR ai,
-    const CherkDeinterleaveTilingData& tiling,
-    uint32_t numBlocks, void* stream);
+    uint8_t* a, uint8_t* ar, uint8_t* ai, const CherkDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream);
 
 // Phase 2: Combine/Scale/Hermitian kernel (AIV-only)
 // Merges 4 real GEMM results (t1..t4) into complex C with alpha/beta scaling and Hermitian constraint.
@@ -39,7 +33,5 @@ void cherk_deinterleave_kernel_do(
 //   C = alpha * (Cr + i*Ci) + beta * C_old
 //   Only writes uplo triangle; diagonal imaginary part is forced to zero.
 void cherk_combine_kernel_do(
-    GM_ADDR t1, GM_ADDR t2, GM_ADDR t3, GM_ADDR t4,
-    GM_ADDR c,
-    const CherkCombineTilingData& tiling,
+    uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* c, const CherkCombineTilingData& tiling,
     uint32_t numBlocks, void* stream);

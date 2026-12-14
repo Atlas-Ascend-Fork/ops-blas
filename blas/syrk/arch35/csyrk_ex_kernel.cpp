@@ -387,7 +387,7 @@ extern "C" __global__ __aicore__ void csyrk_ex_beta_scale_kernel(GM_ADDR c, cons
 
 // issue #1788: kernel_do 发射前预清线程历史残留错误并返回本次发射状态，host 据此判别
 aclError csyrk_ex_deinterleave_int8_kernel_do(
-    GM_ADDR a, GM_ADDR ar, GM_ADDR ai, const CsyrkDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream)
+    uint8_t* a, uint8_t* ar, uint8_t* ai, const CsyrkDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_deinterleave_int8_kernel<<<numBlocks, nullptr, stream>>>(a, ar, ai, tiling);
@@ -395,7 +395,7 @@ aclError csyrk_ex_deinterleave_int8_kernel_do(
 }
 
 aclError csyrk_ex_deinterleave_fp32_kernel_do(
-    GM_ADDR a, GM_ADDR ar, GM_ADDR ai, const CsyrkDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream)
+    uint8_t* a, uint8_t* ar, uint8_t* ai, const CsyrkDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_deinterleave_fp32_kernel<<<numBlocks, nullptr, stream>>>(a, ar, ai, tiling);
@@ -403,7 +403,7 @@ aclError csyrk_ex_deinterleave_fp32_kernel_do(
 }
 
 aclError csyrk_ex_deinterleave_hf32_kernel_do(
-    GM_ADDR a, GM_ADDR ar, GM_ADDR ai, GM_ADDR arLow, GM_ADDR aiLow, const CsyrkDeinterleaveTilingData& tiling,
+    uint8_t* a, uint8_t* ar, uint8_t* ai, uint8_t* arLow, uint8_t* aiLow, const CsyrkDeinterleaveTilingData& tiling,
     uint32_t numBlocks, void* stream)
 {
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
@@ -412,7 +412,7 @@ aclError csyrk_ex_deinterleave_hf32_kernel_do(
 }
 
 aclError csyrk_ex_direct_kernel_do(
-    GM_ADDR a, GM_ADDR c, const CsyrkExDirectTilingData& tiling, uint32_t numBlocks, void* stream)
+    uint8_t* a, uint8_t* c, const CsyrkExDirectTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_direct_kernel<<<numBlocks, nullptr, stream>>>(a, c, tiling);
@@ -420,7 +420,7 @@ aclError csyrk_ex_direct_kernel_do(
 }
 
 aclError csyrk_ex_beta_scale_kernel_do(
-    GM_ADDR c, const CsyrkExBetaScaleTilingData& tiling, uint32_t numBlocks, void* stream)
+    uint8_t* c, const CsyrkExBetaScaleTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_beta_scale_kernel<<<numBlocks, nullptr, stream>>>(c, tiling);
@@ -453,8 +453,7 @@ __simd_vf__ inline void CombineQuad(__ubuf__ float* ub, uint32_t count)
 }
 
 template <typename Reg, typename Mask>
-__simd_callee__ inline void SmallSyrkComplexMul(
-    Reg& sr, Reg& si, float kr, float ki, Reg& outR, Reg& outI, Mask& all)
+__simd_callee__ inline void SmallSyrkComplexMul(Reg& sr, Reg& si, float kr, float ki, Reg& outR, Reg& outI, Mask& all)
 {
     namespace V = AscendC::MicroAPI;
     Reg t0, t1;
@@ -625,8 +624,7 @@ extern "C" __global__ __aicore__ void csyrk_ex_small_simd_kernel(
     GlobalTensor<float> cGm;
     aGm.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(a));
     cGm.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(c));
-    LocalTensor<float> ub(
-        TPosition::VECCALC, 0, csyrk_ex_simd::SMALL_A_FLOATS + 2U * csyrk_ex_simd::SMALL_COL_FLOATS);
+    LocalTensor<float> ub(TPosition::VECCALC, 0, csyrk_ex_simd::SMALL_A_FLOATS + 2U * csyrk_ex_simd::SMALL_COL_FLOATS);
     const bool hasBeta = (tiling.betaReal != 0.0f || tiling.betaImag != 0.0f);
     if (tiling.isUpper != 0U) {
         csyrk_ex_simd::RunSmallSimdUpper(aGm, cGm, ub, tiling, blk, blockNum, hasBeta);
@@ -636,7 +634,7 @@ extern "C" __global__ __aicore__ void csyrk_ex_small_simd_kernel(
 }
 
 aclError csyrk_ex_small_simd_kernel_do(
-    GM_ADDR a, GM_ADDR c, const CsyrkExDirectTilingData& tiling, uint32_t numBlocks, void* stream)
+    uint8_t* a, uint8_t* c, const CsyrkExDirectTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_small_simd_kernel<<<numBlocks, nullptr, stream>>>(a, c, tiling);
@@ -682,7 +680,7 @@ extern "C" __global__ __aicore__ void csyrk_ex_combine_simd_kernel(
 }
 
 aclError csyrk_ex_combine_simd_kernel_do(
-    GM_ADDR temp, GM_ADDR c, uint32_t n, uint32_t ldc, uint32_t isUpper, uint32_t numBlocks, void* stream)
+    uint8_t* temp, uint8_t* c, uint32_t n, uint32_t ldc, uint32_t isUpper, uint32_t numBlocks, void* stream)
 {
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_combine_simd_kernel<<<numBlocks, nullptr, stream>>>(temp, c, n, ldc, isUpper);
@@ -715,7 +713,7 @@ extern "C" __global__ __aicore__ void csyrk_ex_pack_onchip_kernel(
 }
 
 aclError csyrk_ex_pack_onchip_kernel_do(
-    GM_ADDR a, GM_ADDR packed, uint32_t total, uint32_t plane, uint32_t numBlocks, void* stream)
+    uint8_t* a, uint8_t* packed, uint32_t total, uint32_t plane, uint32_t numBlocks, void* stream)
 {
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyrk_ex_pack_onchip_kernel<<<numBlocks, nullptr, stream>>>(a, packed, total, plane);

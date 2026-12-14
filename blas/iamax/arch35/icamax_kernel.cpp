@@ -690,7 +690,7 @@ extern "C" __global__ __aicore__ void icamax_reduce_kernel(
 }
 
 void icamax_kernel_do(
-    GM_ADDR x, GM_ADDR result, GM_ADDR workspace, const IcamaxTilingData& tiling, uint32_t numBlocks, void* stream)
+    uint8_t* x, uint8_t* result, uint8_t* workspace, const IcamaxTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     auto aclStream = static_cast<aclrtStream>(stream);
     if (tiling.incx == 1U) {

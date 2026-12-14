@@ -216,13 +216,13 @@ aclblasStatus_t LaunchCgeamKernel(
         tiling.fastPath, static_cast<uint32_t>(tiling.transposeTilePath), tiling.simtThreads, tiling.fastTileComplex,
         numBlocks);
 
-    // Convert pointers to GM_ADDR (complex data is stored as interleaved float pairs).
+    // Convert pointers to uint8_t* (complex data is stored as interleaved float pairs).
     // When alpha/beta value is 0, A/B may be nullptr; use C as a dummy valid GM address
     // to avoid hardware issues with null descriptors.
     // (Kernel skips reading A/B based on alphaIsZero/betaIsZero tiling flags.)
-    GM_ADDR gmC = reinterpret_cast<GM_ADDR>(C);
-    GM_ADDR gmA = (A != nullptr) ? reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(A)) : gmC;
-    GM_ADDR gmB = (B != nullptr) ? reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(B)) : gmC;
+    uint8_t* gmC = reinterpret_cast<uint8_t*>(C);
+    uint8_t* gmA = (A != nullptr) ? reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)) : gmC;
+    uint8_t* gmB = (B != nullptr) ? reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(B)) : gmC;
 
     // issue #1783: kernel_do 内部已预清线程残留错误并返回本次发射状态，
     // host 直接判发射状态，不再用 PeekAtLastError（不消费、会读到历史残留）

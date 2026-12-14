@@ -14,9 +14,5 @@
 
 #include "icamax_tiling_data.h"
 
-#ifndef GM_ADDR
-#define GM_ADDR uint8_t*
-#endif
-
 void icamax_kernel_do(
-    GM_ADDR x, GM_ADDR result, GM_ADDR workspace, const IcamaxTilingData& tiling, uint32_t numBlocks, void* stream);
+    uint8_t* x, uint8_t* result, uint8_t* workspace, const IcamaxTilingData& tiling, uint32_t numBlocks, void* stream);

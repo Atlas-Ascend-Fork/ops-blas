@@ -14,8 +14,4 @@
 #include "acl/acl.h"
 #include "rotex_tiling_data.h"
 
-#ifndef GM_ADDR
-#define GM_ADDR uint8_t*
-#endif
-
-aclError rotex_kernel_do(GM_ADDR x, GM_ADDR y, const RotExTilingData& tiling, uint32_t numBlocks, void* stream);
+aclError rotex_kernel_do(uint8_t* x, uint8_t* y, const RotExTilingData& tiling, uint32_t numBlocks, void* stream);

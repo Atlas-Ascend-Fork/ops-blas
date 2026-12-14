@@ -15,6 +15,7 @@
 #include "common/helper/index_reduce_arch35.h"
 #include "common/helper/kernel_constant.h"
 #include "isamax_tiling_data.h"
+#include "isamax_kernel.h"
 
 using namespace AscendC;
 
@@ -372,7 +373,7 @@ extern "C" __global__ __aicore__ void isamax_reduce_kernel(GM_ADDR workSpace, GM
 }
 
 aclError isamax_kernel_do(
-    GM_ADDR x, GM_ADDR result, GM_ADDR workSpace, const IsamaxTilingData& tiling, uint32_t numBlocks, void* stream)
+    uint8_t* x, uint8_t* result, uint8_t* workSpace, const IsamaxTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     auto aclStream = static_cast<aclrtStream>(stream);
     // issue #1781: 预清线程历史残留错误后发射，返回本次发射状态，host 据此返回

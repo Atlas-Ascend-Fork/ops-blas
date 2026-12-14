@@ -13,7 +13,5 @@
 #include <cstdint>
 #include "isamin_tiling_data.h"
 
-#define GM_ADDR uint8_t*
-
 void isamin_kernel_do(
-    GM_ADDR x, GM_ADDR result, GM_ADDR workSpace, const IsaminTilingData& tiling, uint32_t numBlocks, void* stream);
+    uint8_t* x, uint8_t* result, uint8_t* workSpace, const IsaminTilingData& tiling, uint32_t numBlocks, void* stream);

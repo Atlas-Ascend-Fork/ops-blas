@@ -128,8 +128,8 @@ static aclblasStatus_t LaunchIsaminKernel(aclblasHandle_t handle, int n, const f
         tiling.useCoreNum, tiling.nthreads, incx);
 
     isamin_kernel_do(
-        reinterpret_cast<GM_ADDR>(const_cast<float*>(x)), reinterpret_cast<GM_ADDR>(result),
-        reinterpret_cast<GM_ADDR>(workSpace), tiling, numBlocks, reinterpret_cast<void*>(h->stream));
+        reinterpret_cast<uint8_t*>(const_cast<float*>(x)), reinterpret_cast<uint8_t*>(result),
+        reinterpret_cast<uint8_t*>(workSpace), tiling, numBlocks, reinterpret_cast<void*>(h->stream));
 
     return ACLBLAS_STATUS_SUCCESS;
 }

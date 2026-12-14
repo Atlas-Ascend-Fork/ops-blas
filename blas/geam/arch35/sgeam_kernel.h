@@ -19,10 +19,6 @@
 #include "acl/acl_base_rt.h"
 #include "sgeam_tiling_data.h"
 
-#ifndef GM_ADDR
-#define GM_ADDR uint8_t*
-#endif
-
 /**
  * @brief Launch Sgeam kernel asynchronously
  *
@@ -34,4 +30,4 @@
  * @param stream aclrtStream handle
  */
 aclError sgeam_kernel_do(
-    GM_ADDR A, GM_ADDR B, GM_ADDR C, const SgeamTilingData& tiling, uint32_t numBlocks, aclrtStream stream);
+    uint8_t* A, uint8_t* B, uint8_t* C, const SgeamTilingData& tiling, uint32_t numBlocks, aclrtStream stream);

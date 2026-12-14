@@ -533,8 +533,7 @@ __aicore__ inline void InitCsyr2kHalfPrepareBuffers(TPipe& pipe, Csyr2kHalfPrepa
     pipe.InitBuffer(ctx.biLowBuf, CSYR2K_PREP_TILE_FLOATS * sizeof(half));
     pipe.InitBuffer(ctx.bsLowBuf, CSYR2K_PREP_TILE_FLOATS * sizeof(half));
     constexpr uint32_t reduceWorkBytes =
-        ((CSYR2K_PREP_TILE_FLOATS + CSYR2K_REDUCE_GROUP_FLOAT_COUNT - 1U) /
-         CSYR2K_REDUCE_GROUP_FLOAT_COUNT) *
+        ((CSYR2K_PREP_TILE_FLOATS + CSYR2K_REDUCE_GROUP_FLOAT_COUNT - 1U) / CSYR2K_REDUCE_GROUP_FLOAT_COUNT) *
             sizeof(float) +
         CSYR2K_REDUCE_OUTPUT_BYTES;
     pipe.InitBuffer(ctx.reduceWorkBuf, reduceWorkBytes);
@@ -1520,6 +1519,45 @@ __aicore__ inline void ExactCombineInterleaveAndStoreCsyr2k(
     SetFlag<HardEvent::MTE3_V>(0);
 }
 
+// Store the diagonal block column by column: UPPER keeps the selected prefix
+// of each column, LOWER restores the non-selected prefix from cOld afterwards.
+__aicore__ inline void StoreCsyr2kDiagonalColumns(
+    Csyr2kCombineCtx& ctx, LocalTensor<float>& cOld, LocalTensor<float>& cOut0, uint32_t iBase, uint32_t jBase,
+    uint32_t rows, uint32_t cols)
+{
+    auto copyUB2GM = te::MakeCopy(te::CopyUB2GM{});
+    auto cBase = const_cast<__gm__ float*>(ctx.cGM.GetPhyAddr());
+    bool upper = (ctx.tiling.uploMode == ACLBLAS_UPPER);
+    if (upper) {
+        for (uint32_t col = 0; col < cols; ++col) {
+            uint32_t absCol = jBase + col;
+            uint64_t gmOffset = static_cast<uint64_t>(absCol) * ctx.tiling.ldc * 2 + iBase * 2;
+            uint64_t ubOffset = static_cast<uint64_t>(col) * CSYR2K_AIV_BLOCK * 2;
+            uint32_t uploCount = Min<uint32_t>(col + 1, rows);
+            StoreCsyr2kColumnPrefix(cOut0, copyUB2GM, cBase, gmOffset, ubOffset, uploCount);
+        }
+    } else {
+        // The lower suffix can start at an unaligned UB address.  Store all
+        // full columns first, wait for those writes to complete, then
+        // restore every non-selected prefix.  The phase boundary prevents
+        // overlapping MTE3 writes from racing under optimized compilation.
+        for (uint32_t col = 0; col < cols; ++col) {
+            uint32_t absCol = jBase + col;
+            uint64_t gmOffset = static_cast<uint64_t>(absCol) * ctx.tiling.ldc * 2 + iBase * 2;
+            uint64_t ubOffset = static_cast<uint64_t>(col) * CSYR2K_AIV_BLOCK * 2;
+            StoreCsyr2kColumnPrefix(cOut0, copyUB2GM, cBase, gmOffset, ubOffset, rows);
+        }
+        PipeBarrier<PIPE_MTE3>();
+        for (uint32_t col = 0; col < cols; ++col) {
+            uint32_t absCol = jBase + col;
+            uint64_t gmOffset = static_cast<uint64_t>(absCol) * ctx.tiling.ldc * 2 + iBase * 2;
+            uint64_t ubOffset = static_cast<uint64_t>(col) * CSYR2K_AIV_BLOCK * 2;
+            uint32_t nonUploCount = Min<uint32_t>(col, rows);
+            StoreCsyr2kColumnPrefix(cOld, copyUB2GM, cBase, gmOffset, ubOffset, nonUploCount);
+        }
+    }
+}
+
 __aicore__ inline void InterleaveAndStoreCsyr2k(
     Csyr2kCombineCtx& ctx, LocalTensor<float>& outReal, LocalTensor<float>& outImag, uint32_t iBase, uint32_t jBase,
     uint32_t rows, uint32_t cols)
@@ -1546,35 +1584,7 @@ __aicore__ inline void InterleaveAndStoreCsyr2k(
     if (!diagonal) {
         StoreCsyr2kFullBlock(cOut0, copyUB2GM, cBase, ctx.tiling, iBase, jBase, rows, cols);
     } else {
-        bool upper = (ctx.tiling.uploMode == ACLBLAS_UPPER);
-        if (upper) {
-            for (uint32_t col = 0; col < cols; ++col) {
-                uint32_t absCol = jBase + col;
-                uint64_t gmOffset = static_cast<uint64_t>(absCol) * ctx.tiling.ldc * 2 + iBase * 2;
-                uint64_t ubOffset = static_cast<uint64_t>(col) * CSYR2K_AIV_BLOCK * 2;
-                uint32_t uploCount = Min<uint32_t>(col + 1, rows);
-                StoreCsyr2kColumnPrefix(cOut0, copyUB2GM, cBase, gmOffset, ubOffset, uploCount);
-            }
-        } else {
-            // The lower suffix can start at an unaligned UB address.  Store all
-            // full columns first, wait for those writes to complete, then
-            // restore every non-selected prefix.  The phase boundary prevents
-            // overlapping MTE3 writes from racing under optimized compilation.
-            for (uint32_t col = 0; col < cols; ++col) {
-                uint32_t absCol = jBase + col;
-                uint64_t gmOffset = static_cast<uint64_t>(absCol) * ctx.tiling.ldc * 2 + iBase * 2;
-                uint64_t ubOffset = static_cast<uint64_t>(col) * CSYR2K_AIV_BLOCK * 2;
-                StoreCsyr2kColumnPrefix(cOut0, copyUB2GM, cBase, gmOffset, ubOffset, rows);
-            }
-            PipeBarrier<PIPE_MTE3>();
-            for (uint32_t col = 0; col < cols; ++col) {
-                uint32_t absCol = jBase + col;
-                uint64_t gmOffset = static_cast<uint64_t>(absCol) * ctx.tiling.ldc * 2 + iBase * 2;
-                uint64_t ubOffset = static_cast<uint64_t>(col) * CSYR2K_AIV_BLOCK * 2;
-                uint32_t nonUploCount = Min<uint32_t>(col, rows);
-                StoreCsyr2kColumnPrefix(cOld, copyUB2GM, cBase, gmOffset, ubOffset, nonUploCount);
-            }
-        }
+        StoreCsyr2kDiagonalColumns(ctx, cOld, cOut0, iBase, jBase, rows, cols);
     }
 
     SetFlag<HardEvent::MTE3_V>(0);
@@ -2096,9 +2106,9 @@ extern "C" __global__ __aicore__ __schedmode__(1) void csyr2k_gemm_mix_epilogue_
 }
 
 void csyr2k_half_prepare_kernel_do(
-    GM_ADDR a, GM_ADDR b, GM_ADDR alpha, GM_ADDR arHalf, GM_ADDR arLow, GM_ADDR adHalf, GM_ADDR adLow, GM_ADDR asHalf,
-    GM_ADDR asLow, GM_ADDR brHalf, GM_ADDR brLow, GM_ADDR biHalf, GM_ADDR biLow, GM_ADDR bsHalf, GM_ADDR bsLow,
-    GM_ADDR fastFlags, const Csyr2kFastPrepareTilingData& tiling, uint32_t numBlocks, void* stream)
+    uint8_t* a, uint8_t* b, uint8_t* alpha, uint8_t* arHalf, uint8_t* arLow, uint8_t* adHalf, uint8_t* adLow,
+    uint8_t* asHalf, uint8_t* asLow, uint8_t* brHalf, uint8_t* brLow, uint8_t* biHalf, uint8_t* biLow, uint8_t* bsHalf,
+    uint8_t* bsLow, uint8_t* fastFlags, const Csyr2kFastPrepareTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     csyr2k_half_prepare_kernel<<<numBlocks, nullptr, stream>>>(
         a, b, alpha, arHalf, arLow, adHalf, adLow, asHalf, asLow, brHalf, brLow, biHalf, biLow, bsHalf, bsLow,
@@ -2106,23 +2116,23 @@ void csyr2k_half_prepare_kernel_do(
 }
 
 void csyr2k_strict_narrow_kernel_do(
-    GM_ADDR a, GM_ADDR b, GM_ADDR alpha, GM_ADDR beta, GM_ADDR c, const Csyr2kStrictNarrowTilingData& tiling,
+    uint8_t* a, uint8_t* b, uint8_t* alpha, uint8_t* beta, uint8_t* c, const Csyr2kStrictNarrowTilingData& tiling,
     uint32_t numBlocks, void* stream)
 {
     csyr2k_strict_narrow_kernel<<<numBlocks, nullptr, stream>>>(a, b, alpha, beta, c, tiling);
 }
 
 void csyr2k_deinterleave_kernel_do(
-    GM_ADDR a, GM_ADDR b, GM_ADDR ar, GM_ADDR ai, GM_ADDR br, GM_ADDR bi, GM_ADDR fastFlags,
+    uint8_t* a, uint8_t* b, uint8_t* ar, uint8_t* ai, uint8_t* br, uint8_t* bi, uint8_t* fastFlags,
     const Csyr2kDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     csyr2k_deinterleave_kernel<<<numBlocks, nullptr, stream>>>(a, b, ar, ai, br, bi, fastFlags, tiling);
 }
 
 void csyr2k_gemm_dispatch_kernel_do(
-    GM_ADDR ar, GM_ADDR ai, GM_ADDR br, GM_ADDR bi, GM_ADDR arHalf, GM_ADDR arLow, GM_ADDR adHalf, GM_ADDR adLow,
-    GM_ADDR asHalf, GM_ADDR asLow, GM_ADDR brHalf, GM_ADDR brLow, GM_ADDR biHalf, GM_ADDR biLow, GM_ADDR bsHalf,
-    GM_ADDR bsLow, GM_ADDR t1, GM_ADDR t2, GM_ADDR t3, GM_ADDR t4, GM_ADDR fastFlags,
+    uint8_t* ar, uint8_t* ai, uint8_t* br, uint8_t* bi, uint8_t* arHalf, uint8_t* arLow, uint8_t* adHalf,
+    uint8_t* adLow, uint8_t* asHalf, uint8_t* asLow, uint8_t* brHalf, uint8_t* brLow, uint8_t* biHalf, uint8_t* biLow,
+    uint8_t* bsHalf, uint8_t* bsLow, uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* fastFlags,
     const Csyr2kGemmTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     csyr2k_gemm_dispatch_kernel<<<numBlocks, nullptr, stream>>>(
@@ -2131,17 +2141,17 @@ void csyr2k_gemm_dispatch_kernel_do(
 }
 
 void csyr2k_partial_accumulate_kernel_do(
-    GM_ADDR t1, GM_ADDR t2, GM_ADDR t3, GM_ADDR t4, GM_ADDR t5, GM_ADDR t6, GM_ADDR t7, GM_ADDR t8,
+    uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* t5, uint8_t* t6, uint8_t* t7, uint8_t* t8,
     const Csyr2kPartialAccumulateTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     csyr2k_partial_accumulate_kernel<<<numBlocks, nullptr, stream>>>(t1, t2, t3, t4, t5, t6, t7, t8, tiling);
 }
 
 void csyr2k_gemm_mix_epilogue_kernel_do(
-    GM_ADDR a, GM_ADDR b, GM_ADDR ar, GM_ADDR ai, GM_ADDR br, GM_ADDR bi, GM_ADDR arHalf, GM_ADDR arLow, GM_ADDR adHalf,
-    GM_ADDR adLow, GM_ADDR asHalf, GM_ADDR asLow, GM_ADDR brHalf, GM_ADDR brLow, GM_ADDR biHalf, GM_ADDR biLow,
-    GM_ADDR bsHalf, GM_ADDR bsLow, GM_ADDR t1, GM_ADDR t2, GM_ADDR t3, GM_ADDR t4, GM_ADDR fastFlags, GM_ADDR alpha,
-    GM_ADDR beta, GM_ADDR c, const Csyr2kGemmTilingData& gemmTiling,
+    uint8_t* a, uint8_t* b, uint8_t* ar, uint8_t* ai, uint8_t* br, uint8_t* bi, uint8_t* arHalf, uint8_t* arLow,
+    uint8_t* adHalf, uint8_t* adLow, uint8_t* asHalf, uint8_t* asLow, uint8_t* brHalf, uint8_t* brLow, uint8_t* biHalf,
+    uint8_t* biLow, uint8_t* bsHalf, uint8_t* bsLow, uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4,
+    uint8_t* fastFlags, uint8_t* alpha, uint8_t* beta, uint8_t* c, const Csyr2kGemmTilingData& gemmTiling,
     const Csyr2kDeinterleaveTilingData& deinterleaveTiling, const Csyr2kCombineTilingData& combineTiling,
     uint32_t numBlocks, void* stream)
 {
@@ -2151,7 +2161,7 @@ void csyr2k_gemm_mix_epilogue_kernel_do(
 }
 
 void csyr2k_combine_kernel_do(
-    GM_ADDR t1, GM_ADDR t2, GM_ADDR t3, GM_ADDR t4, GM_ADDR fastFlags, GM_ADDR alpha, GM_ADDR beta, GM_ADDR c,
+    uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* fastFlags, uint8_t* alpha, uint8_t* beta, uint8_t* c,
     const Csyr2kCombineTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     csyr2k_combine_kernel<<<numBlocks, nullptr, stream>>>(t1, t2, t3, t4, fastFlags, alpha, beta, c, tiling);

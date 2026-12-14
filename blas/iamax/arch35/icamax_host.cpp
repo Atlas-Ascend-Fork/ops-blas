@@ -132,8 +132,8 @@ static aclblasStatus_t LaunchIcamaxKernel(aclblasHandle_t handle, int n, const a
     OP_LOGI("aclblasIcamax", "launching kernel: blocks=%u, nthreads=%u, incx=%d", numBlocks, tiling.nthreads, incx);
 
     icamax_kernel_do(
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(x)), reinterpret_cast<GM_ADDR>(result),
-        reinterpret_cast<GM_ADDR>(GetEffectiveWorkspace(handle)), tiling, numBlocks,
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(result),
+        reinterpret_cast<uint8_t*>(GetEffectiveWorkspace(handle)), tiling, numBlocks,
         reinterpret_cast<void*>(handle->stream));
     return ACLBLAS_STATUS_SUCCESS;
 }

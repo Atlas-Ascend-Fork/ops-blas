@@ -126,8 +126,14 @@ if(DEFINED TEST_NAMES AND NOT "${TEST_NAMES}" STREQUAL "")
         if(_KEEP_GEMM_KERNEL AND _src_file MATCHES "/gemm/arch35/gemm_kernel[.]cpp$")
             set(_keep_src TRUE)
         endif()
-        if("cgemm3m_strided_batched" IN_LIST TEST_NAMES AND
-           _src_file MATCHES "/gemm/arch35/(cgemm_host|cgemm_kernel|cgemm_compute_kernel|cgemm_epilogue_kernel|gemm_kernel)[.]cpp$")
+        # cgemm_strided_batched_host.cpp also calls LaunchCgemm3mOnchipBatches
+        # (defined in gemm/arch35/cgemm_host.cpp), so the subset build must keep
+        # the same gemm dependency set when the cgemm_strided_batched family is
+        # selected (family-level name included).
+        if(("cgemm3m_strided_batched" IN_LIST TEST_NAMES OR
+            "cgemm_strided_batched" IN_LIST TEST_NAMES OR
+            "gemm_strided_batched" IN_LIST TEST_NAMES) AND
+           _src_file MATCHES "/gemm/arch35/(cgemm_host|cgemm_kernel|cgemm_compute_kernel|cgemm_epilogue_kernel|cgemm3m_rounding_kernel|gemm_kernel)[.]cpp$")
             set(_keep_src TRUE)
         endif()
         if("cgemm3m_strided_batched" IN_LIST TEST_NAMES AND

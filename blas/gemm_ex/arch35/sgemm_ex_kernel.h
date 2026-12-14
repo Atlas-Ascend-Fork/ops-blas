@@ -24,20 +24,13 @@
 #include <cstdint>
 #include "sgemm_ex_tiling_data.h"
 
-#ifndef GM_ADDR
-#define GM_ADDR uint8_t*
-#endif
-
 // Cube kernel launcher: executes op(B') * op(A') on Cube cores
 // a/b/c are GM device pointers (after column-major swap: a=B, b=A, c=tempAB or C)
 void sgemm_ex_kernel_do(
-    uint32_t numBlocks, void* stream,
-    GM_ADDR a, GM_ADDR b, GM_ADDR c,
-    const SgemmExTilingData& tilingData);
+    uint32_t numBlocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, const SgemmExTilingData& tilingData);
 
 // Vector kernel launcher: post-processing C = alpha * tempAB + beta * C
 // tempAB reads from workspace; cOrig/cOut point to the user C matrix
 void sgemm_ex_alpha_beta_do(
-    uint32_t numBlocks, void* stream,
-    GM_ADDR tempAB, GM_ADDR cOrig, GM_ADDR cOut,
+    uint32_t numBlocks, void* stream, uint8_t* tempAB, uint8_t* cOrig, uint8_t* cOut,
     const SgemmExTilingData& tilingData);

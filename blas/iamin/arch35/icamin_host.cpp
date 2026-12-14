@@ -147,8 +147,8 @@ static aclblasStatus_t LaunchIcaminKernel(aclblasHandle_t handle, int n, const a
         tiling.useCoreNum, tiling.nthreads, incx);
 
     icamin_kernel_do(
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(x)), reinterpret_cast<GM_ADDR>(result),
-        reinterpret_cast<GM_ADDR>(workSpace), tiling, numBlocks, reinterpret_cast<void*>(handle->stream));
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(result),
+        reinterpret_cast<uint8_t*>(workSpace), tiling, numBlocks, reinterpret_cast<void*>(handle->stream));
 
     return ACLBLAS_STATUS_SUCCESS;
 }

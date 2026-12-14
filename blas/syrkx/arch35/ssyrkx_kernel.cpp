@@ -65,7 +65,7 @@ extern "C" __global__ __aicore__ void ssyrkx_gemm_kernel(
 // so the runtime status of the launch is returned to the caller: the <<<>>>
 // statement form discards it. Same pattern as the gemm_batched arch35 launchers.
 aclError ssyrkx_gemm_kernel_do(
-    GM_ADDR gmB, GM_ADDR gmA, GM_ADDR gmTemp, const SsyrkxGemmTilingData& tiling, uint32_t numBlocks, void* stream)
+    uint8_t* gmB, uint8_t* gmA, uint8_t* gmTemp, const SsyrkxGemmTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     aclrtFuncHandle function = nullptr;
     const aclError lookup = aclrtGetFuncBySymbol(reinterpret_cast<const void*>(ssyrkx_gemm_kernel), &function);
@@ -213,7 +213,7 @@ extern "C" __global__ __aicore__ void ssyrkx_scale_kernel(
 }
 
 aclError ssyrkx_scale_kernel_do(
-    GM_ADDR gmTemp, GM_ADDR gmC, const SsyrkxScaleTilingData& tiling, uint32_t numBlocks, void* stream)
+    uint8_t* gmTemp, uint8_t* gmC, const SsyrkxScaleTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     aclrtFuncHandle function = nullptr;
     const aclError lookup = aclrtGetFuncBySymbol(reinterpret_cast<const void*>(ssyrkx_scale_kernel), &function);

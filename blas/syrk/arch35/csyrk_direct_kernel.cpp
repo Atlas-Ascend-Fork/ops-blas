@@ -150,7 +150,7 @@ extern "C" __global__ __aicore__ void csyrk_direct_kernel(
 }
 
 void csyrk_direct_kernel_do(
-    GM_ADDR alpha, GM_ADDR a, GM_ADDR beta, GM_ADDR c, const CsyrkDirectTilingData& tiling, uint32_t numBlocks,
+    uint8_t* alpha, uint8_t* a, uint8_t* beta, uint8_t* c, const CsyrkDirectTilingData& tiling, uint32_t numBlocks,
     void* stream)
 {
     csyrk_direct_kernel<<<numBlocks, nullptr, stream>>>(alpha, a, beta, c, tiling);

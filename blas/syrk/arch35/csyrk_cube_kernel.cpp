@@ -180,8 +180,8 @@ extern "C" __global__ __aicore__ void csyrk_cube_kernel(
 }
 
 void csyrk_cube_kernel_do(
-    GM_ADDR ar, GM_ADDR ai, GM_ADDR temp, const CsyrkCubeTilingData& tiling, uint32_t numBlocks, void* stream,
-    GM_ADDR arLow, GM_ADDR aiLow)
+    uint8_t* ar, uint8_t* ai, uint8_t* temp, const CsyrkCubeTilingData& tiling, uint32_t numBlocks, void* stream,
+    uint8_t* arLow, uint8_t* aiLow)
 {
     csyrk_cube_kernel<<<numBlocks, nullptr, stream>>>(ar, ai, arLow, aiLow, temp, tiling);
 }

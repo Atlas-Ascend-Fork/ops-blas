@@ -28,16 +28,12 @@
 #include "acl/acl.h"
 #include "cherkx_tiling_data.h"
 
-#ifndef GM_ADDR
-#define GM_ADDR uint8_t*
-#endif
-
 // Phase 0: Deinterleave complex matrix → real, imag (AIV-only)
 // Reads complex matrix from GM, splits into real/imag float matrices in GM.
 // Called twice by host: once for A → Ar, Ai; once for B → Br, Bi.
 // issue #1257: 返回发射状态，失败不再静默假成功。
 aclError cherkx_deinterleave_kernel_do(
-    GM_ADDR a, GM_ADDR ar, GM_ADDR ai, const CherkxDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream);
+    uint8_t* a, uint8_t* ar, uint8_t* ai, const CherkxDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream);
 
 // Phase 2: Combine/Scale/Hermitian kernel (AIV-only)
 // Merges 4 real GEMM results (t1..t4) into complex C with alpha/beta scaling
@@ -49,5 +45,5 @@ aclError cherkx_deinterleave_kernel_do(
 //   Only writes uplo triangle; diagonal imaginary part is forced to zero.
 //   (cherkx: diagonal imag is theoretically non-zero since A != B, must force to 0.)
 aclError cherkx_combine_kernel_do(
-    GM_ADDR t1, GM_ADDR t2, GM_ADDR t3, GM_ADDR t4, GM_ADDR c, const CherkxCombineTilingData& tiling,
+    uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* c, const CherkxCombineTilingData& tiling,
     uint32_t numBlocks, void* stream);

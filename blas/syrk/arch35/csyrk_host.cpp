@@ -78,6 +78,31 @@ static aclblasStatus_t ValidateCsyrkParams(
 // ==========================================================================
 //  PrepareCsyrkParams ? read complex alpha/beta (single D2H + single sync)
 // ==========================================================================
+// Async-copy the complex alpha/beta scalars device-to-host and wait for completion.
+static aclblasStatus_t CopyComplexScalarsD2H(
+    const aclblasComplex* alpha, const aclblasComplex* beta, aclblasComplex& hostAlpha, aclblasComplex& hostBeta,
+    aclrtStream stream)
+{
+    aclError ret = aclrtMemcpyAsync(
+        &hostAlpha, sizeof(aclblasComplex), alpha, sizeof(aclblasComplex), ACL_MEMCPY_DEVICE_TO_HOST, stream);
+    if (ret != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "aclrtMemcpyAsync alpha D2H failed, ret=%d", ret);
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+    ret = aclrtMemcpyAsync(
+        &hostBeta, sizeof(aclblasComplex), beta, sizeof(aclblasComplex), ACL_MEMCPY_DEVICE_TO_HOST, stream);
+    if (ret != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "aclrtMemcpyAsync beta D2H failed, ret=%d", ret);
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+    ret = aclrtSynchronizeStream(stream);
+    if (ret != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "aclrtSynchronizeStream for D2H failed, ret=%d", ret);
+        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 static aclblasStatus_t ReadComplexScalarsFromDevice(
     const aclblasComplex* alpha, const aclblasComplex* beta, float& alphaReal, float& alphaImag, float& betaReal,
     float& betaImag, bool& scalarsOnDevice, aclrtStream stream)
@@ -112,22 +137,9 @@ static aclblasStatus_t ReadComplexScalarsFromDevice(
         betaImag = beta->imag;
         return ACLBLAS_STATUS_SUCCESS;
     }
-    aclError ret = aclrtMemcpyAsync(
-        &hostAlpha, sizeof(aclblasComplex), alpha, sizeof(aclblasComplex), ACL_MEMCPY_DEVICE_TO_HOST, stream);
-    if (ret != ACL_SUCCESS) {
-        OP_LOGE(OP_TAG, "aclrtMemcpyAsync alpha D2H failed, ret=%d", ret);
-        return ACLBLAS_STATUS_INTERNAL_ERROR;
-    }
-    ret = aclrtMemcpyAsync(
-        &hostBeta, sizeof(aclblasComplex), beta, sizeof(aclblasComplex), ACL_MEMCPY_DEVICE_TO_HOST, stream);
-    if (ret != ACL_SUCCESS) {
-        OP_LOGE(OP_TAG, "aclrtMemcpyAsync beta D2H failed, ret=%d", ret);
-        return ACLBLAS_STATUS_INTERNAL_ERROR;
-    }
-    ret = aclrtSynchronizeStream(stream);
-    if (ret != ACL_SUCCESS) {
-        OP_LOGE(OP_TAG, "aclrtSynchronizeStream for D2H failed, ret=%d", ret);
-        return ACLBLAS_STATUS_INTERNAL_ERROR;
+    aclblasStatus_t d2h = CopyComplexScalarsD2H(alpha, beta, hostAlpha, hostBeta, stream);
+    if (d2h != ACLBLAS_STATUS_SUCCESS) {
+        return d2h;
     }
     alphaReal = hostAlpha.real;
     alphaImag = hostAlpha.imag;
@@ -419,9 +431,9 @@ static bool CsyrkTryLaunchDirect(
     uint32_t directCores =
         std::max<uint32_t>(std::min<uint32_t>(static_cast<uint32_t>(CeilDiv<uint64_t>(elems, 16)), aivCoreNum), 1);
     csyrk_direct_kernel_do(
-        const_cast<GM_ADDR>(reinterpret_cast<const uint8_t*>(alpha)),
-        const_cast<GM_ADDR>(reinterpret_cast<const uint8_t*>(A)),
-        const_cast<GM_ADDR>(reinterpret_cast<const uint8_t*>(beta)), reinterpret_cast<GM_ADDR>(C), directTiling,
+        const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(alpha)),
+        const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(A)),
+        const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(beta)), reinterpret_cast<uint8_t*>(C), directTiling,
         directCores, h->stream);
     return true;
 }
@@ -437,7 +449,7 @@ static void CsyrkLaunchDeinterleave(
         OP_TAG, "deint: rows=%u cols=%u lda=%u cores=%u", deintTiling.nRows, deintTiling.nCols, deintTiling.lda,
         deintCores);
     csyrk_deinterleave_kernel_do(
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(A)), dAr, dAi, deintTiling, deintCores, stream);
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)), dAr, dAi, deintTiling, deintCores, stream);
     if (useHf32Cube) {
         // HF32x3 residual x - HF32(x) over the compact Ar/Ai (one SIMT pass).
         CsyrkDeinterleaveTilingData residTiling = deintTiling;
@@ -500,12 +512,12 @@ static void CsyrkLaunchCombine(
         // handles ~1 element (too few threads serializes the band).
         combineTiling.simtThreads = CeilAlign<uint32_t>(std::min<uint32_t>(workPerCore, SIMT_MAX_THREAD_NUM), 128);
         csyrk_combine_simt_kernel_do(
-            dAr, dAi, dTemp, reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(C)), combineTiling, usedAivCoreNum,
+            dAr, dAi, dTemp, reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(C)), combineTiling, usedAivCoreNum,
             stream);
         return;
     }
     csyrk_combine_kernel_do(
-        dAr, dAi, dTemp, reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(C)), combineTiling, usedAivCoreNum,
+        dAr, dAi, dTemp, reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(C)), combineTiling, usedAivCoreNum,
         stream);
 }
 

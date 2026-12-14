@@ -69,7 +69,7 @@ extern "C" __global__ __aicore__ void ssyr2k_gemm_kernel(
 // so the runtime status of the launch is returned to the caller: the <<<>>>
 // statement form discards it. Same pattern as the gemm_batched arch35 launchers.
 aclError ssyr2k_gemm_kernel_do(
-    GM_ADDR gmLeft, GM_ADDR gmRight, GM_ADDR gmTemp, const Ssyr2kGemmTilingData& tiling, uint32_t numBlocks,
+    uint8_t* gmLeft, uint8_t* gmRight, uint8_t* gmTemp, const Ssyr2kGemmTilingData& tiling, uint32_t numBlocks,
     void* stream)
 {
     aclrtFuncHandle function = nullptr;
@@ -221,7 +221,7 @@ extern "C" __global__ __aicore__ void ssyr2k_scale_kernel(
 }
 
 aclError ssyr2k_scale_kernel_do(
-    GM_ADDR gmTemp1, GM_ADDR gmTemp2, GM_ADDR gmC, const Ssyr2kScaleTilingData& tiling, uint32_t numBlocks,
+    uint8_t* gmTemp1, uint8_t* gmTemp2, uint8_t* gmC, const Ssyr2kScaleTilingData& tiling, uint32_t numBlocks,
     void* stream)
 {
     aclrtFuncHandle function = nullptr;

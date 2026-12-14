@@ -16,6 +16,7 @@
 #include "common/helper/index_reduce_arch35.h"
 #include "common/helper/kernel_constant.h"
 #include "isamin_tiling_data.h"
+#include "isamin_kernel.h"
 
 using namespace AscendC;
 
@@ -183,8 +184,7 @@ __aicore__ inline void IsaminAIV::Process()
 
 __aicore__ inline void IsaminAIV::WriteWorkspace()
 {
-    WriteIndexReduceWorkspace(
-        outBuf_.Get<float>(), wsGM, static_cast<uint32_t>(blockIdx), bestVal_, bestIdx_);
+    WriteIndexReduceWorkspace(outBuf_.Get<float>(), wsGM, static_cast<uint32_t>(blockIdx), bestVal_, bestIdx_);
 }
 
 class IsaminAIVSmall : public IsaminAIVBase {
@@ -380,7 +380,7 @@ extern "C" __global__ __aicore__ void isamin_reduce_kernel(GM_ADDR workSpace, GM
 }
 
 void isamin_kernel_do(
-    GM_ADDR x, GM_ADDR result, GM_ADDR workSpace, const IsaminTilingData& tiling, uint32_t numBlocks, void* stream)
+    uint8_t* x, uint8_t* result, uint8_t* workSpace, const IsaminTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     auto aclStream = static_cast<aclrtStream>(stream);
 

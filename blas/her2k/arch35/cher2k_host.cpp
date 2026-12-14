@@ -992,9 +992,9 @@ static void Cher2kLaunchDeinterleave(
 
     OP_LOGI("aclblasCher2k", "launching cher2k deinterleave kernel: aivBlocks=%u splitCore=%u", deintBlocks, splitCore);
     cher2k_deinterleave_kernel_do(
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(A)),
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(B)), reinterpret_cast<GM_ADDR>(dAr),
-        reinterpret_cast<GM_ADDR>(dAi), reinterpret_cast<GM_ADDR>(dBr), reinterpret_cast<GM_ADDR>(dBi), deintTiling,
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(B)), reinterpret_cast<uint8_t*>(dAr),
+        reinterpret_cast<uint8_t*>(dAi), reinterpret_cast<uint8_t*>(dBr), reinterpret_cast<uint8_t*>(dBi), deintTiling,
         deintBlocks, stream);
 }
 
@@ -1074,9 +1074,9 @@ static void Cher2kLaunchFused4(
     // CHER2K_FOLD_PRPI the c2/c4 pointers are unused (PR to t1, PI to t3).
     if (foldMode == CHER2K_FOLD_LEGACY) {
         cher2k_fused4_do(
-            numBlocks, stream, reinterpret_cast<GM_ADDR>(dBr), reinterpret_cast<GM_ADDR>(dBi),
-            reinterpret_cast<GM_ADDR>(dAr), reinterpret_cast<GM_ADDR>(dAi), reinterpret_cast<GM_ADDR>(dC[0]),
-            reinterpret_cast<GM_ADDR>(dC[1]), reinterpret_cast<GM_ADDR>(dC[2]), reinterpret_cast<GM_ADDR>(dC[3]),
+            numBlocks, stream, reinterpret_cast<uint8_t*>(dBr), reinterpret_cast<uint8_t*>(dBi),
+            reinterpret_cast<uint8_t*>(dAr), reinterpret_cast<uint8_t*>(dAi), reinterpret_cast<uint8_t*>(dC[0]),
+            reinterpret_cast<uint8_t*>(dC[1]), reinterpret_cast<uint8_t*>(dC[2]), reinterpret_cast<uint8_t*>(dC[3]),
             cubeTiling);
         return;
     }
@@ -1106,9 +1106,9 @@ static void Cher2kLaunchFused4(
     // kernel here (stored, not yet consumed). The legacy AIC-only path above
     // takes no such parameter, so its behaviour is untouched.
     cher2k_fused4_mix_do(
-        numBlocks, stream, reinterpret_cast<GM_ADDR>(dBr), reinterpret_cast<GM_ADDR>(dBi),
-        reinterpret_cast<GM_ADDR>(dAr), reinterpret_cast<GM_ADDR>(dAi), reinterpret_cast<GM_ADDR>(dC[0]),
-        reinterpret_cast<GM_ADDR>(dC[1]), reinterpret_cast<GM_ADDR>(dC[2]), reinterpret_cast<GM_ADDR>(dC[3]),
+        numBlocks, stream, reinterpret_cast<uint8_t*>(dBr), reinterpret_cast<uint8_t*>(dBi),
+        reinterpret_cast<uint8_t*>(dAr), reinterpret_cast<uint8_t*>(dAi), reinterpret_cast<uint8_t*>(dC[0]),
+        reinterpret_cast<uint8_t*>(dC[1]), reinterpret_cast<uint8_t*>(dC[2]), reinterpret_cast<uint8_t*>(dC[3]),
         cubeTiling, foldMode, combineParams);
     // [p1l R1] no twin fill: K3 reads the (j,i) partner tile directly
     // from the t frames (swapped-origin 2D strided copy).
@@ -1245,10 +1245,10 @@ static aclblasStatus_t LaunchCher2kSmallKernel(
         static_cast<int>(trans));
     (void)aivCoreNum;
     cher2k_simt_small_do(
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(A)),
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(B)), reinterpret_cast<GM_ADDR>(C),
-        isAlphaDev ? reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(alpha)) : nullptr,
-        isBetaDev ? reinterpret_cast<GM_ADDR>(const_cast<float*>(beta)) : nullptr, tiling, usedAivCoreNum, h->stream);
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(B)), reinterpret_cast<uint8_t*>(C),
+        isAlphaDev ? reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(alpha)) : nullptr,
+        isBetaDev ? reinterpret_cast<uint8_t*>(const_cast<float*>(beta)) : nullptr, tiling, usedAivCoreNum, h->stream);
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -1464,10 +1464,10 @@ static void Cher2kDispatchCombine(
         combineCores, asm_.usedAivCoreNum, combineTiling.tileMode, combineTiling.tileTotal, skipTemp ? 1 : 0,
         isBetaZero ? 1 : 0);
     cher2k_combine_kernel_do(
-        reinterpret_cast<GM_ADDR>(asm_.dT1), reinterpret_cast<GM_ADDR>(asm_.dT2), reinterpret_cast<GM_ADDR>(asm_.dT3),
-        reinterpret_cast<GM_ADDR>(asm_.dT4), reinterpret_cast<GM_ADDR>(C),
-        isAlphaDev ? reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(alpha)) : nullptr,
-        isBetaDev ? reinterpret_cast<GM_ADDR>(const_cast<float*>(beta)) : nullptr, combineTiling, combineCores,
+        reinterpret_cast<uint8_t*>(asm_.dT1), reinterpret_cast<uint8_t*>(asm_.dT2),
+        reinterpret_cast<uint8_t*>(asm_.dT3), reinterpret_cast<uint8_t*>(asm_.dT4), reinterpret_cast<uint8_t*>(C),
+        isAlphaDev ? reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(alpha)) : nullptr,
+        isBetaDev ? reinterpret_cast<uint8_t*>(const_cast<float*>(beta)) : nullptr, combineTiling, combineCores,
         h->stream);
 }
 

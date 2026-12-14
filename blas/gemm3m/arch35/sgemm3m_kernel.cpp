@@ -712,7 +712,7 @@ extern "C" __global__ __aicore__ void gemm3m_alpha_beta_kernel(
 // ============================================================================
 
 aclError gemm3m_kernel_do(
-    uint32_t numBlocks, void* stream, GM_ADDR a, GM_ADDR b, GM_ADDR c, const Gemm3MTilingData& tilingData)
+    uint32_t numBlocks, void* stream, uint8_t* a, uint8_t* b, uint8_t* c, const Gemm3MTilingData& tilingData)
 {
     // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
@@ -721,7 +721,8 @@ aclError gemm3m_kernel_do(
 }
 
 aclError gemm3m_alpha_beta_do(
-    uint32_t numBlocks, void* stream, GM_ADDR tempAB, GM_ADDR cOrig, GM_ADDR cOut, const Gemm3MTilingData& abTilingData)
+    uint32_t numBlocks, void* stream, uint8_t* tempAB, uint8_t* cOrig, uint8_t* cOut,
+    const Gemm3MTilingData& abTilingData)
 {
     // 排空残留的线程级错误，保证本次发射失败才能被后续检查捕获（issue #1181 先例）。
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);

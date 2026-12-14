@@ -363,8 +363,8 @@ static aclblasStatus_t CherkxLaunchCombine(
     const CherkxCombineTilingData& combineTiling, uint32_t usedAivCoreNum, aclrtStream stream)
 {
     auto combineErr = cherkx_combine_kernel_do(
-        reinterpret_cast<GM_ADDR>(dT1), reinterpret_cast<GM_ADDR>(dT2), reinterpret_cast<GM_ADDR>(dT3),
-        reinterpret_cast<GM_ADDR>(dT4), reinterpret_cast<GM_ADDR>(C), combineTiling, usedAivCoreNum, stream);
+        reinterpret_cast<uint8_t*>(dT1), reinterpret_cast<uint8_t*>(dT2), reinterpret_cast<uint8_t*>(dT3),
+        reinterpret_cast<uint8_t*>(dT4), reinterpret_cast<uint8_t*>(C), combineTiling, usedAivCoreNum, stream);
     if (combineErr != ACL_SUCCESS) {
         OP_LOGE(OP_TAG, "cherkx_combine_kernel_do launch failed: %d", static_cast<int>(combineErr));
         return ACLBLAS_STATUS_EXECUTION_FAILED;
@@ -388,15 +388,15 @@ static aclblasStatus_t CherkxRunDeinterleave(
 
     OP_LOGI(OP_TAG, "launching deinterleave kernels for A and B: aivBlocks=%u", aivCoreNum);
     auto deintAErr = cherkx_deinterleave_kernel_do(
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(A)), reinterpret_cast<GM_ADDR>(dAr),
-        reinterpret_cast<GM_ADDR>(dAi), deintTilingA, aivCoreNum, stream);
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)), reinterpret_cast<uint8_t*>(dAr),
+        reinterpret_cast<uint8_t*>(dAi), deintTilingA, aivCoreNum, stream);
     if (deintAErr != ACL_SUCCESS) {
         OP_LOGE(OP_TAG, "cherkx_deinterleave_kernel_do(A) launch failed: %d", static_cast<int>(deintAErr));
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
     auto deintBErr = cherkx_deinterleave_kernel_do(
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(B)), reinterpret_cast<GM_ADDR>(dBr),
-        reinterpret_cast<GM_ADDR>(dBi), deintTilingB, aivCoreNum, stream);
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(B)), reinterpret_cast<uint8_t*>(dBr),
+        reinterpret_cast<uint8_t*>(dBi), deintTilingB, aivCoreNum, stream);
     if (deintBErr != ACL_SUCCESS) {
         OP_LOGE(OP_TAG, "cherkx_deinterleave_kernel_do(B) launch failed: %d", static_cast<int>(deintBErr));
         return ACLBLAS_STATUS_EXECUTION_FAILED;

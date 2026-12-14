@@ -27,17 +27,13 @@
 #include "cher2k_tiling_data.h"
 #include "gemm/arch35/gemm_tiling_data.h"
 
-#ifndef GM_ADDR
-#define GM_ADDR uint8_t*
-#endif
-
 // K1 / Phase 0: Deinterleave complex A and B into the real matrices Ar, Ai, Br, Bi (AIV-only)
 // Reads column-major complex A and B from GM, splits each into real/imag float
 // matrices in GM (tightly packed, row stride equals the physical row count).
 // Core split: cores below tiling.splitCore process A, the rest process B.
 void cher2k_deinterleave_kernel_do(
-    GM_ADDR a, GM_ADDR b, GM_ADDR ar, GM_ADDR ai, GM_ADDR br, GM_ADDR bi, const Cher2kDeinterleaveTilingData& tiling,
-    uint32_t numBlocks, void* stream);
+    uint8_t* a, uint8_t* b, uint8_t* ar, uint8_t* ai, uint8_t* br, uint8_t* bi,
+    const Cher2kDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream);
 
 // K2f / Phase 1-fused: 4-product cube kernel (AIC-only, cher2k-owned).
 // One launch computes all four real products of the 4M split into t1..t4,
@@ -48,8 +44,8 @@ void cher2k_deinterleave_kernel_do(
 // GM areas as before).
 // tiling uses the shared GemmTilingData (gemm/arch35/gemm_tiling_data.h).
 void cher2k_fused4_do(
-    uint32_t numBlocks, void* stream, GM_ADDR x1, GM_ADDR x2, GM_ADDR y1, GM_ADDR y2, GM_ADDR c1, GM_ADDR c2,
-    GM_ADDR c3, GM_ADDR c4, const GemmTilingData& tilingData);
+    uint32_t numBlocks, void* stream, uint8_t* x1, uint8_t* x2, uint8_t* y1, uint8_t* y2, uint8_t* c1, uint8_t* c2,
+    uint8_t* c3, uint8_t* c4, const GemmTilingData& tilingData);
 
 // [MIX fold] K2f MIX variant (AIC+AIV, KERNEL_TYPE_MIX_AIC_1_2): the AIC hands
 // the 4 cube accumulators to the AIV through UB instead of GM. foldMode selects
@@ -57,8 +53,8 @@ void cher2k_fused4_do(
 // The 4 output pointers keep the c1..c4 meaning; under CHER2K_FOLD_PRPI only
 // c1 (PR) and c3 (PI) receive data.
 void cher2k_fused4_mix_do(
-    uint32_t numBlocks, void* stream, GM_ADDR x1, GM_ADDR x2, GM_ADDR y1, GM_ADDR y2, GM_ADDR c1, GM_ADDR c2,
-    GM_ADDR c3, GM_ADDR c4, const GemmTilingData& tilingData, uint32_t foldMode,
+    uint32_t numBlocks, void* stream, uint8_t* x1, uint8_t* x2, uint8_t* y1, uint8_t* y2, uint8_t* c1, uint8_t* c2,
+    uint8_t* c3, uint8_t* c4, const GemmTilingData& tilingData, uint32_t foldMode,
     const Cher2kCombineParams& combineParams);
 
 // K3 / Phase 2: Combine kernel (AIV-only)
@@ -88,7 +84,7 @@ void cher2k_fused4_mix_do(
 // are placeholders on this path); the host no longer stages them through a
 // device-to-host scalar read inside the timed window (~24us/call).
 void cher2k_combine_kernel_do(
-    GM_ADDR t1, GM_ADDR t2, GM_ADDR t3, GM_ADDR t4, GM_ADDR c, GM_ADDR alphaGm, GM_ADDR betaGm,
+    uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* c, uint8_t* alphaGm, uint8_t* betaGm,
     const Cher2kCombineTilingData& tiling, uint32_t numBlocks, void* stream);
 
 // [p1l R1] cher2k_transpose_kernel_do (K2t, [P1-D] twin builder) was REMOVED:
@@ -105,5 +101,5 @@ void cher2k_combine_kernel_do(
 // beta; the kernel reads them from GM instead of the tiling placeholders (the
 // host no longer stages them via a D2H read + stream sync).
 void cher2k_simt_small_do(
-    GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR alphaGm, GM_ADDR betaGm, const Cher2kSimtTilingData& tiling,
+    uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* alphaGm, uint8_t* betaGm, const Cher2kSimtTilingData& tiling,
     uint32_t numBlocks, void* stream);

@@ -196,7 +196,7 @@ aclblasStatus_t LaunchCsyrkExBetaOnly(
     betaTiling.betaReal = hBeta.real;
     betaTiling.betaImag = hBeta.imag;
     const aclError launchErr =
-        csyrk_ex_beta_scale_kernel_do(reinterpret_cast<GM_ADDR>(C), betaTiling, blocks, h->stream);
+        csyrk_ex_beta_scale_kernel_do(reinterpret_cast<uint8_t*>(C), betaTiling, blocks, h->stream);
     if (launchErr != ACL_SUCCESS) {
         OP_LOGE(OP_TAG, "csyrk_ex_beta_scale_kernel_do launch failed: %d", static_cast<int>(launchErr));
         return ACLBLAS_STATUS_EXECUTION_FAILED;
@@ -223,7 +223,7 @@ aclblasStatus_t LaunchCsyrkExOnchip(
         const uint32_t packBlocks =
             std::max<uint32_t>(std::min<uint32_t>(CeilDiv<uint32_t>(totalElems, 256U), aivCoreNum), 1U);
         const aclError packErr = csyrk_ex_pack_onchip_kernel_do(
-            reinterpret_cast<GM_ADDR>(const_cast<void*>(A)), packed, totalElems, static_cast<uint32_t>(inPlane),
+            reinterpret_cast<uint8_t*>(const_cast<void*>(A)), packed, totalElems, static_cast<uint32_t>(inPlane),
             packBlocks, h->stream);
         if (packErr != ACL_SUCCESS) {
             OP_LOGE(OP_TAG, "csyrk_ex_pack_onchip_kernel_do launch failed: %d", static_cast<int>(packErr));
@@ -260,7 +260,7 @@ aclblasStatus_t LaunchCsyrkExDirect(
     if (!isInt8 && isTransN && n <= 64U && k <= 128U && lda <= 65536U && ldc <= 65536U) {
         const uint32_t simdBlocks = std::max<uint32_t>(std::min<uint32_t>(n, aivCoreNum), 1U);
         const aclError launchErr = csyrk_ex_small_simd_kernel_do(
-            reinterpret_cast<GM_ADDR>(const_cast<void*>(A)), reinterpret_cast<GM_ADDR>(C), directTiling, simdBlocks,
+            reinterpret_cast<uint8_t*>(const_cast<void*>(A)), reinterpret_cast<uint8_t*>(C), directTiling, simdBlocks,
             h->stream);
         if (launchErr != ACL_SUCCESS) {
             OP_LOGE(OP_TAG, "csyrk_ex_small_simd_kernel_do launch failed: %d", static_cast<int>(launchErr));
@@ -273,7 +273,8 @@ aclblasStatus_t LaunchCsyrkExDirect(
     const uint32_t totalTiles = G * (G + 1U) / 2U;
     const uint32_t blocks = std::max<uint32_t>(std::min<uint32_t>(totalTiles, aivCoreNum), 1U);
     const aclError launchErr = csyrk_ex_direct_kernel_do(
-        reinterpret_cast<GM_ADDR>(const_cast<void*>(A)), reinterpret_cast<GM_ADDR>(C), directTiling, blocks, h->stream);
+        reinterpret_cast<uint8_t*>(const_cast<void*>(A)), reinterpret_cast<uint8_t*>(C), directTiling, blocks,
+        h->stream);
     if (launchErr != ACL_SUCCESS) {
         OP_LOGE(OP_TAG, "csyrk_ex_direct_kernel_do launch failed: %d", static_cast<int>(launchErr));
         return ACLBLAS_STATUS_EXECUTION_FAILED;
@@ -295,7 +296,7 @@ aclblasStatus_t LaunchCsyrkExDeinterleave(
     deintTiling.lda = lda;
     deintTiling.outLdc = arLdc;
     deintTiling.colsPerCore = CeilDiv<uint32_t>(arCols, deintBlocks);
-    auto* src = reinterpret_cast<GM_ADDR>(const_cast<void*>(A));
+    auto* src = reinterpret_cast<uint8_t*>(const_cast<void*>(A));
     if (isInt8) {
         const aclError launchErr =
             csyrk_ex_deinterleave_int8_kernel_do(src, dAr, dAi, deintTiling, deintBlocks, stream);
@@ -367,7 +368,7 @@ aclblasStatus_t LaunchCsyrkExCombine(
     if (isFast && !useDirectDiag && n >= 128U) {
         const uint32_t simdBlocks = std::max<uint32_t>(std::min<uint32_t>(n, aivCoreNum), 1U);
         const aclError launchErr = csyrk_ex_combine_simd_kernel_do(
-            dTemp, reinterpret_cast<GM_ADDR>(C), n, ldc, isUpper ? 1U : 0U, simdBlocks, stream);
+            dTemp, reinterpret_cast<uint8_t*>(C), n, ldc, isUpper ? 1U : 0U, simdBlocks, stream);
         if (launchErr != ACL_SUCCESS) {
             OP_LOGE(OP_TAG, "csyrk_ex_combine_simd_kernel_do launch failed: %d", static_cast<int>(launchErr));
             return ACLBLAS_STATUS_EXECUTION_FAILED;
@@ -387,7 +388,7 @@ aclblasStatus_t LaunchCsyrkExCombine(
         uint32_t workPerCore = CeilDiv<uint32_t>(n, usedAiv) * n;
         simtTiling.simtThreads = CeilAlign<uint32_t>(std::min<uint32_t>(workPerCore, SIMT_MAX_THREAD_NUM), 128U);
         (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
-        csyrk_combine_simt_kernel_do(dAr, dAi, dTemp, reinterpret_cast<GM_ADDR>(C), simtTiling, usedAiv, stream);
+        csyrk_combine_simt_kernel_do(dAr, dAi, dTemp, reinterpret_cast<uint8_t*>(C), simtTiling, usedAiv, stream);
         const aclError launchErr = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
         if (launchErr != ACL_SUCCESS) {
             OP_LOGE(OP_TAG, "csyrk_combine_simt_kernel_do launch failed: %d", static_cast<int>(launchErr));
@@ -396,7 +397,7 @@ aclblasStatus_t LaunchCsyrkExCombine(
         return ACLBLAS_STATUS_SUCCESS;
     }
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
-    csyrk_combine_kernel_do(dAr, dAi, dTemp, reinterpret_cast<GM_ADDR>(C), combineTiling, usedAiv, stream);
+    csyrk_combine_kernel_do(dAr, dAi, dTemp, reinterpret_cast<uint8_t*>(C), combineTiling, usedAiv, stream);
     const aclError launchErr = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (launchErr != ACL_SUCCESS) {
         OP_LOGE(OP_TAG, "csyrk_combine_kernel_do launch failed: %d", static_cast<int>(launchErr));

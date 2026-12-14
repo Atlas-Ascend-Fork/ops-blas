@@ -59,6 +59,27 @@ __simt_callee__ inline void StoreActiveElement(
     }
 }
 
+// Cache the alpha-scaled column factors (t1/t2) and the x/y column activity
+// flag for the given packed column, reading x/col and y/col from GM.
+template <bool UPPER>
+__simt_callee__ inline void Chpr2ColumnFactors(
+    __gm__ const float* x, __gm__ const float* y, uint32_t col, int64_t xStart, int64_t incx, int64_t yStart,
+    int64_t incy, float alphaReal, float alphaImag, bool& activeColumn, float& t1r, float& t1i, float& t2r, float& t2i)
+{
+    const uint64_t ix = static_cast<uint64_t>(xStart + static_cast<int64_t>(col) * incx) * 2;
+    const uint64_t iy = static_cast<uint64_t>(yStart + static_cast<int64_t>(col) * incy) * 2;
+    const float xr = x[ix];
+    const float xi = x[ix + 1];
+    const float yr = y[iy];
+    const float yi = y[iy + 1];
+    activeColumn = xr != 0.0f || xi != 0.0f || yr != 0.0f || yi != 0.0f;
+    if (activeColumn) {
+        ComplexProduct(alphaReal, alphaImag, yr, -yi, t1r, t1i);
+        ComplexProduct(alphaReal, alphaImag, xr, xi, t2r, t2i);
+        t2i = -t2i;
+    }
+}
+
 template <bool UPPER>
 __simt_vf__ __aicore__ LAUNCH_BOUND(CHPR2_THREADS) inline void Chpr2Packed(
     __gm__ const float* x, __gm__ const float* y, __gm__ float* ap, uint32_t n, float alphaReal, float alphaImag,
@@ -86,18 +107,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(CHPR2_THREADS) inline void Chpr2Packed(
             nextBase = ColumnBase<UPPER>(col + 1, n);
         }
         if (cachedCol != col) {
-            const uint64_t ix = static_cast<uint64_t>(xStart + static_cast<int64_t>(col) * incx) * 2;
-            const uint64_t iy = static_cast<uint64_t>(yStart + static_cast<int64_t>(col) * incy) * 2;
-            const float xr = x[ix];
-            const float xi = x[ix + 1];
-            const float yr = y[iy];
-            const float yi = y[iy + 1];
-            activeColumn = xr != 0.0f || xi != 0.0f || yr != 0.0f || yi != 0.0f;
-            if (activeColumn) {
-                ComplexProduct(alphaReal, alphaImag, yr, -yi, t1r, t1i);
-                ComplexProduct(alphaReal, alphaImag, xr, xi, t2r, t2i);
-                t2i = -t2i;
-            }
+            Chpr2ColumnFactors<UPPER>(
+                x, y, col, xStart, incx, yStart, incy, alphaReal, alphaImag, activeColumn, t1r, t1i, t2r, t2i);
             cachedCol = col;
         }
         const uint32_t row = static_cast<uint32_t>(p - colBase) + (UPPER ? 0 : col);
@@ -145,8 +156,8 @@ __global__ __aicore__ void chpr2_kernel(GM_ADDR x, GM_ADDR y, GM_ADDR ap, const 
     }
 }
 
-aclError chpr2_kernel_do(GM_ADDR x, GM_ADDR y, GM_ADDR ap, const Chpr2TilingData& tiling, uint32_t numBlocks,
-                         void* stream)
+aclError chpr2_kernel_do(
+    uint8_t* x, uint8_t* y, uint8_t* ap, const Chpr2TilingData& tiling, uint32_t numBlocks, void* stream)
 {
     chpr2_kernel<<<numBlocks, nullptr, stream>>>(x, y, ap, tiling);
     // issue #1239: 返回发射阶段错误码，host 据此返回 EXECUTION_FAILED（对齐 sspmv 口径）

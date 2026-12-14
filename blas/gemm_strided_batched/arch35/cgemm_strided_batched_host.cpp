@@ -280,7 +280,7 @@ void ConfigureLocal(CgemmSbTiling& t, uint32_t aiv)
 }
 
 aclblasStatus_t LaunchLocal(
-    aclblasHandle_t handle, GM_ADDR gmA, GM_ADDR gmB, GM_ADDR gmC, CgemmSbTiling t, uint32_t aiv)
+    aclblasHandle_t handle, uint8_t* gmA, uint8_t* gmB, uint8_t* gmC, CgemmSbTiling t, uint32_t aiv)
 {
     ConfigureLocal(t, aiv);
     const size_t workspaceBytes = static_cast<size_t>(aiv) * LOCAL_WORKSPACE_BYTES_PER_AIV;
@@ -300,11 +300,11 @@ aclblasStatus_t LaunchLocal(
         blocks = static_cast<uint32_t>(std::min<uint64_t>(blocks, uint64_t(t.batch) * t.localSlices));
     }
     cgemm_sb_local_do(
-        blocks, handle->stream, gmA, gmB, gmC, reinterpret_cast<GM_ADDR>(GetEffectiveWorkspace(handle)), t);
+        blocks, handle->stream, gmA, gmB, gmC, reinterpret_cast<uint8_t*>(GetEffectiveWorkspace(handle)), t);
     return ACLBLAS_STATUS_SUCCESS;
 }
 
-void ConfigureDenseLayouts(CgemmSbTiling& t, GM_ADDR gmA, GM_ADDR gmB, GM_ADDR gmC)
+void ConfigureDenseLayouts(CgemmSbTiling& t, uint8_t* gmA, uint8_t* gmB, uint8_t* gmC)
 {
     t.densePack = t.m == t.mp && t.n == t.np && t.k == t.kp && t.lda == (t.transA == ACLBLAS_OP_N ? t.m : t.k) &&
                   t.ldb == (t.transB == ACLBLAS_OP_N ? t.k : t.n) &&
@@ -355,7 +355,7 @@ void ConfigureOrderedTiling(CgemmSbTiling& t)
                            t.n % ORDERED_N_ALIGNMENT == 0 && t.k % ORDERED_K_ALIGNMENT == 0);
 }
 
-void ConfigureGlobal(CgemmSbTiling& t, GM_ADDR gmA, GM_ADDR gmB, GM_ADDR gmC)
+void ConfigureGlobal(CgemmSbTiling& t, uint8_t* gmA, uint8_t* gmB, uint8_t* gmC)
 {
     t.batchesA = t.strideA == 0 ? 1 : t.batch;
     t.batchesB = t.strideB == 0 ? 1 : t.batch;
@@ -374,7 +374,8 @@ void ConfigureGlobal(CgemmSbTiling& t, GM_ADDR gmA, GM_ADDR gmB, GM_ADDR gmC)
 }
 
 aclblasStatus_t LaunchGlobal(
-    aclblasHandle_t handle, GM_ADDR gmA, GM_ADDR gmB, GM_ADDR gmC, CgemmSbTiling t, uint32_t aiv, uint32_t vectorBlocks)
+    aclblasHandle_t handle, uint8_t* gmA, uint8_t* gmB, uint8_t* gmC, CgemmSbTiling t, uint32_t aiv,
+    uint32_t vectorBlocks)
 {
     ConfigureGlobal(t, gmA, gmB, gmC);
     t.flagCores = aiv;
@@ -392,7 +393,7 @@ aclblasStatus_t LaunchGlobal(
             static_cast<int>(status));
         return status;
     }
-    auto workspace = reinterpret_cast<GM_ADDR>(GetEffectiveWorkspace(handle));
+    auto workspace = reinterpret_cast<uint8_t*>(GetEffectiveWorkspace(handle));
     uint32_t aic = GetAicCoreCount();
     if (aic == 0) {
         OP_LOGE("aclblasCgemmStridedBatched", "GetAicCoreCount failed (returned 0) for global path");
@@ -427,7 +428,7 @@ bool SmallDirectMatrix(const CgemmSbTiling& t, uint64_t elements)
            (t.m <= DIRECT_THIN_MAX_DIM && t.n <= DIRECT_THIN_MAX_DIM);
 }
 
-aclblasStatus_t LaunchOperation(aclblasHandle_t handle, GM_ADDR gmA, GM_ADDR gmB, GM_ADDR gmC, CgemmSbTiling t)
+aclblasStatus_t LaunchOperation(aclblasHandle_t handle, uint8_t* gmA, uint8_t* gmB, uint8_t* gmC, CgemmSbTiling t)
 {
     bool scaleOnly = t.k == 0 || (t.ar == 0 && t.ai == 0);
     if (scaleOnly && t.br == 1 && t.bi == 0) {
@@ -485,9 +486,9 @@ aclblasStatus_t aclblasCgemmStridedBatched(
         return status;
     }
     auto t = MakeTiling(transA, transB, m, n, k, lda, ldb, ldc, strideA, strideB, strideC, *alpha, *beta, batchCount);
-    auto gmA = reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(A));
-    auto gmB = reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(B));
-    auto gmC = reinterpret_cast<GM_ADDR>(C);
+    auto gmA = reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A));
+    auto gmB = reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(B));
+    auto gmC = reinterpret_cast<uint8_t*>(C);
     return LaunchOperation(handle, gmA, gmB, gmC, t);
 }
 
@@ -509,8 +510,8 @@ aclblasStatus_t LaunchCgemm3mUnitBatches(
     }
     auto probe = t;
     ConfigureGlobal(
-        probe, reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(a)),
-        reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(b)), reinterpret_cast<GM_ADDR>(c));
+        probe, reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(a)),
+        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(b)), reinterpret_cast<uint8_t*>(c));
     probe.flagCores = aiv;
     size_t workspaceBytes = 0;
     while (!WorkspaceLayout(probe, workspaceBytes) && probe.batch > 1) {
@@ -528,9 +529,9 @@ aclblasStatus_t LaunchCgemm3mUnitBatches(
         const uint32_t vectorBlocks =
             std::min<uint64_t>(aiv, CeilDiv<uint64_t>(uint64_t(m) * n * t.batch, VECTOR_OUTPUTS_PER_BLOCK));
         auto status = LaunchGlobal(
-            handle, reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(a + int64_t(first) * strideA)),
-            reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(b + int64_t(first) * strideB)),
-            reinterpret_cast<GM_ADDR>(c + int64_t(first) * strideC), t, aiv, vectorBlocks);
+            handle, reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(a + int64_t(first) * strideA)),
+            reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(b + int64_t(first) * strideB)),
+            reinterpret_cast<uint8_t*>(c + int64_t(first) * strideC), t, aiv, vectorBlocks);
         if (status != ACLBLAS_STATUS_SUCCESS) {
             return status;
         }
