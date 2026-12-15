@@ -21,12 +21,8 @@
 
 static constexpr const char* K_OP_NAME = "aclblasGemvStridedBatched";
 
-#ifndef GM_ADDR
-#define GM_ADDR uint8_t*
-#endif
-
 aclError gemv_strided_batched_kernel_do(
-    GM_ADDR A, GM_ADDR x, GM_ADDR y, const GemvStridedBatchedTilingData& tiling, uint32_t numBlocks, void* stream);
+    uint8_t* A, uint8_t* x, uint8_t* y, const GemvStridedBatchedTilingData& tiling, uint32_t numBlocks, void* stream);
 
 struct GemvBufLayout {
     uint32_t inA, inx, inY, matTmp, vecTmp;

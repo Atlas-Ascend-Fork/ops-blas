@@ -619,9 +619,7 @@ extern "C" __global__ __aicore__ void gemv_strided_batched(
 }
 
 aclError gemv_strided_batched_kernel_do(
-    GM_ADDR A, GM_ADDR x, GM_ADDR y,
-    const GemvStridedBatchedTilingData& tiling,
-    uint32_t numBlocks, void *stream)
+    uint8_t* A, uint8_t* x, uint8_t* y, const GemvStridedBatchedTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     // Drain any stale thread-level error so the post-launch check only reports
     // this launch's own failure (issue #1181 precedent).
