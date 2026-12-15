@@ -159,24 +159,16 @@ Case MakeSupplementalCase(
          {"random_seed", "20261405"}});
 }
 
-void RunInfCrossTermCase(
-    aclblasHandle_t handle, aclrtStream stream, aclblasFillMode_t uplo, aclblasOperation_t trans, float beta,
-    bool expectCrossNan)
+// Shared tail of the special-value fixtures: upload the prepared host buffers,
+// invoke aclblasCherkEx, synchronize, fetch the device output and compute the
+// cblas_cherk golden over the same input. Callers add their targeted assertions
+// and the whole-triangle CheckOutput on top.
+void RunCherkExGoldenCase(
+    aclblasHandle_t handle, aclrtStream stream, aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k,
+    float alpha, float beta, const std::vector<aclblasComplex>& a, const std::vector<aclblasComplex>& c,
+    std::vector<aclblasComplex>* actual, std::vector<aclblasComplex>* golden)
 {
-    constexpr int n = 96;
-    constexpr int k = 16;
     const int lda = trans == ACLBLAS_OP_N ? n : k;
-    const int cols = trans == ACLBLAS_OP_N ? k : n;
-    const float alpha = 1.0f;
-    auto a = MakeFloat(lda, cols, "RANDOM_GAUSS_0_1", 101);
-    auto c = MakeFloat(n, n, "RANDOM_NORM_5_5", 102);
-    for (int i = 0; i < n; ++i) {
-        c[size_t(i) * n + i].imag = 0.0f;
-    }
-    const size_t idx0 = uplo == ACLBLAS_UPPER ? size_t(5) * n + 1 : size_t(1) * n + 5;
-    const size_t idx1 = uplo == ACLBLAS_UPPER ? size_t(7) * n + 2 : size_t(2) * n + 7;
-    c[idx0] = {INFINITY, 0.0f};
-    c[idx1] = {0.0f, INFINITY};
     DeviceBuffer da(a.size() * sizeof(aclblasComplex));
     DeviceBuffer dc(c.size() * sizeof(aclblasComplex));
     da.copyFromHost(a.data(), a.size() * sizeof(aclblasComplex));
@@ -187,20 +179,76 @@ void RunInfCrossTermCase(
             static_cast<aclblasComplex*>(dc.ptr()), ACL_COMPLEX64, n),
         ACLBLAS_STATUS_SUCCESS);
     ASSERT_EQ(aclrtSynchronizeStream(stream), ACL_SUCCESS);
-    std::vector<aclblasComplex> actual(c.size());
-    dc.copyToHost(actual.data(), actual.size() * sizeof(aclblasComplex));
+    actual->resize(c.size());
+    dc.copyToHost(actual->data(), actual->size() * sizeof(aclblasComplex));
+    *golden = c;
     cblas_cherk(
         CblasColMajor, uplo == ACLBLAS_UPPER ? CblasUpper : CblasLower,
-        trans == ACLBLAS_OP_N ? CblasNoTrans : CblasConjTrans, n, k, alpha, a.data(), lda, beta, c.data(), n);
+        trans == ACLBLAS_OP_N ? CblasNoTrans : CblasConjTrans, n, k, alpha, a.data(), lda, beta, golden->data(), n);
+}
+
+void RunInfCrossTermCase(
+    aclblasHandle_t handle, aclrtStream stream, aclblasFillMode_t uplo, aclblasOperation_t trans, float beta,
+    bool expectCrossNan)
+{
+    constexpr int n = 96;
+    constexpr int k = 16;
+    const int cols = trans == ACLBLAS_OP_N ? k : n;
+    const float alpha = 1.0f;
+    auto a = MakeFloat(trans == ACLBLAS_OP_N ? n : k, cols, "RANDOM_GAUSS_0_1", 101);
+    auto c = MakeFloat(n, n, "RANDOM_NORM_5_5", 102);
+    for (int i = 0; i < n; ++i) {
+        c[size_t(i) * n + i].imag = 0.0f;
+    }
+    const size_t idx0 = uplo == ACLBLAS_UPPER ? size_t(5) * n + 1 : size_t(1) * n + 5;
+    const size_t idx1 = uplo == ACLBLAS_UPPER ? size_t(7) * n + 2 : size_t(2) * n + 7;
+    c[idx0] = {INFINITY, 0.0f};
+    c[idx1] = {0.0f, INFINITY};
+    std::vector<aclblasComplex> actual;
+    std::vector<aclblasComplex> golden;
+    RunCherkExGoldenCase(handle, stream, uplo, trans, n, k, alpha, beta, a, c, &actual, &golden);
     EXPECT_TRUE(std::isinf(actual[idx0].real));
     EXPECT_EQ(std::isnan(actual[idx0].imag), expectCrossNan);
     EXPECT_EQ(std::isnan(actual[idx1].real), expectCrossNan);
     EXPECT_TRUE(std::isinf(actual[idx1].imag));
-    CheckOutput(MakeSupplementalCase("InfCrossTerm", uplo, trans, n, k, beta), actual, c);
+    CheckOutput(MakeSupplementalCase("InfCrossTerm", uplo, trans, n, k, beta), actual, golden);
 }
 
-void RunUnalignedSubmatrixCase(
-    aclblasHandle_t handle, aclrtStream stream, aclblasFillMode_t uplo, int n, int k)
+void RunZeroTimesNonFiniteCase(
+    aclblasHandle_t handle, aclrtStream stream, aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k,
+    float alpha)
+{
+    const int lda = trans == ACLBLAS_OP_N ? n : k;
+    const int cols = trans == ACLBLAS_OP_N ? k : n;
+    auto a = MakeFloat(lda, cols, "RANDOM_GAUSS_0_1", 103);
+    auto c = MakeFloat(n, n, "RANDOM_NORM_5_5", 104);
+    for (int i = 0; i < n; ++i) {
+        c[size_t(i) * n + i].imag = 0.0f;
+    }
+    // Target an off-diagonal cell inside the referenced triangle whose depth-l0
+    // product pairs a non-finite A(row0,l0) with an exact zero A(col0,l0). Both
+    // components of A(row0,l0) are non-finite so the device four-product
+    // semantics and the cblas_cherk reference agree on NaN for real and imag;
+    // skipping the zero term would leave the cell finite instead.
+    const uint32_t row0 = uplo == ACLBLAS_UPPER ? 1 : uint32_t(n) - 2;
+    const uint32_t col0 = uplo == ACLBLAS_UPPER ? uint32_t(n) - 2 : 1;
+    const uint32_t l0 = uint32_t(k) / 2;
+    const size_t aRow = trans == ACLBLAS_OP_N ? size_t(l0) * lda + row0 : size_t(row0) * lda + l0;
+    const size_t aCol = trans == ACLBLAS_OP_N ? size_t(l0) * lda + col0 : size_t(col0) * lda + l0;
+    a[aRow] = {INFINITY, INFINITY};
+    a[aCol] = {0.0f, 0.0f};
+    std::vector<aclblasComplex> actual;
+    std::vector<aclblasComplex> golden;
+    RunCherkExGoldenCase(handle, stream, uplo, trans, n, k, alpha, 0.0f, a, c, &actual, &golden);
+    const size_t outIdx = size_t(col0) * n + row0;
+    EXPECT_TRUE(std::isnan(actual[outIdx].real));
+    EXPECT_TRUE(std::isnan(actual[outIdx].imag));
+    CheckOutput(
+        MakeSupplementalCase("ZeroTimesNonFinite", uplo, trans, n, k, 0.0f, "ACL_COMPLEX64", "RANDOM_GAUSS_0_1"),
+        actual, golden);
+}
+
+void RunUnalignedSubmatrixCase(aclblasHandle_t handle, aclrtStream stream, aclblasFillMode_t uplo, int n, int k)
 {
     const float alpha = 1.0f;
     const float beta = 0.0f;
@@ -239,6 +287,24 @@ TEST_F(CherkExTest, LargeBetaNonFiniteCrossTermParity)
         RunInfCrossTermCase(handle_, stream_, uplo, ACLBLAS_OP_C, 1.0f, true);
         RunInfCrossTermCase(handle_, stream_, uplo, ACLBLAS_OP_N, 2.0f, true);
         RunInfCrossTermCase(handle_, stream_, uplo, ACLBLAS_OP_N, 1.0f, false);
+    }
+}
+
+TEST_F(CherkExTest, OpNZeroTimesNonFiniteParity)
+{
+    for (const auto uplo : {ACLBLAS_UPPER, ACLBLAS_LOWER}) {
+        // alpha != 1 keeps the ordered element path itself.
+        RunZeroTimesNonFiniteCase(handle_, stream_, uplo, ACLBLAS_OP_N, 40, 12, 2.0f);
+        // SmallUnit fast path falls back to the element kernel on non-finite sums.
+        RunZeroTimesNonFiniteCase(handle_, stream_, uplo, ACLBLAS_OP_N, 40, 12, 1.0f);
+        // Compact square below the vector width falls back to the element kernel.
+        RunZeroTimesNonFiniteCase(handle_, stream_, uplo, ACLBLAS_OP_N, 8, 8, 1.0f);
+        // Compact square on the vector path stores directly, no fallback.
+        RunZeroTimesNonFiniteCase(handle_, stream_, uplo, ACLBLAS_OP_N, 32, 32, 1.0f);
+        // Direct Gram fast path falls back to the element kernel on non-finite tiles.
+        RunZeroTimesNonFiniteCase(handle_, stream_, uplo, ACLBLAS_OP_N, 96, 48, 1.0f);
+        // The conjugate path already accumulates every term; parity must hold.
+        RunZeroTimesNonFiniteCase(handle_, stream_, uplo, ACLBLAS_OP_C, 40, 12, 1.0f);
     }
 }
 

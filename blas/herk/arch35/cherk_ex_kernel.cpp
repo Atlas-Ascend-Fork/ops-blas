@@ -157,12 +157,6 @@ __simd_callee__ __attribute__((always_inline)) inline void AccumulateCompactRank
     LoadAlign<float, LoadDist::DIST_DINTLV_B32>(xr, xi, rank);
     LoadAlign<float, LoadDist::DIST_BRC_B32>(yr, rank + 2 * col);
     LoadAlign<float, LoadDist::DIST_BRC_B32>(yi, rank + 2 * col + 1);
-    MaskReg zr;
-    MaskReg zi;
-    MaskReg skip;
-    Compare<float, AscendC::CMPMODE::EQ>(zr, yr, zero, all);
-    Compare<float, AscendC::CMPMODE::EQ>(zi, yi, zero, all);
-    And(skip, zr, zi, all);
     Mul(p, zero, yi, all);
     Add(tr, yr, p, all);
     Mul(p, zero, yr, all);
@@ -170,12 +164,10 @@ __simd_callee__ __attribute__((always_inline)) inline void AccumulateCompactRank
     Mul(p, xr, tr, all);
     Mul(q, xi, ti, all);
     Sub(term, p, q, all);
-    Select(term, zero, term, skip);
     Add(re, re, term, all);
     Mul(p, xr, ti, all);
     Mul(q, xi, tr, all);
     Add(term, p, q, all);
-    Select(term, zero, term, skip);
     Add(im, im, term, all);
 }
 
@@ -297,8 +289,8 @@ static void LaunchSmallUnit(const void* a, void* c, Cherk3mShape t, uint32_t cor
 
 void CherkExSmallUnit(const void* a, void* c, Cherk3mShape t, uint32_t cores, void* stream)
 {
-    if (!t.conjugate && t.k == t.n && t.lda == t.n && t.ldc == t.n &&
-        (reinterpret_cast<uintptr_t>(a) & 31) == 0 && (reinterpret_cast<uintptr_t>(c) & 7) == 0) {
+    if (!t.conjugate && t.k == t.n && t.lda == t.n && t.ldc == t.n && (reinterpret_cast<uintptr_t>(a) & 31) == 0 &&
+        (reinterpret_cast<uintptr_t>(c) & 7) == 0) {
         switch (t.n) {
             case 2:
                 return LaunchCompactSquare<2>(a, c, t.upper, cores, stream);

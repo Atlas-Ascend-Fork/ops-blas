@@ -72,12 +72,11 @@ __simt_callee__ inline void AccumulateNormalElement(
         const uint64_t y = base + 2ULL * col;
         const float yr = a[y];
         const float yi = a[y + 1];
-        if (yr == 0 && yi == 0) {
-            continue;
-        }
         const uint64_t x = base + 2ULL * row;
         const float xr = a[x];
         const float xi = a[x + 1];
+        // Accumulate every depth term like the OP_C path and Netlib zherk, so a
+        // zero A(col,l) against a non-finite A(row,l) still yields 0 * Inf = NaN.
         const float tr = t.alpha * yr + 0.0f * yi;
         const float ti = -t.alpha * yi + 0.0f * yr;
         // Materialize each FP32 product before cancellation, including overflow.
