@@ -9,6 +9,7 @@
 """CSV and execution completeness checks for the Cgemm3m review gates."""
 
 import argparse
+from collections import Counter
 import csv
 import fnmatch
 import hashlib
@@ -133,10 +134,17 @@ def check_xml(path, expected):
 
 
 def audit_memcheck(text, run_text):
-    starts = text.count("Start memcheck")
-    clean = text.count("No error detected")
+    # Quoted demangled signatures may contain spaces. Keep each record on its own line.
+    kernel = r'("[^"\r\n]+"|[^"\s]+?)'
+    starts = Counter(re.findall(r"Start memcheck sanitizer on kernel[ \t]+" + kernel + r"[ \t]*$", text, re.M))
+    clean = Counter(re.findall(r"Sanitizer finished on kernel[ \t]+" + kernel +
+                               r"[ \t]*\.?[ \t]+No error detected\.?[ \t]*$", text, re.M))
+    if sum(starts.values()) != text.count("Start memcheck") or sum(clean.values()) != text.count("No error detected"):
+        raise RuntimeError("Incomplete memcheck: unrecognized start or completion record")
     if not starts or starts != clean:
-        raise RuntimeError(f"Incomplete memcheck: starts={starts}, clean={clean}")
+        raise RuntimeError(f"Incomplete memcheck: starts={sum(starts.values())}, "
+                           f"clean={sum(clean.values())}, missing={dict(starts - clean)}, "
+                           f"unexpected={dict(clean - starts)}")
     for line in text.splitlines():
         residual = re.sub(r"No error detected\.?|\b(?:ERROR|WARNING)\s*[:=]\s*0\b|\b0 (?:errors|warnings)\b",
                           "", line, flags=re.I)
@@ -145,7 +153,7 @@ def audit_memcheck(text, run_text):
     if re.search(r"stop(?:ping)? DBI|failed to create|instrumentation.*fail|CPU_MODEL_PASS|"
                  r"records undetected|detection result maybe unreliable", run_text, re.I):
         raise RuntimeError("Instrumentation failed or CPU mock output detected")
-    return {"start_checks": starts, "clean_checks": clean}
+    return {"start_checks": sum(starts.values()), "clean_checks": sum(clean.values())}
 
 
 def parse_args(description, memcheck=False):

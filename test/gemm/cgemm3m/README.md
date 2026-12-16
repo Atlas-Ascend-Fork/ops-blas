@@ -166,8 +166,8 @@ TC_PF_1001、TC_PF_1052、TC_PF_1200 是覆盖常规、混合形状及大方阵�
 对 2077 阶 TC_PF_1052 检查 pack、permute、prefix 全部 block，单独检查 pack 尾块 24，
 并检查 select 全部 block。select 不传 `--block-id`，采用工具默认的全部 block 检测，
 每个用例仅启动一次检查；`--cache-size=128` 避免全核模式超过工具的总缓存限制。
-各次运行均要求 GTest 完整通过，且 sanitizer 日志中 `Start memcheck` 与
-`No error detected` 数量为正且一致，无错误或记录丢失诊断。
+各次运行均要求 GTest 完整通过，且 sanitizer 日志中每个内核的 `Start memcheck` 与
+`No error detected` 记录按内核名称和出现次数逐项一致，无错误或记录丢失诊断。
 生成 `memcheck_summary.json`，明确记录代表用例范围，保留每次 GTest XML、运行日志和 sanitizer 日志。
 summary 预登记全部检查组为 `NOT_RUN`，实际完成快速检测的组标为 `PASS_UNINSTRUMENTED`，失败组保留 `FAIL` 和错误信息。
 select 每个用例保留一次全部 block 检查结果；失败后停止，不继续使用异常设备。
