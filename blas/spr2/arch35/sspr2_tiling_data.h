@@ -8,21 +8,21 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#ifndef SSPR2_TILING_DATA_H
-#define SSPR2_TILING_DATA_H
+#pragma once
 
 #include <cstdint>
 
-inline constexpr uint32_t UB_XY_FLOATS = 8192;
-
-inline constexpr uint32_t UB_THRESHOLD = 128;
+constexpr uint32_t SSPR2_ARCH35_TILE_M = 4096U;
+constexpr uint32_t SSPR2_ARCH35_COL_CHUNK = 128U;
+constexpr uint32_t SSPR2_ARCH35_WIN_MAX_ELEMS = 4096U;
 
 struct Sspr2TilingData {
+    uint32_t numBlocks;
+    uint32_t numPairs;
+    uint32_t tileM;
     uint32_t n;
     uint32_t uplo;
-    float    alpha;
-    int64_t  incx;
-    int64_t  incy;
+    float alpha;
+    int64_t incx;
+    int64_t incy;
 };
-
-#endif // SSPR2_TILING_DATA_H

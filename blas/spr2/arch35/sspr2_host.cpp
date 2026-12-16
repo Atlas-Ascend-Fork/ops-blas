@@ -39,8 +39,6 @@ static aclblasStatus_t ValidateSspr2Params(aclblasFillMode_t uplo, int incx, int
     return ACLBLAS_STATUS_SUCCESS;
 }
 
-// !831 检视意见：与 arch22（#781）口径收敛——alpha == 0 是 BLAS no-op（x/y/ap 不被引用），
-// 指针判空仅在 alpha != 0 时执行，消除同一公有接口跨架构返回码分裂
 static aclblasStatus_t ValidateSspr2DataPtrs(const float* x, const float* y, const float* ap)
 {
     CHECK_RET(x != nullptr, OP_LOGE("aclblasSspr2", "x must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
@@ -49,10 +47,16 @@ static aclblasStatus_t ValidateSspr2DataPtrs(const float* x, const float* y, con
     return ACLBLAS_STATUS_SUCCESS;
 }
 
-static Sspr2TilingData CalSspr2TilingData(int n, aclblasFillMode_t uplo, float alpha, int incx, int incy)
+static Sspr2TilingData CalSspr2TilingData(
+    uint32_t useNumBlocks, int n, aclblasFillMode_t uplo, float alpha, int incx, int incy)
 {
     Sspr2TilingData tilingData{};
-    tilingData.n = static_cast<uint32_t>(n);
+    const uint32_t nU32 = static_cast<uint32_t>(n);
+    const uint32_t numPairs = (nU32 + 1U) / 2U;
+    tilingData.numBlocks = (useNumBlocks == 0U) ? 1U : useNumBlocks;
+    tilingData.numPairs = numPairs;
+    tilingData.tileM = SSPR2_ARCH35_TILE_M;
+    tilingData.n = nU32;
     tilingData.uplo = static_cast<uint32_t>(uplo);
     tilingData.alpha = alpha;
     tilingData.incx = static_cast<int64_t>(incx);
@@ -94,9 +98,13 @@ aclblasStatus_t aclblasSspr2(
         OP_LOGE("aclblasSspr2", "GetAivCoreCount failed");
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
-    uint32_t useNumBlocks = std::min(CeilDiv<uint32_t>(n, SIMT_MIN_THREAD_NUM), aivCoreNum);
+    const uint32_t numPairs = (static_cast<uint32_t>(n) + 1U) / 2U;
+    uint32_t useNumBlocks = (numPairs < aivCoreNum) ? numPairs : aivCoreNum;
+    if (useNumBlocks == 0U) {
+        useNumBlocks = 1U;
+    }
 
-    Sspr2TilingData tiling = CalSspr2TilingData(n, uplo, alphaVal, incx, incy);
+    Sspr2TilingData tiling = CalSspr2TilingData(useNumBlocks, n, uplo, alphaVal, incx, incy);
 
     const aclError launchErr = sspr2_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<float*>(x)), reinterpret_cast<uint8_t*>(const_cast<float*>(y)),
