@@ -372,13 +372,28 @@ extern "C" aclblasStatus_t aclblasStrsmBatchedEx(
         return ACLBLAS_STATUS_SUCCESS;
     }
     if (*alpha == 0.0f) {
+        // alpha==0 时结果应为全零：只清 B 的真实列主序足迹 [0, m) × n，
+        // 不能把列间 [m, ldb) padding / 相邻矩阵内存一起清掉（issue #1671）。
+        // 清零下发到 handle->stream 上异步执行，保持与同流异步任务的顺序，
+        // 下发完成后同步等待，保持与原同步 memset 一致的返回语义。
+        auto* h = reinterpret_cast<_aclblas_handle*>(handle);
+        aclrtStream stream = h->stream;
+        const size_t colBytes = static_cast<size_t>(m) * sizeof(float);
         for (int64_t i = 0; i < batchCount; i++) {
-            // B 为 m×n 列主序（步长 ldb），真实足迹为最后一列末元素下标 (n-1)*ldb + m；
-            // 该路径 m >= 1 且 n >= 1（m == 0 || n == 0 已在前序提前返回）
-            size_t bytes =
-                (static_cast<size_t>(n - 1) * static_cast<size_t>(ldb) + static_cast<size_t>(m)) * sizeof(float);
-            CHECK_RET(aclrtMemset(bArray[i], bytes, 0, bytes) == ACL_SUCCESS, return ACLBLAS_STATUS_INTERNAL_ERROR);
+            if (ldb == m) {
+                const size_t bytes = static_cast<size_t>(n) * colBytes;
+                CHECK_RET(
+                    aclrtMemsetAsync(bArray[i], bytes, 0, bytes, stream) == ACL_SUCCESS,
+                    return ACLBLAS_STATUS_INTERNAL_ERROR);
+            } else {
+                for (int64_t col = 0; col < n; col++) {
+                    CHECK_RET(
+                        aclrtMemsetAsync(bArray[i] + col * ldb, colBytes, 0, colBytes, stream) == ACL_SUCCESS,
+                        return ACLBLAS_STATUS_INTERNAL_ERROR);
+                }
+            }
         }
+        CHECK_RET(aclrtSynchronizeStream(stream) == ACL_SUCCESS, return ACLBLAS_STATUS_INTERNAL_ERROR);
         return ACLBLAS_STATUS_SUCCESS;
     }
 
