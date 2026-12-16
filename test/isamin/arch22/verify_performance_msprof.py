@@ -179,7 +179,7 @@ def preserve_samples(case_name, entries, case_dir, output):
     preserved.mkdir()
     samples = []
     for sample, (_, duration, path) in enumerate(entries):
-        target = preserved / path.name
+        target = preserved / f"{sample:02d}_{path.name}"
         shutil.copy2(path, target)
         samples.append(
             {
