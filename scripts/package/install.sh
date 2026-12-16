@@ -204,9 +204,14 @@ do_install() {
   if [ "${IS_QUIET}" != "y" ]; then
     logandprint "[INFO]: Installing ops_blas to ${target_dir}"
     logandprint "[INFO]: Continue? [y/n]"
-    read -r yn
+    # Confirmation requires a complete input line. EOF cancels the operation.
+    local yn
+    if ! read -r yn; then
+      logandprint "[INFO]: stdin closed (EOF), installation auto-cancelled."
+      exit 0
+    fi
     if [ "${yn}" != "y" ] && [ "${yn}" != "Y" ]; then
-      logandprint "[INFO]: Installation cancelled."
+      logandprint "[INFO]: Installation cancelled by user."
       exit 0
     fi
   fi
@@ -292,9 +297,14 @@ do_uninstall() {
 
   if [ "${IS_QUIET}" != "y" ]; then
     logandprint "[INFO]: Uninstall ops_blas from ${target_dir}? [y/n]"
-    read -r yn
+    # Confirmation requires a complete input line. EOF cancels the operation.
+    local yn
+    if ! read -r yn; then
+      logandprint "[INFO]: stdin closed (EOF), uninstall auto-cancelled."
+      exit 0
+    fi
     if [ "${yn}" != "y" ] && [ "${yn}" != "Y" ]; then
-      logandprint "[INFO]: Uninstall cancelled."
+      logandprint "[INFO]: Uninstall cancelled by user."
       exit 0
     fi
   fi
