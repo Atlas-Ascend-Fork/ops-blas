@@ -8,21 +8,21 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-/* !
- * \file syr2_tiling_data.h
- * \brief
- */
-
 #pragma once
 
 #include <cstdint>
 
+constexpr uint32_t SYR2_ARCH35_TILE_M = 4096U;
+constexpr uint32_t SYR2_ARCH35_COL_CHUNK = 128U;
+constexpr uint32_t SYR2_ARCH35_WIN_MAX_ELEMS = 4096U;
+
 struct Syr2TilingData {
-    uint32_t numThreads;   // threads per block
-    uint32_t rowsPerBlock; // ceil(n / numBlocks), pre-computed by host
+    uint32_t numBlocks;
+    uint32_t numPairs;
+    uint32_t tileM;
     uint32_t n;
     uint32_t lda;
-    uint32_t uplo; // ACLBLAS_UPPER or ACLBLAS_LOWER
+    uint32_t uplo;
     float alpha;
     int64_t incx;
     int64_t incy;
