@@ -48,7 +48,10 @@ public:
 
     aclError Allocate(size_t size)
     {
-        data_ = nullptr;
+        if (data_ != nullptr) {
+            aclrtFree(data_);
+            data_ = nullptr;
+        }
         return aclrtMalloc(reinterpret_cast<void**>(&data_), size, ACL_MEM_MALLOC_HUGE_FIRST);
     }
 
