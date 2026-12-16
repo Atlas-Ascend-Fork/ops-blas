@@ -49,13 +49,16 @@ aclblasStatus_t aclblasSspmv(
     aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const float* alpha, const float* AP, const float* x,
     int incx, const float* beta, float* y, int incy)
 {
-    if (uplo != ACLBLAS_UPPER && uplo != ACLBLAS_LOWER) {
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
     if (handle == nullptr) {
         return ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
     }
-    if (n <= 0) {
+    if (uplo != ACLBLAS_UPPER && uplo != ACLBLAS_LOWER) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    if (n < 0) {
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    if (n == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
     if (incx == 0 || incy == 0) {
