@@ -163,6 +163,9 @@ def write_cmake_config(out):
 def main():
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = parse_args()
+    if not args.archive.is_file():
+        LOGGER.error("Reference BLAS source archive is not a file: %s", args.archive)
+        raise SystemExit(1)
     tools = prepare_toolchain(args)
     out = args.output.resolve()
     source = prepare_sources(args.archive, out)
