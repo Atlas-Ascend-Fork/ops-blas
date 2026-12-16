@@ -176,8 +176,16 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(256) inline void Update(
         }
         // Gauss pre-addition may overflow before a representable imaginary
         // result is formed. Recover that component in the reference order.
-        if (!t.conjugate && t.alpha != 0 && !__builtin_isfinite(im) && row != col) {
-            im = RecoverDirectImaginary(a, t, row, col);
+        if (t.alpha != 0 && !__builtin_isfinite(im) && row != col) {
+#pragma clang fp contract(off)
+            im = 0;
+            for (uint32_t l = 0; l < t.k; ++l) {
+                uint64_t x = 2 * (t.conjugate ? uint64_t(row) * t.lda + l : uint64_t(l) * t.lda + row);
+                uint64_t y = 2 * (t.conjugate ? uint64_t(col) * t.lda + l : uint64_t(l) * t.lda + col);
+                float xr = a[x], xi = a[x + 1], yr = a[y], yi = a[y + 1];
+                volatile float iy = xi * yr, ry = xr * yi;
+                im += t.conjugate ? ry - iy : iy - ry;
+            }
         }
         ApplyScaleAndStore(a, c, t, row, col, re, im);
     }
