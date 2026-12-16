@@ -60,7 +60,6 @@ struct SsymmExecutionPlan {
     bool regularDense = false;
     bool smallShapeFallback = false;
     SsymmWorkspaceLayout workspace{};
-    uint32_t debugFlags = 0;
 };
 
 struct SsymmRuntimeTrace {
@@ -83,7 +82,6 @@ struct SsymmTilingData {
     uint32_t rightChunkTk;
     float alpha;
     float beta;
-    uint32_t rowsPerCore;   // 每核基础分配量（向下取整）
-    uint32_t rowRemainder;  // 剩余行数（前 remainder 个核多分配 1 行）
+    uint32_t rowsPerCore;  // 每核基础分配量（向下取整）
+    uint32_t rowRemainder; // 剩余行数（前 remainder 个核多分配 1 行）
 };
-

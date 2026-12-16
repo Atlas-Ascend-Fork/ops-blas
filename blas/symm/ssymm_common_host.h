@@ -24,9 +24,9 @@ inline constexpr uint32_t SSYMM_EXEC_PLAN_SMALL_SHAPE_THRESHOLD = 128;
 
 // 判断指定环境变量是否显式打开。
 // 只接受 "1"、"true" 和 "TRUE"，避免调试开关被其他字符串误触发。
-inline bool IsEnvEnabled(const char *name)
+inline bool IsEnvEnabled(const char* name)
 {
-    const char *value = std::getenv(name);
+    const char* value = std::getenv(name);
     if (value == nullptr) {
         return false;
     }
@@ -35,8 +35,8 @@ inline bool IsEnvEnabled(const char *name)
 
 // 判断 A/B/C 是否使用规则 row-major dense 行跨度。
 // 优化 cube backend 只处理这种紧凑布局，irregular ld 会回退到通用路径。
-inline bool SsymmHasRegularLeadingDims(aclblasSideMode_t side,
-    int64_t m, int64_t n, int64_t lda, int64_t ldb, int64_t ldc)
+inline bool SsymmHasRegularLeadingDims(
+    aclblasSideMode_t side, int64_t m, int64_t n, int64_t lda, int64_t ldb, int64_t ldc)
 {
     const int64_t aDim = (side == ACLBLAS_SIDE_LEFT) ? m : n;
     return lda == aDim && ldb == n && ldc == n;
@@ -52,15 +52,8 @@ inline bool SsymmIsSmallShape(int64_t m, int64_t n)
 // 将已校验的公开 API 参数归一化为内部问题规格。
 // planner 后续只消费这个值对象，避免反复直接处理原始入参。
 inline SsymmProblemSpec NormalizeSsymmSpec(
-    aclblasSideMode_t side,
-    aclblasFillMode_t uplo,
-    int64_t m,
-    int64_t n,
-    const float *alpha,
-    int64_t lda,
-    int64_t ldb,
-    int64_t ldc,
-    const float *beta)
+    aclblasSideMode_t side, aclblasFillMode_t uplo, int64_t m, int64_t n, const float* alpha, int64_t lda, int64_t ldb,
+    int64_t ldc, const float* beta)
 {
     SsymmProblemSpec spec{};
     spec.side = side;
@@ -75,10 +68,9 @@ inline SsymmProblemSpec NormalizeSsymmSpec(
     return spec;
 }
 
-
 // 根据归一化后的问题规格构造 host 执行计划。
 // 先排除小 shape 和 irregular 布局，再按 LEFT/RIGHT 选择对应 cube 参数。
-inline SsymmExecutionPlan BuildSsymmExecutionPlan(const SsymmProblemSpec &spec)
+inline SsymmExecutionPlan BuildSsymmExecutionPlan(const SsymmProblemSpec& spec)
 {
     SsymmExecutionPlan plan{};
     plan.spec = spec;
@@ -99,49 +91,17 @@ inline SsymmExecutionPlan BuildSsymmExecutionPlan(const SsymmProblemSpec &spec)
 
     plan.backend = SsymmBackendKind::RightCube;
     plan.tile = {SSYMM_RIGHT_TILE_M, SSYMM_RIGHT_DISPATCH_TILE_N, SSYMM_RIGHT_TILE_K};
-    plan.debugFlags = 1;
     return plan;
-}
-
-// 将 side 枚举转换为稳定的小写调试字符串。
-// 该函数只用于 plan dump 输出。
-inline const char *ToSsymmSideString(aclblasSideMode_t side)
-{
-    return (side == ACLBLAS_SIDE_LEFT) ? "left" : "right";
-}
-
-// 将 uplo 枚举转换为稳定的小写调试字符串。
-// 这里假设前置校验已经保证 uplo 只可能是 LOWER 或 UPPER。
-inline const char *ToSsymmUploString(aclblasFillMode_t uplo)
-{
-    return (uplo == ACLBLAS_LOWER) ? "lower" : "upper";
-}
-
-// 将内部 backend 枚举转换为调试日志字符串。
-// 未知值统一输出 GenericFallback，保证日志路径安全可读。
-inline const char *ToSsymmBackendKindString(SsymmBackendKind backendKind)
-{
-    switch (backendKind) {
-        case SsymmBackendKind::RightCube:
-            return "RightCube";
-        case SsymmBackendKind::LeftCube:
-            return "LeftCube";
-        case SsymmBackendKind::GenericFallback:
-        default:
-            return "GenericFallback";
-    }
 }
 
 // 在 SSYMM_DEBUG_PLAN 打开时打印实际执行的 backend 信息。
 // 仅输出 side/uplo/backend，不依赖已删除的诊断字段。
-inline void DumpSsymmExecutionBackend(aclblasSideMode_t side,
-    aclblasFillMode_t uplo,
-    SsymmBackendKind backendKind)
+inline void DumpSsymmExecutionBackend(aclblasSideMode_t side, aclblasFillMode_t uplo, SsymmBackendKind backendKind)
 {
     if (!IsEnvEnabled("SSYMM_DEBUG_PLAN")) {
         return;
     }
-    std::fprintf(stdout, "[ssymm-plan] side=%d uplo=%d backend=%d\n",
-        static_cast<int>(side), static_cast<int>(uplo), static_cast<int>(backendKind));
+    std::fprintf(
+        stdout, "[ssymm-plan] side=%d uplo=%d backend=%d\n", static_cast<int>(side), static_cast<int>(uplo),
+        static_cast<int>(backendKind));
 }
-
