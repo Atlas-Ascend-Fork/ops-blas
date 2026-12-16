@@ -11,121 +11,439 @@
 #include <cstdint>
 #include "acl/acl.h"
 #include "cann_ops_blas_common.h"
-#include "kernel_operator.h"
-#include "simt_api/asc_simt.h"
-#include "syr_tiling_data.h"
 #include "common/helper/kernel_constant.h"
+#include "kernel_operator.h"
+#include "syr_tiling_data.h"
 
-static constexpr uint32_t UB_FLOATS = 8192;
+using namespace AscendC;
 
-template <bool UPLO_IS_UPPER>
-__simt_callee__ inline void GetColRange(uint32_t row, uint32_t n, uint32_t& colStart, uint32_t& colEnd)
+namespace {
+
+constexpr uint32_t ALIGN_ELEMS = 8U;
+constexpr uint32_t QUE_DEPTH = BUFFER_NUM;
+constexpr uint32_t MAX_BATCH_COLS = SYR_ARCH35_COL_CHUNK;
+constexpr uint32_t MAX_GATHER_STRIDE = (SYR_ARCH35_WIN_MAX_ELEMS - 1U) / (ALIGN_ELEMS - 1U);
+
+struct VecLoadSpec {
+    uint32_t logicalStart;
+    uint32_t count;
+    bool forVector;
+};
+
+struct BatchCopySpec {
+    uint32_t colBase;
+    uint32_t rowOff;
+    uint32_t curM;
+    uint32_t batchCols;
+};
+
+__aicore__ inline uint32_t AlignUp8(uint32_t v) { return ((v + ALIGN_ELEMS - 1U) / ALIGN_ELEMS) * ALIGN_ELEMS; }
+
+__aicore__ inline uint64_t CalcStridedIdx(uint32_t logicalIdx, uint32_t totalLen, int64_t inc)
 {
-    if constexpr (UPLO_IS_UPPER) {
-        colStart = row;
-        colEnd = n;
-    } else {
-        colStart = 0;
-        colEnd = row + 1;
+    if (inc > 0) {
+        return static_cast<uint64_t>(logicalIdx) * static_cast<uint64_t>(inc);
+    }
+    const uint64_t absInc = static_cast<uint64_t>(-inc);
+    return static_cast<uint64_t>(totalLen - 1U - logicalIdx) * absInc;
+}
+
+template <HardEvent Evt>
+__aicore__ inline void SyncEvent(TPipe* pipe)
+{
+    const event_t eid = static_cast<event_t>(pipe->FetchEventID(Evt));
+    SetFlag<Evt>(eid);
+    WaitFlag<Evt>(eid);
+}
+
+__aicore__ inline void ZeroTailUb(LocalTensor<float>& dstUb, uint32_t count)
+{
+    const uint32_t alignedCount = AlignUp8(count);
+    for (uint32_t i = count; i < alignedCount; ++i) {
+        dstUb.SetValue(i, 0.0F);
     }
 }
 
-template <bool UPLO_IS_UPPER>
-__simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void SsyrGm(
-    uint32_t n, uint32_t lda, float alpha, int64_t incx, __gm__ const float* xGm, __gm__ float* aGm)
-{
-    for (uint32_t row = blockIdx.x * blockDim.x + threadIdx.x; row < n; row += gridDim.x * blockDim.x) {
-        float xRow = (incx >= 0) ? xGm[row * incx] : xGm[(n - 1 - row) * (-incx)];
-        float axRow = alpha * xRow;
+class SyrKernel {
+public:
+    __aicore__ inline SyrKernel() = default;
 
-        uint32_t colStart, colEnd;
-        GetColRange<UPLO_IS_UPPER>(row, n, colStart, colEnd);
+    __aicore__ inline void Init(GM_ADDR x, GM_ADDR A, const SyrTilingData& tiling, TPipe* pipeIn)
+    {
+        tiling_ = tiling;
+        pipe_ = pipeIn;
+        if (!CalcCorePairRange()) {
+            return;
+        }
+        BindGlobalBuffers(x, A);
+        InitBuffers();
+    }
 
-        for (uint32_t col = colStart; col < colEnd; ++col) {
-            float xCol = (incx >= 0) ? xGm[col * incx] : xGm[(n - 1 - col) * (-incx)];
-            uint64_t aIdx = static_cast<uint64_t>(col) * lda + row;
-            aGm[aIdx] = aGm[aIdx] + axRow * xCol;
+    __aicore__ inline void Process()
+    {
+        if (!active_) {
+            return;
+        }
+        ubXRow_ = bufXRow_.Get<float>();
+        ubXCol_ = bufXCol_.Get<float>();
+        ubWin_ = (tiling_.incx != 1) ? bufWin_.Get<float>() : ubXCol_;
+
+        ProcessColInterval(leftStart_, leftEnd_);
+        if (rightStart_ < rightEnd_) {
+            ProcessColInterval(rightStart_, rightEnd_);
         }
     }
-}
 
-__aicore__ inline void FallbackToGm(
-    const SyrTilingData& tiling, __gm__ float* __restrict xGm, __gm__ float* __restrict aGm)
-{
-    if (tiling.uplo == ACLBLAS_UPPER) {
-        asc_vf_call<SsyrGm<true>>(
-            dim3{tiling.numThreads, 1, 1}, tiling.n, tiling.lda, tiling.alpha, tiling.incx, xGm, aGm);
-    } else {
-        asc_vf_call<SsyrGm<false>>(
-            dim3{tiling.numThreads, 1, 1}, tiling.n, tiling.lda, tiling.alpha, tiling.incx, xGm, aGm);
+private:
+    __aicore__ inline bool CalcCorePairRange()
+    {
+        const uint32_t blockIdx = GetBlockIdx();
+        if (tiling_.numBlocks == 0U || tiling_.n == 0U || tiling_.tileM == 0U || blockIdx >= tiling_.numBlocks) {
+            active_ = false;
+            return false;
+        }
+        const uint32_t basePairs = tiling_.numPairs / tiling_.numBlocks;
+        const uint32_t remPairs = tiling_.numPairs % tiling_.numBlocks;
+        const uint32_t pStart = blockIdx * basePairs + ((blockIdx < remPairs) ? blockIdx : remPairs);
+        const uint32_t pCount = basePairs + ((blockIdx < remPairs) ? 1U : 0U);
+        if (pCount == 0U) {
+            active_ = false;
+            return false;
+        }
+        leftStart_ = pStart;
+        leftEnd_ = pStart + pCount;
+        const uint32_t rawRightStart = tiling_.n - leftEnd_;
+        rightStart_ = (rawRightStart < leftEnd_) ? leftEnd_ : rawRightStart;
+        rightEnd_ = tiling_.n - leftStart_;
+        active_ = true;
+        return true;
     }
-}
 
-template <bool UPLO_IS_UPPER>
-__simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void SsyrUb(
-    uint32_t n, uint32_t lda, float alpha, __gm__ const float* xGm, __gm__ float* aGm, uint32_t rowStart,
-    uint32_t rowEnd, uint32_t xBase, uint32_t xLen)
-{
-    __ubuf__ float xUb[UB_FLOATS];
+    __aicore__ inline void BindGlobalBuffers(GM_ADDR x, GM_ADDR A)
+    {
+        const uint64_t absIncx =
+            (tiling_.incx > 0) ? static_cast<uint64_t>(tiling_.incx) : static_cast<uint64_t>(-tiling_.incx);
+        xGM_.SetGlobalBuffer(
+            reinterpret_cast<__gm__ float*>(x), static_cast<uint64_t>(tiling_.n - 1U) * absIncx + 1ULL);
+        aGM_.SetGlobalBuffer(
+            reinterpret_cast<__gm__ float*>(A), static_cast<uint64_t>(tiling_.n) * static_cast<uint64_t>(tiling_.lda));
+    }
 
-    for (uint32_t i = threadIdx.x; i < xLen; i += blockDim.x)
-        xUb[i] = xGm[xBase + i];
-
-    asc_syncthreads();
-
-    for (uint32_t row = rowStart + threadIdx.x; row < rowEnd; row += blockDim.x) {
-        float xRow = xUb[row - xBase];
-        float axRow = alpha * xRow;
-
-        uint32_t colStart, colEnd;
-        GetColRange<UPLO_IS_UPPER>(row, n, colStart, colEnd);
-
-        for (uint32_t col = colStart; col < colEnd; ++col) {
-            float xCol = xUb[col - xBase];
-            uint64_t aIdx = static_cast<uint64_t>(col) * lda + row;
-            aGm[aIdx] = aGm[aIdx] + axRow * xCol;
+    __aicore__ inline void InitBuffers()
+    {
+        const uint32_t tileBytes = tiling_.tileM * static_cast<uint32_t>(sizeof(float));
+        pipe_->InitBuffer(aInQue_, QUE_DEPTH, tileBytes);
+        pipe_->InitBuffer(aOutQue_, QUE_DEPTH, tileBytes);
+        pipe_->InitBuffer(bufXRow_, tileBytes);
+        pipe_->InitBuffer(bufXCol_, SYR_ARCH35_COL_CHUNK * static_cast<uint32_t>(sizeof(float)));
+        if (tiling_.incx != 1) {
+            pipe_->InitBuffer(bufWin_, SYR_ARCH35_WIN_MAX_ELEMS * static_cast<uint32_t>(sizeof(float)));
         }
     }
-}
+
+    __aicore__ inline void GatherChunk(
+        LocalTensor<float>& dstUb, LocalTensor<int32_t>& idxBuf, uint32_t off, uint32_t curChunk)
+    {
+        const uint64_t absInc =
+            (tiling_.incx > 0) ? static_cast<uint64_t>(tiling_.incx) : static_cast<uint64_t>(-tiling_.incx);
+        const int32_t strideBytes = static_cast<int32_t>(absInc * sizeof(float));
+        SyncEvent<HardEvent::MTE2_V>(pipe_);
+        CreateVecIndex(idxBuf, 0, curChunk);
+        PipeBarrier<PIPE_V>();
+        if (tiling_.incx > 0) {
+            Muls(idxBuf, idxBuf, strideBytes, static_cast<int32_t>(curChunk));
+        } else {
+            Muls(idxBuf, idxBuf, -strideBytes, static_cast<int32_t>(curChunk));
+            PipeBarrier<PIPE_V>();
+            const int32_t baseOff = static_cast<int32_t>(curChunk - 1U) * strideBytes;
+            Adds(idxBuf, idxBuf, baseOff, static_cast<int32_t>(curChunk));
+        }
+        PipeBarrier<PIPE_V>();
+        Gather(dstUb[off], ubWin_, idxBuf.ReinterpretCast<uint32_t>(), 0U, curChunk);
+        PipeBarrier<PIPE_V>();
+    }
+
+    __aicore__ inline void LoadVecViaGather(LocalTensor<float>& dstUb, const VecLoadSpec& spec, uint64_t absInc)
+    {
+        if (absInc == 0ULL) {
+            return;
+        }
+        const uint32_t rawChunk = static_cast<uint32_t>((SYR_ARCH35_WIN_MAX_ELEMS - 1U) / absInc + 1U);
+        const uint32_t chunkElems = (rawChunk / ALIGN_ELEMS) * ALIGN_ELEMS;
+        if (chunkElems == 0U) {
+            return;
+        }
+        DataCopyPadExtParams<float> noPad{false, 0U, 0U, 0.0F};
+        LocalTensor<int32_t> idxBuf = aInQue_.AllocTensor<int32_t>();
+
+        for (uint32_t off = 0U; off < spec.count; off += chunkElems) {
+            const uint32_t curChunk = ((spec.count - off) > chunkElems) ? chunkElems : (spec.count - off);
+            const uint64_t idxFirst = CalcStridedIdx(spec.logicalStart + off, tiling_.n, tiling_.incx);
+            const uint64_t idxLast = CalcStridedIdx(spec.logicalStart + off + curChunk - 1U, tiling_.n, tiling_.incx);
+            const uint64_t winStart = (idxFirst < idxLast) ? idxFirst : idxLast;
+            const uint64_t winSpan = ((idxFirst < idxLast) ? (idxLast - idxFirst) : (idxFirst - idxLast)) + 1ULL;
+            if (off > 0U) {
+                SyncEvent<HardEvent::V_MTE2>(pipe_);
+            }
+            DataCopyExtParams cpWin{1U, static_cast<uint32_t>(winSpan * sizeof(float)), 0U, 0U, 0U};
+            DataCopyPad(ubWin_, xGM_[winStart], cpWin, noPad);
+            GatherChunk(dstUb, idxBuf, off, curChunk);
+        }
+        aInQue_.FreeTensor(idxBuf);
+        if (!spec.forVector) {
+            SyncEvent<HardEvent::V_S>(pipe_);
+        }
+    }
+
+    __aicore__ inline void LoadVecRange(LocalTensor<float>& dstUb, const VecLoadSpec& spec)
+    {
+        const uint8_t rightPad = static_cast<uint8_t>((ALIGN_ELEMS - (spec.count % ALIGN_ELEMS)) % ALIGN_ELEMS);
+        DataCopyPadExtParams<float> padZero{rightPad != 0U, 0U, rightPad, 0.0F};
+        if (tiling_.incx == 1) {
+            DataCopyExtParams cp{1U, spec.count * static_cast<uint32_t>(sizeof(float)), 0U, 0U, 0U};
+            DataCopyPad(dstUb, xGM_[spec.logicalStart], cp, padZero);
+            if (spec.forVector) {
+                SyncEvent<HardEvent::MTE2_V>(pipe_);
+            } else {
+                SyncEvent<HardEvent::MTE2_S>(pipe_);
+            }
+            return;
+        }
+        const uint64_t absInc =
+            (tiling_.incx > 0) ? static_cast<uint64_t>(tiling_.incx) : static_cast<uint64_t>(-tiling_.incx);
+        if (absInc != 0ULL && absInc <= MAX_GATHER_STRIDE) {
+            LoadVecViaGather(dstUb, spec, absInc);
+            return;
+        }
+        for (uint32_t i = 0U; i < spec.count; ++i) {
+            dstUb.SetValue(i, xGM_.GetValue(CalcStridedIdx(spec.logicalStart + i, tiling_.n, tiling_.incx)));
+        }
+        ZeroTailUb(dstUb, spec.count);
+        if (spec.forVector) {
+            SyncEvent<HardEvent::S_V>(pipe_);
+        }
+    }
+
+    __aicore__ inline uint32_t CalcBatchCols(uint32_t curM, uint32_t alignedM, uint32_t maxCols) const
+    {
+        if (alignedM == 0U) {
+            return 1U;
+        }
+        uint32_t batch = tiling_.tileM / alignedM;
+        if (batch > maxCols) {
+            batch = maxCols;
+        }
+        if (batch > MAX_BATCH_COLS) {
+            batch = MAX_BATCH_COLS;
+        }
+        if (batch > 1U) {
+            const uint64_t strideBytes = static_cast<uint64_t>(tiling_.lda - curM) * sizeof(float);
+            if (strideBytes > UINT32_MAX) {
+                batch = 1U;
+            }
+        }
+        return (batch == 0U) ? 1U : batch;
+    }
+
+    __aicore__ inline void CopyABatchIn(const BatchCopySpec& spec)
+    {
+        LocalTensor<float> aIn = aInQue_.AllocTensor<float>();
+        const uint64_t aOff = static_cast<uint64_t>(spec.colBase) * tiling_.lda + spec.rowOff;
+        if (spec.batchCols > 1U && spec.curM == tiling_.lda && (spec.curM % ALIGN_ELEMS) == 0U) {
+            DataCopyExtParams cp1d{1U, spec.batchCols * spec.curM * static_cast<uint32_t>(sizeof(float)), 0U, 0U, 0U};
+            DataCopyPad(aIn, aGM_[aOff], cp1d, DataCopyPadExtParams<float>{false, 0U, 0U, 0.0F});
+        } else {
+            const uint32_t srcStride =
+                (spec.batchCols > 1U) ? ((tiling_.lda - spec.curM) * static_cast<uint32_t>(sizeof(float))) : 0U;
+            DataCopyExtParams cp2d{
+                static_cast<uint16_t>(spec.batchCols), spec.curM * static_cast<uint32_t>(sizeof(float)), srcStride, 0U,
+                0U};
+            DataCopyPad(aIn, aGM_[aOff], cp2d, DataCopyPadExtParams<float>{false, 0U, 0U, 0.0F});
+        }
+        aInQue_.EnQue(aIn);
+    }
+
+    __aicore__ inline void ComputeABatch(const BatchCopySpec& spec, uint32_t colChunkBase, uint32_t alignedM)
+    {
+        LocalTensor<float> aIn = aInQue_.DeQue<float>();
+        LocalTensor<float> aOut = aOutQue_.AllocTensor<float>();
+        DataCopy(aOut, aIn, spec.batchCols * alignedM);
+        aInQue_.FreeTensor(aIn);
+        PipeBarrier<PIPE_V>();
+        for (uint32_t b = 0U; b < spec.batchCols; ++b) {
+            const float scale = ubXCol_.GetValue((spec.colBase - colChunkBase) + b);
+            Axpy(aOut[b * alignedM], ubXRow_, scale, spec.curM);
+        }
+        aOutQue_.EnQue(aOut);
+    }
+
+    __aicore__ inline void CopyABatchOut(const BatchCopySpec& spec)
+    {
+        LocalTensor<float> aOut = aOutQue_.DeQue<float>();
+        const uint64_t aOff = static_cast<uint64_t>(spec.colBase) * tiling_.lda + spec.rowOff;
+        if (spec.batchCols > 1U && spec.curM == tiling_.lda && (spec.curM % ALIGN_ELEMS) == 0U) {
+            DataCopyExtParams cp1d{1U, spec.batchCols * spec.curM * static_cast<uint32_t>(sizeof(float)), 0U, 0U, 0U};
+            DataCopyPad(aGM_[aOff], aOut, cp1d);
+        } else {
+            const uint32_t dstStride =
+                (spec.batchCols > 1U) ? ((tiling_.lda - spec.curM) * static_cast<uint32_t>(sizeof(float))) : 0U;
+            DataCopyExtParams cp2d{
+                static_cast<uint16_t>(spec.batchCols), spec.curM * static_cast<uint32_t>(sizeof(float)), 0U, dstStride,
+                0U};
+            DataCopyPad(aGM_[aOff], aOut, cp2d);
+        }
+        aOutQue_.FreeTensor(aOut);
+    }
+
+    __aicore__ inline void ProcessInteriorTile(uint32_t colBase, uint32_t chunkCols, uint32_t rowOff, uint32_t curM)
+    {
+        const uint32_t alignedM = AlignUp8(curM);
+        const uint32_t batchCols = CalcBatchCols(curM, alignedM, chunkCols);
+        for (uint32_t c = 0U; c < chunkCols; c += batchCols) {
+            const uint32_t curBatch = ((chunkCols - c) > batchCols) ? batchCols : (chunkCols - c);
+            const BatchCopySpec spec{colBase + c, rowOff, curM, curBatch};
+            CopyABatchIn(spec);
+            ComputeABatch(spec, colBase, alignedM);
+            CopyABatchOut(spec);
+        }
+    }
+
+    __aicore__ inline void ProcessDiagColumn(uint32_t col, uint32_t rowStart, uint32_t rowLen, float scale)
+    {
+        const uint32_t xOff = rowStart - diagTileRowOff_;
+        const uint32_t alignedLen = AlignUp8(rowLen);
+        LocalTensor<float> aIn = aInQue_.AllocTensor<float>();
+        const uint64_t aOff = static_cast<uint64_t>(col) * tiling_.lda + rowStart;
+        DataCopyExtParams cp{1U, rowLen * static_cast<uint32_t>(sizeof(float)), 0U, 0U, 0U};
+        DataCopyPad(aIn, aGM_[aOff], cp, DataCopyPadExtParams<float>{false, 0U, 0U, 0.0F});
+        aInQue_.EnQue(aIn);
+
+        LocalTensor<float> aInDeq = aInQue_.DeQue<float>();
+        LocalTensor<float> aOut = aOutQue_.AllocTensor<float>();
+        DataCopy(aOut, aInDeq, alignedLen);
+        aInQue_.FreeTensor(aInDeq);
+        PipeBarrier<PIPE_V>();
+        if ((xOff % ALIGN_ELEMS) == 0U) {
+            Axpy(aOut, ubXRow_[xOff], scale, rowLen);
+        } else {
+            SyncEvent<HardEvent::V_S>(pipe_);
+            for (uint32_t i = 0U; i < rowLen; ++i) {
+                aOut.SetValue(i, aOut.GetValue(i) + scale * ubXRow_.GetValue(xOff + i));
+            }
+            SyncEvent<HardEvent::S_V>(pipe_);
+        }
+        aOutQue_.EnQue(aOut);
+
+        LocalTensor<float> aOutDeq = aOutQue_.DeQue<float>();
+        DataCopyPad(aGM_[aOff], aOutDeq, cp);
+        aOutQue_.FreeTensor(aOutDeq);
+    }
+
+    __aicore__ inline void ProcessDiagTile(uint32_t colBase, uint32_t chunkCols, uint32_t rowOff, uint32_t curM)
+    {
+        diagTileRowOff_ = rowOff;
+        const uint32_t rowEnd = rowOff + curM;
+        for (uint32_t c = 0U; c < chunkCols; ++c) {
+            const uint32_t col = colBase + c;
+            const uint32_t rStart = (tiling_.uplo == ACLBLAS_UPPER) ? rowOff : ((col > rowOff) ? col : rowOff);
+            const uint32_t rEnd =
+                (tiling_.uplo == ACLBLAS_UPPER) ? ((col + 1U < rowEnd) ? (col + 1U) : rowEnd) : rowEnd;
+            if (rStart < rEnd) {
+                ProcessDiagColumn(col, rStart, rEnd - rStart, ubXCol_.GetValue(c));
+            }
+        }
+    }
+
+    __aicore__ inline void ProcessRowRange(
+        uint32_t colBase, uint32_t chunkCols, uint32_t rangeStart, uint32_t rangeEnd, bool isInterior)
+    {
+        for (uint32_t rowOff = rangeStart; rowOff < rangeEnd; rowOff += tiling_.tileM) {
+            const uint32_t curM = ((rangeEnd - rowOff) > tiling_.tileM) ? tiling_.tileM : (rangeEnd - rowOff);
+            if (hasLoadedXRow_) {
+                SyncEvent<HardEvent::V_MTE2>(pipe_);
+                SyncEvent<HardEvent::S_MTE2>(pipe_);
+            }
+            LoadVecRange(ubXRow_, VecLoadSpec{rowOff, curM, true});
+            hasLoadedXRow_ = true;
+            if (isInterior) {
+                ProcessInteriorTile(colBase, chunkCols, rowOff, curM);
+            } else {
+                ProcessDiagTile(colBase, chunkCols, rowOff, curM);
+            }
+        }
+    }
+
+    __aicore__ inline void ProcessColChunk(uint32_t colBase, uint32_t chunkCols)
+    {
+        if (tiling_.uplo == ACLBLAS_UPPER) {
+            if (colBase > 0U) {
+                ProcessRowRange(colBase, chunkCols, 0U, colBase, true);
+            }
+            ProcessRowRange(colBase, chunkCols, colBase, colBase + chunkCols, false);
+        } else {
+            ProcessRowRange(colBase, chunkCols, colBase, colBase + chunkCols, false);
+            if (colBase + chunkCols < tiling_.n) {
+                ProcessRowRange(colBase, chunkCols, colBase + chunkCols, tiling_.n, true);
+            }
+        }
+    }
+
+    __aicore__ inline void ProcessColInterval(uint32_t cStart, uint32_t cEnd)
+    {
+        for (uint32_t colBase = cStart; colBase < cEnd; colBase += SYR_ARCH35_COL_CHUNK) {
+            const uint32_t chunkCols =
+                ((cEnd - colBase) > SYR_ARCH35_COL_CHUNK) ? SYR_ARCH35_COL_CHUNK : (cEnd - colBase);
+            if (hasLoadedXCol_) {
+                SyncEvent<HardEvent::S_MTE2>(pipe_);
+                if (tiling_.incx != 1) {
+                    SyncEvent<HardEvent::V_MTE2>(pipe_);
+                }
+            }
+            LoadVecRange(ubXCol_, VecLoadSpec{colBase, chunkCols, true});
+            Muls(ubXCol_, ubXCol_, tiling_.alpha, AlignUp8(chunkCols));
+            SyncEvent<HardEvent::V_S>(pipe_);
+            if (tiling_.incx != 1) {
+                SyncEvent<HardEvent::V_MTE2>(pipe_);
+            }
+            hasLoadedXCol_ = true;
+            ProcessColChunk(colBase, chunkCols);
+        }
+    }
+
+    SyrTilingData tiling_{};
+    TPipe* pipe_{nullptr};
+    GlobalTensor<float> xGM_;
+    GlobalTensor<float> aGM_;
+    TQue<QuePosition::VECIN, QUE_DEPTH> aInQue_;
+    TQue<QuePosition::VECOUT, QUE_DEPTH> aOutQue_;
+    TBuf<TPosition::VECCALC> bufXRow_;
+    TBuf<TPosition::VECCALC> bufXCol_;
+    TBuf<TPosition::VECCALC> bufWin_;
+    LocalTensor<float> ubXRow_;
+    LocalTensor<float> ubXCol_;
+    LocalTensor<float> ubWin_;
+    uint32_t leftStart_{0U};
+    uint32_t leftEnd_{0U};
+    uint32_t rightStart_{0U};
+    uint32_t rightEnd_{0U};
+    uint32_t diagTileRowOff_{0U};
+    bool active_{false};
+    bool hasLoadedXCol_{false};
+    bool hasLoadedXRow_{false};
+};
+
+} // namespace
 
 __global__ __aicore__ void syr_kernel(GM_ADDR x, GM_ADDR A, const SyrTilingData tiling)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
-
-    auto* __restrict xGm = reinterpret_cast<__gm__ float* __restrict>(x);
-    auto* __restrict aGm = reinterpret_cast<__gm__ float* __restrict>(A);
-
-    if (tiling.incx != 1 || tiling.n < 32) {
-        FallbackToGm(tiling, xGm, aGm);
-        return;
-    }
-
-    int32_t blkIdx = AscendC::GetBlockIdx();
-    uint32_t rowsPerBlk = tiling.rowsPerBlock;
-    uint32_t rowStart = static_cast<uint32_t>(blkIdx) * rowsPerBlk;
-    uint32_t rowEnd = (rowStart + rowsPerBlk < tiling.n) ? (rowStart + rowsPerBlk) : tiling.n;
-    if (rowStart >= rowEnd) {
-        return;
-    }
-
-    uint32_t xBase = (tiling.uplo == ACLBLAS_UPPER) ? rowStart : 0;
-    uint32_t xLen = (tiling.uplo == ACLBLAS_UPPER) ? (tiling.n - rowStart) : rowEnd;
-
-    if (xLen > UB_FLOATS) {
-        FallbackToGm(tiling, xGm, aGm);
-        return;
-    }
-
-    if (tiling.uplo == ACLBLAS_UPPER) {
-        asc_vf_call<SsyrUb<true>>(
-            dim3{tiling.numThreads, 1, 1}, tiling.n, tiling.lda, tiling.alpha, xGm, aGm, rowStart, rowEnd, xBase, xLen);
-    } else {
-        asc_vf_call<SsyrUb<false>>(
-            dim3{tiling.numThreads, 1, 1}, tiling.n, tiling.lda, tiling.alpha, xGm, aGm, rowStart, rowEnd, xBase, xLen);
-    }
+    TPipe pipe;
+    SyrKernel kernel;
+    kernel.Init(x, A, tiling, &pipe);
+    kernel.Process();
 }
 
-aclError syr_kernel_do(GM_ADDR x, GM_ADDR A, const SyrTilingData& tiling, uint32_t numBlocks, void* stream)
+aclError syr_kernel_do(uint8_t* x, uint8_t* A, const SyrTilingData& tiling, uint32_t numBlocks, void* stream)
 {
     (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     syr_kernel<<<numBlocks, nullptr, stream>>>(x, A, tiling);

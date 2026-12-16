@@ -43,16 +43,16 @@ static SyrTilingData CalSyrTilingData(
     uint32_t useNumBlocks, int n, int lda, aclblasFillMode_t uplo, float alpha, int incx)
 {
     SyrTilingData tilingData{};
-    tilingData.numThreads =
-        std::min(CeilAlign<uint32_t>(CeilDiv<uint32_t>(n, useNumBlocks), SIMT_MIN_THREAD_NUM), SIMT_MAX_THREAD_NUM);
-    tilingData.rowsPerBlock =
-        static_cast<uint32_t>((n + static_cast<int>(useNumBlocks) - 1) / static_cast<int>(useNumBlocks));
-    tilingData.n = static_cast<uint32_t>(n);
+    const uint32_t nU32 = static_cast<uint32_t>(n);
+    const uint32_t numPairs = (nU32 + 1U) / 2U;
+    tilingData.numBlocks = (useNumBlocks == 0U) ? 1U : useNumBlocks;
+    tilingData.numPairs = numPairs;
+    tilingData.tileM = SYR_ARCH35_TILE_M;
+    tilingData.n = nU32;
     tilingData.lda = static_cast<uint32_t>(lda);
     tilingData.uplo = static_cast<uint32_t>(uplo);
     tilingData.alpha = alpha;
     tilingData.incx = static_cast<int64_t>(incx);
-
     return tilingData;
 }
 
@@ -96,13 +96,17 @@ aclblasStatus_t aclblasSsyr(
         OP_LOGE("aclblasSsyr", "GetAivCoreCount failed");
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
-    uint32_t useNumBlocks = std::min(CeilDiv<uint32_t>(n, SIMT_MIN_THREAD_NUM), aivCoreNum);
+    const uint32_t numPairs = (static_cast<uint32_t>(n) + 1U) / 2U;
+    uint32_t useNumBlocks = (numPairs < aivCoreNum) ? numPairs : aivCoreNum;
+    if (useNumBlocks == 0U) {
+        useNumBlocks = 1U;
+    }
 
     SyrTilingData tiling = CalSyrTilingData(useNumBlocks, n, lda, uplo, alphaVal, incx);
 
     OP_LOGD(
-        "aclblasSsyr", "tiling: n=%u lda=%u uplo=%u incx=%ld numThreads=%u rowsPerBlock=%u numBlocks=%u", tiling.n,
-        tiling.lda, tiling.uplo, tiling.incx, tiling.numThreads, tiling.rowsPerBlock, useNumBlocks);
+        "aclblasSsyr", "tiling: n=%u lda=%u uplo=%u incx=%ld numPairs=%u tileM=%u numBlocks=%u", tiling.n, tiling.lda,
+        tiling.uplo, tiling.incx, tiling.numPairs, tiling.tileM, useNumBlocks);
     OP_LOGI("aclblasSsyr", "launching kernel: blocks=%u, cores=%u", useNumBlocks, aivCoreNum);
 
     const aclError launchErr = syr_kernel_do(

@@ -12,13 +12,17 @@
 
 #include <cstdint>
 
+constexpr uint32_t SYR_ARCH35_TILE_M = 4096U;
+constexpr uint32_t SYR_ARCH35_COL_CHUNK = 128U;
+constexpr uint32_t SYR_ARCH35_WIN_MAX_ELEMS = 4096U;
+
 struct SyrTilingData {
-    uint32_t numThreads;
-    uint32_t rowsPerBlock;
+    uint32_t numBlocks;
+    uint32_t numPairs;
+    uint32_t tileM;
     uint32_t n;
     uint32_t lda;
     uint32_t uplo;
     float alpha;
     int64_t incx;
 };
-
