@@ -12,21 +12,16 @@
 
 #include <cstdint>
 
-// UB-x path x vector cache size (32 KB = 8192 floats). 32KB leaves 216KB DCache for AP streaming.
-// Ascend950 profiling shows 32KB optimal across all n values (48KB/64KB both underperform).
-inline constexpr uint32_t UB_X_FLOATS = 8192;
-
-// n >= UB_THRESHOLD enables UB-x path. Ascend950 profiling (SPR_PROFILE_REPEAT=5, median):
-// n<128: DCache natural caching suffices, GM path faster
-// n>=128: DCache contention becomes significant, UB-x isolation wins
-// Both UPPER and LOWER share the same threshold.
-inline constexpr uint32_t UB_THRESHOLD = 128;
+constexpr uint32_t SSPR_ARCH35_TILE_M = 4096U;
+constexpr uint32_t SSPR_ARCH35_COL_CHUNK = 128U;
+constexpr uint32_t SSPR_ARCH35_WIN_MAX_ELEMS = 4096U;
 
 struct SsprTilingData {
-    uint32_t numThreads;         // threads per block
-    uint32_t columnsPerBlock;    // columns per block
-    uint32_t n;                  // matrix order
-    uint32_t uplo;               // ACLBLAS_UPPER(121) or ACLBLAS_LOWER(122)
-    float    alpha;              // scalar alpha (dereferenced from pointer)
-    int64_t  incx;               // x vector stride
+    uint32_t numBlocks;
+    uint32_t numPairs;
+    uint32_t tileM;
+    uint32_t n;
+    uint32_t uplo;
+    float alpha;
+    int64_t incx;
 };

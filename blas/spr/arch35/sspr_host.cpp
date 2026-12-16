@@ -21,14 +21,8 @@
 #include "common/helper/host_utils.h"
 #include "common/helper/sspr_host_common.h"
 
-// ---- kernel entry (local declaration, replacing aclblas_kernel_do.h) ----
 aclError sspr_kernel_do(uint8_t* x, uint8_t* ap, const SsprTilingData& tiling, uint32_t numBlocks, void* stream);
 
-// !831 检视意见：与 arch22（#781）口径收敛——alpha == 0 是 BLAS no-op（x/ap 不被引用），
-// x/ap 判空仅在 alpha != 0 时执行（公共序列见 sspr_host_common.h 的 SsprPostAlphaChecks），
-// 消除同一公有接口跨架构返回码分裂。本架构参数校验契约：alpha 判空先行、uplo 非法返回
-// INVALID_VALUE（与 arch22 的 INVALID_ENUM 有意不同），故校验器保留在本文件经函数指针
-// 传入公共入口序列。
 static aclblasStatus_t ValidateSsprParams(aclblasFillMode_t uplo, int incx, const float* alpha)
 {
     CHECK_RET(alpha != nullptr, OP_LOGE("aclblasSspr", "alpha must not be nullptr");
@@ -41,7 +35,20 @@ static aclblasStatus_t ValidateSsprParams(aclblasFillMode_t uplo, int incx, cons
     return ACLBLAS_STATUS_SUCCESS;
 }
 
-static SsprTilingData CalSsprTilingData(uint32_t useNumBlocks, int n, aclblasFillMode_t uplo, float alpha, int incx);
+static SsprTilingData CalSsprTilingData(uint32_t useNumBlocks, int n, aclblasFillMode_t uplo, float alpha, int incx)
+{
+    SsprTilingData tilingData{};
+    const uint32_t nU32 = static_cast<uint32_t>(n);
+    const uint32_t numPairs = (nU32 + 1U) / 2U;
+    tilingData.numBlocks = (useNumBlocks == 0U) ? 1U : useNumBlocks;
+    tilingData.numPairs = numPairs;
+    tilingData.tileM = SSPR_ARCH35_TILE_M;
+    tilingData.n = nU32;
+    tilingData.uplo = static_cast<uint32_t>(uplo);
+    tilingData.alpha = alpha;
+    tilingData.incx = static_cast<int64_t>(incx);
+    return tilingData;
+}
 
 aclblasStatus_t aclblasSspr(
     aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const float* alpha, const float* x, int incx, float* ap)
@@ -52,9 +59,6 @@ aclblasStatus_t aclblasSspr(
     }
 
     aclrtStream stream = ctx.h->stream;
-
-    // issue #510: alpha 允许 Host/Device 指针；Device 指针须先经 handle stream D2H 读回，
-    // 不能在 Host 直接解引用，否则会崩溃或读到错误标量。
     bool alphaIsDevice = false;
     aclblasStatus_t alphaLocSt = CheckPtrLocation(alpha, &alphaIsDevice);
     if (alphaLocSt != ACLBLAS_STATUS_SUCCESS) {
@@ -73,33 +77,22 @@ aclblasStatus_t aclblasSspr(
     if (!SsprPostAlphaChecks(alphaVal, x, ap, &ctx.st, &aivCoreNum)) {
         return ctx.st;
     }
-    uint32_t useNumBlocks = std::min(CeilDiv<uint32_t>(n, SIMT_MIN_THREAD_NUM), aivCoreNum);
+    const uint32_t numPairs = (static_cast<uint32_t>(n) + 1U) / 2U;
+    uint32_t useNumBlocks = (numPairs < aivCoreNum) ? numPairs : aivCoreNum;
+    if (useNumBlocks == 0U) {
+        useNumBlocks = 1U;
+    }
 
     SsprTilingData tiling = CalSsprTilingData(useNumBlocks, n, uplo, alphaVal, incx);
 
-    OP_LOGI(
-        "aclblasSspr", "launching kernel: blocks=%u, cores=%u, ubEligible=%d", useNumBlocks, aivCoreNum,
-        (incx == 1 && n >= static_cast<int>(UB_THRESHOLD) && static_cast<uint32_t>(n) <= UB_X_FLOATS));
+    OP_LOGI("aclblasSspr", "launching kernel: blocks=%u, cores=%u, n=%u", useNumBlocks, aivCoreNum, tiling.n);
 
-    const aclError launchErr =
-        sspr_kernel_do((uint8_t*)const_cast<float*>(x), (uint8_t*)ap, tiling, useNumBlocks, stream);
+    const aclError launchErr = sspr_kernel_do(
+        reinterpret_cast<uint8_t*>(const_cast<float*>(x)), reinterpret_cast<uint8_t*>(ap), tiling, useNumBlocks,
+        stream);
     if (launchErr != ACL_SUCCESS) {
         OP_LOGE("aclblasSspr", "sspr_kernel_do launch failed: %d", static_cast<int>(launchErr));
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
     return ACLBLAS_STATUS_SUCCESS;
-}
-
-static SsprTilingData CalSsprTilingData(uint32_t useNumBlocks, int n, aclblasFillMode_t uplo, float alpha, int incx)
-{
-    SsprTilingData tilingData{};
-    uint32_t nU32 = static_cast<uint32_t>(n);
-    uint32_t colsPerBlk = CeilDiv<uint32_t>(nU32, useNumBlocks);
-    tilingData.numThreads = std::min(CeilAlign<uint32_t>(colsPerBlk, SIMT_MIN_THREAD_NUM), SIMT_MAX_THREAD_NUM);
-    tilingData.columnsPerBlock = colsPerBlk;
-    tilingData.n = nU32;
-    tilingData.uplo = static_cast<uint32_t>(uplo);
-    tilingData.alpha = alpha;
-    tilingData.incx = static_cast<int64_t>(incx);
-    return tilingData;
 }
