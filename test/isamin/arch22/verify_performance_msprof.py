@@ -324,9 +324,11 @@ def select_cases(args, rows, baseline):
     if args.case_file:
         names = [
             line.strip()
-            for line in args.case_file.read_text(encoding="utf-8").splitlines()
+            for line in args.case_file.read_text(encoding="utf-8-sig").splitlines()
             if line.strip()
         ]
+        if not names:
+            raise RuntimeError(f"Empty --case-file: {args.case_file}")
         if len(names) != len(set(names)) or any(
             name not in row_index for name in names
         ):
