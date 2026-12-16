@@ -21,10 +21,8 @@ TEST_DEVICE_COUNT=1
 RUN_BLAS_ALL=OFF
 BLAS_SMOKE=OFF
 
-export BASE_PATH=$(
-  cd "$(dirname "$0")"
-  pwd
-)
+BASE_PATH=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+export BASE_PATH
 BUILD_DIR="${BASE_PATH}/build"
 export BUILD_PATH="${BASE_PATH}/build"
 export BUILD_OUT_PATH="${BASE_PATH}/build_out"

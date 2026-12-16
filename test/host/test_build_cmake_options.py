@@ -32,7 +32,9 @@ install(CODE "file(WRITE \"${CMAKE_BINARY_DIR}/installed\" \"ok\")")
 
 
 class BuildCmakeOptionsTests(unittest.TestCase):
-    def check_configuration(self, names, package_location, use_fallback=False, options=(), chemv_config=False):
+    def check_configuration(
+        self, names, package_location, use_fallback=False, options=(), chemv_config=False, relative=False
+    ):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / names[0]
             root.mkdir()
@@ -52,8 +54,12 @@ class BuildCmakeOptionsTests(unittest.TestCase):
             if chemv_config:
                 reference.write_text("# Reference configuration\n", encoding="utf-8")
                 env["CHEMV_NETLIB_CONFIG"] = str(reference)
+            script = root / "build.sh"
+            if relative:
+                env["CDPATH"] = temporary
+                script = script.relative_to(temporary)
             result = subprocess.run(
-                ["/bin/bash", str(root / "build.sh"), *options],
+                ["/bin/bash", str(script), *options],
                 cwd=Path(temporary), env=env, text=True, capture_output=True, timeout=30, check=False,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -72,6 +78,9 @@ class BuildCmakeOptionsTests(unittest.TestCase):
 
     def test_default_build(self):
         self.check_configuration(("project", "toolkit"), "lib64/cmake/ASC")
+
+    def test_relative_build_with_cdpath(self):
+        self.check_configuration(("source tree", "toolkit"), "lib64/cmake/ASC", relative=True)
 
     def test_repository_path_with_spaces(self):
         self.check_configuration(("source tree", "toolkit"), "lib64/cmake/ASC")
