@@ -190,6 +190,17 @@ do_install() {
     exit 1
   fi
 
+  # Public headers are part of the install contract (CMakeLists install(FILES)).
+  # Reject incomplete packages before granting permissions or copying anything.
+  local -a required_headers=(cann_ops_blas.h cann_ops_blasLt.h cann_ops_blas_common.h)
+  local header
+  for header in "${required_headers[@]}"; do
+    if [ ! -f "${src_include}/${header}" ]; then
+      logandprint "[ERROR]: ERR_NO:${FILE_NOT_EXIST}; Run package is missing required header ${header}."
+      exit 1
+    fi
+  done
+
   if [ "${IS_QUIET}" != "y" ]; then
     logandprint "[INFO]: Installing ops_blas to ${target_dir}"
     logandprint "[INFO]: Continue? [y/n]"

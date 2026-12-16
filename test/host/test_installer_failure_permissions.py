@@ -54,6 +54,8 @@ def create_package(tmp_path, scenario):
     libraries.mkdir()
     header = include / "cann_ops_blas_fixture.h"
     header.write_text("#pragma once\nint permission_payload(void);\n")
+    for name in ("cann_ops_blas.h", "cann_ops_blasLt.h", "cann_ops_blas_common.h"):
+        (include / name).write_text("#pragma once\n")
     if scenario != "missing_library":
         source = tmp_path / "payload.c"
         source.write_text("int permission_payload(void) { return 7; }\n")
@@ -112,6 +114,35 @@ def assert_install_result(run, scenario, fixture):
         assert (fixture.version / "include" / fixture.header.name).read_bytes() == (
             fixture.header.read_bytes()
         )
+
+
+@pytest.mark.parametrize("missing", ["all", "cann_ops_blasLt.h"])
+def test_missing_public_header_is_rejected_before_install(tmp_path, missing):
+    script, _, _ = create_package(tmp_path, "missing_library")
+    include = script.parents[3] / "include"
+    if missing == "all":
+        names = ["cann_ops_blas.h", "cann_ops_blasLt.h", "cann_ops_blas_common.h"]
+    else:
+        names = [missing]
+    for name in names:
+        (include / name).unlink()
+    prefix = tmp_path / "destination"
+    run = subprocess.run(
+        [
+            command_path("bash"),
+            str(script),
+            "--install",
+            "--quiet",
+            f"--install-path={prefix}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    output = run.stdout + run.stderr
+    assert run.returncode == 1, output
+    assert f"missing required header {names[0]}" in output
+    assert not (prefix / "cann").exists()
 
 
 @pytest.mark.parametrize("scenario", ["copy_failure", "success", "missing_library"])
