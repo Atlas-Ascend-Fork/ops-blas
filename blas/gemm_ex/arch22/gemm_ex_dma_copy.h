@@ -279,7 +279,7 @@ __aicore__ inline void LoadDrainRows(
         const uint32_t row = first / 64U;
         const uint32_t within = first % 64U;
         const uint32_t width = FIXED_WIDTH ? 736 : (m + 15) / 16 * 16;
-        const uint64_t offset = static_cast<uint64_t>(row * columns) * TM * TN + within * 16;
+        const uint64_t offset = static_cast<uint64_t>(row) * columns * TM * TN + within * 16ULL;
         AscendC::DataCopy(
             raw, source[offset],
             AscendC::DataCopyParams{static_cast<uint16_t>(width / 16), 16, static_cast<uint16_t>((TM - 8) * 2), 0});
@@ -300,7 +300,8 @@ __aicore__ inline void LoadDrainTiles(
         for (uint32_t col = 0; col < columns; ++col) {
             const uint32_t begin = col * TN;
             const uint32_t width = (min(TN, m - begin) + 15) / 16 * 16;
-            const uint64_t offset = static_cast<uint64_t>(row * columns + col) * TM * TN + within * 16;
+            const uint64_t offset =
+                (static_cast<uint64_t>(row) * columns + col) * TM * TN + within * 16ULL;
             AscendC::DataCopy(
                 raw[8 * begin], source[offset],
                 AscendC::DataCopyParams{static_cast<uint16_t>(width / 16), 16, static_cast<uint16_t>((TM - 8) * 2), 0});
