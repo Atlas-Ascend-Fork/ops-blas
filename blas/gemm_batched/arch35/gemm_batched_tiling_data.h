@@ -62,6 +62,9 @@ struct GemmBatchedGemmTilingData {
     uint32_t totalTasks;
     int32_t dtypeCase;
     uint32_t balancedSplit;
+    // Zero selects the C pointer table. Otherwise carray is a contiguous output
+    // base and batches are separated by this many output elements.
+    uint64_t outputBatchStride = 0;
 };
 
 struct GemmBatchedAlphaBetaTilingData {

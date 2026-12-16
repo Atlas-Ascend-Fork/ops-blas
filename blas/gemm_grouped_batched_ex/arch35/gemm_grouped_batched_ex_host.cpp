@@ -26,6 +26,8 @@
 #include "common/helper/aclblas_handle_internal.h"
 #include "common/helper/dtype_cast.h"
 #include "common/helper/host_utils.h"
+#include "../../gemm_batched/arch35/gemm_batched_host_common.h"
+#include "../../gemm_batched/arch35/gemm_batched_sgemm.h"
 
 void gemm_grouped_batched_ex_cube_kernel_do(
     uint32_t numBlocks, void* stream, uint8_t* aarray, uint8_t* barray, uint8_t* workspace, uint8_t* tilingGm,
@@ -58,6 +60,9 @@ bool IsFp8(aclDataType type) { return type == ACL_FLOAT8_E4M3FN || type == ACL_F
 
 bool IsValidDtypeCombination(const GroupedProblem& p)
 {
+    if (p.aType == ACL_FLOAT && p.bType == ACL_FLOAT && p.cType == ACL_FLOAT) {
+        return p.computeType == ACLBLAS_COMPUTE_32F;
+    }
     if (p.aType == ACL_FLOAT16 && p.bType == ACL_FLOAT16 && p.cType == ACL_FLOAT16) {
         return p.computeType == ACLBLAS_COMPUTE_16F || p.computeType == ACLBLAS_COMPUTE_32F;
     }
@@ -369,6 +374,92 @@ aclblasStatus_t LaunchGroupedKernels(
     return ACLBLAS_STATUS_SUCCESS;
 }
 
+aclblasStatus_t ReserveFp32Workspace(
+    _aclblas_handle* h, int groupCount, const int m[], const int n[], const int k[], const float alpha[],
+    const float beta[], const int batch[])
+{
+    size_t maxProductBytes = 0;
+    for (int g = 0; g < groupCount; ++g) {
+        if (batch[g] == 0 || m[g] == 0 || n[g] == 0 || k[g] == 0 || alpha[g] == 0.0f ||
+            (alpha[g] == 1.0f && beta[g] == 0.0f)) {
+            continue;
+        }
+        size_t perBatchBytes = 0;
+        size_t productBytes = 0;
+        size_t alignedPointerBytes = 0;
+        const uint32_t rowStride = CeilAlign(static_cast<uint32_t>(m[g]), GEMM_BATCHED_L0C_C0);
+        const auto status = GemmBatchedCalcTempWorkspaceSize(
+            "aclblasGemmGroupedBatchedEx", batch[g], n[g], rowStride, perBatchBytes, productBytes,
+            alignedPointerBytes);
+        if (status != ACLBLAS_STATUS_SUCCESS) {
+            return status;
+        }
+        maxProductBytes = std::max(maxProductBytes, productBytes);
+    }
+    return maxProductBytes == 0 ? ACLBLAS_STATUS_SUCCESS : GemmBatchedEnsureWorkspace(h, maxProductBytes);
+}
+
+aclblasStatus_t SynchronizeFp32Groups(_aclblas_handle* handle, bool productSubmitted)
+{
+    const auto status = SynchronizeHandleStream(handle);
+    if (status != ACLBLAS_STATUS_SUCCESS && productSubmitted) {
+        // Keep the original failure, but recover same-stream scratch reuse when
+        // the runtime permits a subsequent drain to complete the queued work.
+        (void)SynchronizeHandleStream(handle);
+    }
+    return status;
+}
+
+// Input/output matrix arrays remain device pointer tables. Scaled groups write
+// contiguous products directly into handle scratch, reused in stream order.
+aclblasStatus_t LaunchFp32Groups(
+    aclblasHandle_t handle, int groupCount, const aclblasOperation_t transaArray[],
+    const aclblasOperation_t transbArray[], const int mArray[], const int nArray[], const int kArray[],
+    const void* alphaArray, const void* const aarray[], const int ldaArray[], const void* const barray[],
+    const int ldbArray[], const void* betaArray, void* const carray[], const int ldcArray[], const int groupSize[])
+{
+    const auto* alpha = static_cast<const float*>(alphaArray);
+    const auto* beta = static_cast<const float*>(betaArray);
+    const auto* a = reinterpret_cast<const float* const*>(aarray);
+    const auto* b = reinterpret_cast<const float* const*>(barray);
+    auto* c = reinterpret_cast<float* const*>(carray);
+    const auto reserveStatus = ReserveFp32Workspace(
+        handle, groupCount, mArray, nArray, kArray, alpha, beta, groupSize);
+    if (reserveStatus == ACLBLAS_STATUS_EXECUTION_FAILED) {
+        return reserveStatus;
+    }
+    const bool prepared = reserveStatus == ACLBLAS_STATUS_SUCCESS;
+    size_t offset = 0;
+    bool hasWork = false;
+    bool productSubmitted = false;
+    for (int g = 0; g < groupCount; ++g) {
+        if (groupSize[g] > 0 && mArray[g] > 0 && nArray[g] > 0) {
+            hasWork = true;
+            const auto transa = transaArray[g] == ACLBLAS_OP_C ? ACLBLAS_OP_T : transaArray[g];
+            const auto transb = transbArray[g] == ACLBLAS_OP_C ? ACLBLAS_OP_T : transbArray[g];
+            GemmBatchedSgemmWorkspace workspace;
+            if (prepared) {
+                workspace.product = static_cast<uint8_t*>(GetEffectiveWorkspace(handle));
+            }
+            const auto status = GemmBatchedSgemmWithWorkspace(
+                handle, transa, transb, mArray[g], nArray[g], kArray[g], &alpha[g], a + offset, ldaArray[g], b + offset,
+                ldbArray[g], &beta[g], c + offset, ldcArray[g], groupSize[g], &workspace);
+            productSubmitted = productSubmitted || workspace.productSubmitted;
+            // Setup failure falls back before any group launches. Never replay
+            // groups after dispatch: C may already have been modified.
+            if ((!prepared || status != ACLBLAS_STATUS_SUCCESS) &&
+                SynchronizeFp32Groups(handle, productSubmitted) != ACLBLAS_STATUS_SUCCESS) {
+                return ACLBLAS_STATUS_EXECUTION_FAILED;
+            }
+            if (status != ACLBLAS_STATUS_SUCCESS) {
+                return status;
+            }
+        }
+        offset += static_cast<size_t>(groupSize[g]);
+    }
+    return prepared && hasWork ? SynchronizeFp32Groups(handle, productSubmitted) : ACLBLAS_STATUS_SUCCESS;
+}
+
 } // namespace
 
 // issue #1028: tiling 构建与 kernel 下发段（BuildTiling、设备缓冲分配与 kernel
@@ -449,6 +540,15 @@ aclblasStatus_t aclblasGemmGroupedBatchedEx(
     if (problemCount > 0 && (aarray == nullptr || barray == nullptr || carray == nullptr)) {
         OP_LOGE("aclblasGemmGroupedBatchedEx", "matrix pointer arrays must not be nullptr");
         return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+
+    if (aType == ACL_FLOAT) {
+        if (problemCount > std::numeric_limits<uint32_t>::max()) {
+            return ACLBLAS_STATUS_INVALID_VALUE;
+        }
+        return LaunchFp32Groups(
+            handle, groupCount, transaArray, transbArray, mArray, nArray, kArray, alphaArray, aarray, ldaArray, barray,
+            ldbArray, betaArray, carray, ldcArray, groupSize);
     }
 
     uint32_t cubeCoreCount = GetAicCoreCount();

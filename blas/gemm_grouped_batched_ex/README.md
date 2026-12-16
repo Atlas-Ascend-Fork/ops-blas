@@ -68,6 +68,7 @@ aclblasStatus_t aclblasGemmGroupedBatchedEx(aclblasHandle_t handle, const aclbla
 - ldb >= max(1, 非转置时为 k[g]，转置时为 n[g])
 - ldc >= max(1, m[g])
 - Aarray、Barray、Carray 本身以及它们指向的矩阵均位于 Device；其余数组位于 Host
+- Ascend 950 新增 ACL_FLOAT/ACL_FLOAT/ACL_FLOAT + ACLBLAS_COMPUTE_32F，Host float 标量数组；通过各组 aclblasSgemmBatched 复用 FP32 计算，N/T/C（C 同 T）、各组独立维度、leading dimension、alpha/beta 和零工作组均受支持。
 - 当实例总数大于 0 时，三个设备指针数组均不可为空
 
 支持的数据类型：
@@ -100,8 +101,13 @@ Device 存储；Device 标量在句柄绑定的 stream 上读取。存在计算�
 arch35 的 alphaArray、betaArray 按 Host FLOAT16 或 FLOAT32 标量数组读取，具体
 布局由 computeType 决定。计算 kernel 下发后，入口会同步句柄绑定的 stream；
 成功返回时本次调用的计算已完成，调用方无需为本次调用再次同步该 stream。
-arch35 每次调用按需申请并在返回前释放临时 Device 工作区，不使用 handle
-workspace；临时工作区申请失败时返回 `ACLBLAS_STATUS_ALLOC_FAILED`。
+arch35 的 FP32 分组复用 `aclblasSgemmBatched` 的计算路径。需要临时乘积时，默认复用句柄工作区中
+可容纳最大分组的乘积空间。Cube 按 batch 步长直接写入连续乘积，各组按同一 stream 顺序
+复用乘积空间，最后同步一次，无需额外的临时指针表。最大乘积工作区预留失败时，回退到逐组
+预留工作区并同步的路径。下发过临时乘积且同步失败时，在同一 stream 上尽力再同步一次，仍返回
+首次同步失败的 `ACLBLAS_STATUS_EXECUTION_FAILED`。
+其余类型按需申请临时 Device 工作区，并在返回前释放。工作区容量不足或申请失败时返回
+`ACLBLAS_STATUS_ALLOC_FAILED`。
 
 所有矩阵为列主序，支持 N/T/C（实数 C 等同 T）和合法 leading dimension
 padding。m/n/k、groupCount、groupSize 非负。先检查 handle，再校验数据类型组合；

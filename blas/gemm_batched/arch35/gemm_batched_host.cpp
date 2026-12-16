@@ -29,6 +29,7 @@
 #include "common/helper/aclblas_handle_internal.h"
 #include "gemm_batched_tiling_data.h"
 #include "gemm_batched_host_common.h"
+#include "gemm_batched_sgemm.h"
 
 constexpr const char* SG_OP_NAME = "aclblasSgemmBatched";
 constexpr const char* CG_OP_NAME = "aclblasCgemmBatched";
@@ -127,22 +128,58 @@ static aclblasStatus_t LaunchGemmKernelChecked(
 // ============================================================================
 // Workspace helpers
 // ============================================================================
-static aclblasStatus_t PrepareTempWorkspace(
-    _aclblas_handle* h, int batchCount, int origN, uint32_t tempRowStride, GemmBatchedGemmTilingData& tilingData,
-    uint8_t*& workspace, size_t& alignedPtrArrayBytes)
+static aclblasStatus_t PrepareStridedTempWorkspace(
+    _aclblas_handle* h, int batchCount, int origN, uint32_t tempRowStride, uint8_t*& product)
 {
-    return GemmBatchedPrepareTempWorkspace(
-        SG_OP_NAME, h, batchCount, origN, tempRowStride, tilingData, workspace, alignedPtrArrayBytes);
+    size_t perBatchBytes = 0;
+    size_t productBytes = 0;
+    size_t alignedPointerBytes = 0;
+    const auto sizeStatus = GemmBatchedCalcTempWorkspaceSize(
+        SG_OP_NAME, batchCount, origN, tempRowStride, perBatchBytes, productBytes, alignedPointerBytes);
+    if (sizeStatus != ACLBLAS_STATUS_SUCCESS) {
+        return sizeStatus;
+    }
+    const auto status = GemmBatchedEnsureWorkspace(h, productBytes);
+    if (status == ACLBLAS_STATUS_SUCCESS) {
+        product = static_cast<uint8_t*>(GetEffectiveWorkspace(h));
+    }
+    return status;
 }
 
-static void LaunchAlphaBetaPostProcess(
+static aclblasStatus_t PrepareTempWorkspace(
+    _aclblas_handle* h, int batchCount, int origN, uint32_t tempRowStride, GemmBatchedGemmTilingData& tilingData,
+    const GemmBatchedSgemmWorkspace* prebound, uint8_t*& output, uint8_t*& product)
+{
+    if (prebound != nullptr) {
+        product = prebound->product;
+        if (product == nullptr) {
+            const auto status = PrepareStridedTempWorkspace(h, batchCount, origN, tempRowStride, product);
+            if (status != ACLBLAS_STATUS_SUCCESS) {
+                return status;
+            }
+        }
+        output = product;
+        tilingData.ldc = tempRowStride;
+        tilingData.outputBatchStride = static_cast<uint64_t>(origN) * tempRowStride;
+        return ACLBLAS_STATUS_SUCCESS;
+    }
+    size_t alignedPtrArrayBytes = 0;
+    const auto status = GemmBatchedPrepareTempWorkspace(
+        SG_OP_NAME, h, batchCount, origN, tempRowStride, tilingData, output, alignedPtrArrayBytes);
+    if (status == ACLBLAS_STATUS_SUCCESS) {
+        product = output + alignedPtrArrayBytes;
+    }
+    return status;
+}
+
+static aclblasStatus_t LaunchAlphaBetaPostProcess(
     _aclblas_handle* h, int origM, int origN, int origLdc, uint32_t tempRowStride, float alphaVal, float betaVal,
-    int batchCount, uint32_t aivCoreNum, uint8_t* workspace, size_t alignedPtrArrayBytes, float* const Carray[])
+    int batchCount, uint32_t aivCoreNum, uint8_t* product, float* const Carray[])
 {
     uint8_t* carrayPtrAB = const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(Carray));
-    GemmBatchedLaunchAlphaBetaPostProcess(
+    return GemmBatchedLaunchAlphaBetaPostProcess(
         SG_OP_NAME, GEMM_BATCHED_DTYPE_FP32, h, origM, origN, origLdc, tempRowStride, alphaVal, betaVal, batchCount,
-        aivCoreNum, workspace, alignedPtrArrayBytes, carrayPtrAB);
+        aivCoreNum, product, 0, carrayPtrAB);
 }
 
 // ============================================================================
@@ -153,10 +190,37 @@ static aclblasStatus_t ValidateCoreCounts(const char* opName, uint32_t& cubeCore
     return GemmBatchedValidateCoreCounts(opName, cubeCoreNum, aivCoreNum);
 }
 
+static aclblasStatus_t LaunchSgemmBatchedKernels(
+    _aclblas_handle* h, GemmBatchedGemmTilingData& tilingData, int origLdc, float alphaVal, float betaVal,
+    const float* const Aarray[], const float* const Barray[], float* const Carray[], uint32_t aivCoreNum,
+    uint8_t* output, uint8_t* product, GemmBatchedSgemmWorkspace* workspace)
+{
+    const int origM = tilingData.m;
+    const int origN = tilingData.n;
+    const uint32_t tempRowStride = tilingData.ldc;
+    ApplyColumnMajorSwap(tilingData);
+    OP_LOGI(
+        SG_OP_NAME, "launching gemm kernel: cores=%u, transA=%u, transB=%u, batch=%u, m=%u, n=%u, k=%u",
+        tilingData.usedAicCoreNum, tilingData.isTransA, tilingData.isTransB, tilingData.batchCount, tilingData.m,
+        tilingData.n, tilingData.k);
+    const uint8_t* carrayPtr = output != nullptr ? output : reinterpret_cast<const uint8_t*>(Carray);
+    const auto status = LaunchGemmKernelChecked(
+        SG_OP_NAME, tilingData.usedAicCoreNum, h->stream, Barray, Aarray, carrayPtr, tilingData);
+    if (status != ACLBLAS_STATUS_SUCCESS || product == nullptr) {
+        return status;
+    }
+    if (workspace != nullptr) {
+        workspace->productSubmitted = true;
+    }
+    return LaunchAlphaBetaPostProcess(
+        h, origM, origN, origLdc, tempRowStride, alphaVal, betaVal, tilingData.batchCount, aivCoreNum,
+        product, Carray);
+}
+
 static aclblasStatus_t ExecuteSgemmBatched(
     _aclblas_handle* h, aclblasOperation_t transa, aclblasOperation_t transb, int m, int n, int k, const float* alpha,
     const float* const Aarray[], int lda, const float* const Barray[], int ldb, const float* beta,
-    float* const Carray[], int ldc, int batchCount)
+    float* const Carray[], int ldc, int batchCount, GemmBatchedSgemmWorkspace* prebound)
 {
     float alphaVal = *alpha;
     float betaVal = *beta;
@@ -178,42 +242,20 @@ static aclblasStatus_t ExecuteSgemmBatched(
         return tilingRet;
     }
 
-    int origM = m, origN = n, origLdc = ldc;
-    uint32_t tempRowStride = CeilAlign(static_cast<uint32_t>(origM), GEMM_BATCHED_L0C_C0);
-
-    uint8_t* workspace = nullptr;
-    size_t alignedPtrArrayBytes = 0;
+    const uint32_t tempRowStride = CeilAlign(static_cast<uint32_t>(m), GEMM_BATCHED_L0C_C0);
+    uint8_t* output = nullptr;
+    uint8_t* product = nullptr;
 
     if (needPostProcess) {
         aclblasStatus_t wsRet =
-            PrepareTempWorkspace(h, batchCount, origN, tempRowStride, tilingData, workspace, alignedPtrArrayBytes);
+            PrepareTempWorkspace(h, batchCount, n, tempRowStride, tilingData, prebound, output, product);
         if (wsRet != ACLBLAS_STATUS_SUCCESS) {
             return wsRet;
         }
     }
 
-    ApplyColumnMajorSwap(tilingData);
-
-    OP_LOGI(
-        "aclblasSgemmBatched", "launching gemm kernel: cores=%u, transA=%d, transB=%d, batch=%d, m=%u, n=%u, k=%u",
-        tilingData.usedAicCoreNum, isTransA, isTransB, batchCount, tilingData.m, tilingData.n, tilingData.k);
-
-    const uint8_t* carrayPtr = needPostProcess ? workspace : reinterpret_cast<const uint8_t*>(Carray);
-
-    // issue #1096: 主 GEMM kernel 的 launch 返回值不得丢弃，失败须显式上报
-    const aclblasStatus_t launchStatus = LaunchGemmKernelChecked(
-        SG_OP_NAME, tilingData.usedAicCoreNum, h->stream, Barray, Aarray, carrayPtr, tilingData);
-    if (launchStatus != ACLBLAS_STATUS_SUCCESS) {
-        return launchStatus;
-    }
-
-    if (needPostProcess) {
-        LaunchAlphaBetaPostProcess(
-            h, origM, origN, origLdc, tempRowStride, alphaVal, betaVal, batchCount, aivCoreNum, workspace,
-            alignedPtrArrayBytes, Carray);
-    }
-
-    return ACLBLAS_STATUS_SUCCESS;
+    return LaunchSgemmBatchedKernels(
+        h, tilingData, ldc, alphaVal, betaVal, Aarray, Barray, Carray, aivCoreNum, output, product, prebound);
 }
 
 // ============================================================================
@@ -230,11 +272,14 @@ static aclblasStatus_t LaunchEarlyExit(
 // ============================================================================
 // Public API
 // ============================================================================
-aclblasStatus_t aclblasSgemmBatched(
+aclblasStatus_t GemmBatchedSgemmWithWorkspace(
     aclblasHandle_t handle, aclblasOperation_t transa, aclblasOperation_t transb, int m, int n, int k,
     const float* alpha, const float* const Aarray[], int lda, const float* const Barray[], int ldb, const float* beta,
-    float* const Carray[], int ldc, int batchCount)
+    float* const Carray[], int ldc, int batchCount, GemmBatchedSgemmWorkspace* workspace)
 {
+    if (workspace != nullptr) {
+        workspace->productSubmitted = false;
+    }
     OP_LOGI(
         "aclblasSgemmBatched", "entry: transa=%d, transb=%d, m=%d, n=%d, k=%d, batch=%d", static_cast<int>(transa),
         static_cast<int>(transb), m, n, k, batchCount);
@@ -272,11 +317,21 @@ aclblasStatus_t aclblasSgemmBatched(
         }
 
         return ExecuteSgemmBatched(
-            h, transa, transb, m, n, k, &alphaHost, Aarray, lda, Barray, ldb, &betaHost, Carray, ldc, batchCount);
+            h, transa, transb, m, n, k, &alphaHost, Aarray, lda, Barray, ldb, &betaHost, Carray, ldc, batchCount,
+            workspace);
     } catch (const std::exception&) {
         OP_LOGE("aclblasSgemmBatched", "host exception in kernel dispatch path");
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
+}
+
+aclblasStatus_t aclblasSgemmBatched(
+    aclblasHandle_t handle, aclblasOperation_t transa, aclblasOperation_t transb, int m, int n, int k,
+    const float* alpha, const float* const Aarray[], int lda, const float* const Barray[], int ldb, const float* beta,
+    float* const Carray[], int ldc, int batchCount)
+{
+    return GemmBatchedSgemmWithWorkspace(
+        handle, transa, transb, m, n, k, alpha, Aarray, lda, Barray, ldb, beta, Carray, ldc, batchCount, nullptr);
 }
 
 // ============================================================================

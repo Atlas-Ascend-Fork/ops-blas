@@ -323,6 +323,19 @@ __aicore__ inline GbTaskBounds GbResolveTaskBounds(
     return {mStart, mEnd, nStart, nEnd};
 }
 
+template <typename COutT>
+__aicore__ inline __gm__ COutT* GbResolveOutputPointer(
+    __gm__ uint64_t* cPtrArr, uint32_t batch, uint64_t batchStride, __gm__ uint8_t* directC)
+{
+    if (directC != nullptr) {
+        return reinterpret_cast<__gm__ COutT*>(directC);
+    }
+    if (batchStride != 0) {
+        return reinterpret_cast<__gm__ COutT*>(cPtrArr) + static_cast<uint64_t>(batch) * batchStride;
+    }
+    return reinterpret_cast<__gm__ COutT*>(cPtrArr[batch]);
+}
+
 template <class LayoutA, class LayoutB, uint32_t DtypeId, typename COutT = float>
 __aicore__ inline uint32_t GbProcessOneTask(
     __gm__ uint64_t* aPtrArr, __gm__ uint64_t* bPtrArr, __gm__ uint64_t* cPtrArr, uint32_t taskId,
@@ -339,8 +352,7 @@ __aicore__ inline uint32_t GbProcessOneTask(
     // COutT selects the GM output element type.  When it differs from the L0C
     // accumulator (float), the fixpipe performs the cast on copy-out (e.g. the
     // FLOAT16 path writes half directly and skips a separate FP32 temporary).
-    __gm__ COutT* cGm = directC == nullptr ? reinterpret_cast<__gm__ COutT*>(cPtrArr[task.batch]) :
-                                             reinterpret_cast<__gm__ COutT*>(directC);
+    __gm__ COutT* cGm = GbResolveOutputPointer<COutT>(cPtrArr, task.batch, tiling.outputBatchStride, directC);
     auto gmATensor = AscendC::Te::MakeTensor(
         AscendC::Te::MakeMemPtr<AscendC::Te::Location::GM>(aGm),
         MakeGmLayout<DType>(LayoutA{}, tiling.m, tiling.k, tiling.lda));

@@ -151,14 +151,36 @@ void FillFp8Raw(std::vector<uint8_t>& raw, size_t count,
     }
 }
 
-void PrepareInputRaw(std::vector<uint8_t>& raw, aclDataType dtype, int rows, int cols, int ld,
-    const BlasFillMode& fill, int seed, std::mt19937& rng, std::uniform_int_distribution<int>& fp8Dist)
+// Signed dyadic inputs make these small adapter cases independent of GEMM's
+// reduction order, while retaining FP32 bits that FP16 cannot represent.
+// With K <= 15 and the CSV scales, every intermediate numerator fits in 21 bits
+// at a common 2^-16 output scale. Row/column/instance variation exposes layout
+// and group-offset errors; signed products retain cancellation coverage.
+std::vector<float> MakeExactFp32Matrix(int rows, int cols, int ld, uint32_t seed, bool quarters = false)
+{
+    std::vector<float> values(static_cast<size_t>(ld) * cols, -7.0f);
+    for (int col = 0; col < cols; ++col) {
+        for (int row = 0; row < rows; ++row) {
+            const uint32_t code = (row * 13U + col * 7U + seed) % 31U;
+            const float sign = (row + col + seed) % 2U == 0U ? 1.0f : -1.0f;
+            values[static_cast<size_t>(col) * ld + row] =
+                quarters ? (static_cast<int>((row * 5U + col * 3U + seed) % 7U) - 3) * 0.25f :
+                           sign * (4096.0f + code) / 4096.0f;
+        }
+    }
+    return values;
+}
+
+void PrepareInputRaw(
+    std::vector<uint8_t>& raw, aclDataType dtype, int rows, int cols, int ld, const BlasFillMode& fill, int seed,
+    std::mt19937& rng, std::uniform_int_distribution<int>& fp8Dist, bool exactFp32 = false, bool quarters = false)
 {
     if (IsFp8Type(dtype)) {
         FillFp8Raw(raw, static_cast<size_t>(ld) * cols, rng, fp8Dist);
         return;
     }
-    std::vector<float> values = makeBlasMatrix(rows, cols, ld, fill, seed);
+    std::vector<float> values =
+        exactFp32 ? MakeExactFp32Matrix(rows, cols, ld, seed, quarters) : makeBlasMatrix(rows, cols, ld, fill, seed);
     EncodeFloatMatrix(raw, values, dtype);
 }
 
@@ -168,6 +190,8 @@ void PrepareCaseData(const GemmGroupedBatchedExParam& p,
     std::vector<std::vector<uint8_t>>& cRawData,
     std::vector<std::vector<float>>& cInitFloat)
 {
+    const bool exactFp32 = p.Atype == ACL_FLOAT && p.Btype == ACL_FLOAT && p.Ctype == ACL_FLOAT &&
+                           p.computeType == ACLBLAS_COMPUTE_32F && p.expectResult == ACLBLAS_STATUS_SUCCESS;
     std::mt19937 rng(p.randomSeed ? p.randomSeed : 42);
     std::uniform_int_distribution<int> fp8Dist(0x38, 0x4F);
     for (int g = 0; g < p.groupCount; ++g) {
@@ -183,11 +207,15 @@ void PrepareCaseData(const GemmGroupedBatchedExParam& p,
         int start = GroupInstanceStart(g, p.groupSizeArray.data());
         for (int inst = 0; inst < p.groupSizeArray[g]; ++inst) {
             int idx = start + inst;
-            PrepareInputRaw(aRawData[idx], p.Atype, rowsA, colsA, p.ldaArray[g],
-                aFillAdj, p.randomSeed + idx, rng, fp8Dist);
-            PrepareInputRaw(bRawData[idx], p.Btype, rowsB, colsB, p.ldbArray[g],
-                bFillAdj, p.randomSeed + idx + 1000, rng, fp8Dist);
-            cInitFloat[idx] = makeBlasMatrix(safeM, safeN, p.ldcArray[g], p.cFill, p.randomSeed + idx + 2000);
+            PrepareInputRaw(
+                aRawData[idx], p.Atype, rowsA, colsA, p.ldaArray[g], aFillAdj, p.randomSeed + idx, rng, fp8Dist,
+                exactFp32);
+            PrepareInputRaw(
+                bRawData[idx], p.Btype, rowsB, colsB, p.ldbArray[g], bFillAdj, p.randomSeed + idx + 1000, rng, fp8Dist,
+                exactFp32, true);
+            cInitFloat[idx] = exactFp32 ?
+                                  MakeExactFp32Matrix(safeM, safeN, p.ldcArray[g], p.randomSeed + idx + 2000) :
+                                  makeBlasMatrix(safeM, safeN, p.ldcArray[g], p.cFill, p.randomSeed + idx + 2000);
             EncodeFloatMatrix(cRawData[idx], cInitFloat[idx], p.Ctype);
         }
     }
@@ -238,6 +266,47 @@ bool VerifyCaseOutput(const GemmGroupedBatchedExParam& p,
 }
 
 } // namespace
+
+TEST_F(GemmGroupedBatchedExArch35Test, Fp32FixturePreservesPrecision)
+{
+    const std::vector<float> values = {1.0001f, -0.33333334f};
+    ASSERT_NE(values[0], HalfToFloat(FloatToHalf(values[0])));
+    for (const auto& token : {"FP32", "ACL_FLOAT"}) {
+        const GemmGroupedBatchedExParam p(csv_map{{"Atype", token}, {"Btype", token}, {"Ctype", token}});
+        ASSERT_EQ(p.Atype, ACL_FLOAT);
+        ASSERT_EQ(p.Btype, ACL_FLOAT);
+        ASSERT_EQ(p.Ctype, ACL_FLOAT);
+        EXPECT_EQ(DtypeElementSize(p.Atype), sizeof(float));
+        EXPECT_EQ(DtypeElementSizeNpu(p.Ctype), sizeof(float));
+        std::vector<uint8_t> raw;
+        EncodeFloatMatrix(raw, values, p.Atype);
+        ASSERT_EQ(raw.size(), values.size() * sizeof(float));
+        EXPECT_EQ(DecodeMatrixToFloat(raw, p.Ctype, values.size()), values);
+        for (size_t i = 0; i < values.size(); ++i) {
+            EXPECT_EQ(DtypeElementToFloat(raw.data(), p.Atype, i), values[i]);
+        }
+        const float one = 1.0f;
+        std::vector<float> golden(values.size(), 0.0f);
+        GemmGroupedBatchedCpuOne(
+            ACLBLAS_OP_N, ACLBLAS_OP_N, 2, 1, 1, one, 0.0f, values.data(), 2, &one, 1, golden.data(), 2, p.Ctype);
+        EXPECT_EQ(golden, values);
+    }
+}
+
+TEST_F(GemmGroupedBatchedExArch35Test, ExactFp32CancellationAnchor)
+{
+    // A numerators: 4096,-4103,4110,-4117,4124 over 4096.
+    // B numerators: 3,1,-1,-3,2 over 4; C = 4112/4096.
+    // Thus dot = 24674/16384 and 1.25*dot + 0.5*C = 156266/65536.
+    const auto a = MakeExactFp32Matrix(1, 5, 3, 0);
+    const auto b = MakeExactFp32Matrix(5, 1, 7, 1000, true);
+    auto c = MakeExactFp32Matrix(1, 1, 2, 2000);
+    ASSERT_NE(a[3], HalfToFloat(FloatToHalf(a[3])));
+    GemmGroupedBatchedCpuOne(
+        ACLBLAS_OP_N, ACLBLAS_OP_N, 1, 1, 5, 1.25f, 0.5f, a.data(), 3, b.data(), 7, c.data(), 2, ACL_FLOAT);
+    EXPECT_EQ(c[0], 156266.0f / 65536.0f);
+    EXPECT_EQ(c[1], -7.0f);
+}
 
 TEST_F(GemmGroupedBatchedExArch35Test, NullHandle)
 {
@@ -632,6 +701,7 @@ TEST_F(GemmGroupedBatchedExArch35Test, UnsupportedDtypeFP32_L1E26)
 {
     ApiValidationCase tc;
     tc.aType = tc.bType = tc.cType = ACL_FLOAT;
+    tc.computeType = ACLBLAS_COMPUTE_16F;
     ExpectApiStatus(handle_, tc, ACLBLAS_STATUS_NOT_SUPPORTED);
 }
 

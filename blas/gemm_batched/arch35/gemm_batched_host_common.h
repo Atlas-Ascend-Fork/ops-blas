@@ -211,11 +211,10 @@ static inline void GemmBatchedApplyColumnMajorSwap(GemmBatchedGemmTilingData& ti
 // ============================================================================
 // Workspace helpers
 // ============================================================================
-static inline aclblasStatus_t GemmBatchedPrepareTempWorkspace(
-    const char* opName, _aclblas_handle* h, int batchCount, int origN, uint32_t tempRowStride,
-    GemmBatchedGemmTilingData& tilingData, uint8_t*& workspace, size_t& alignedPtrArrayBytes)
+static inline aclblasStatus_t GemmBatchedCalcTempWorkspaceSize(
+    const char* opName, int batchCount, int origN, uint32_t tempRowStride, size_t& perBatchTempBytes,
+    size_t& totalTempBytes, size_t& alignedPtrArrayBytes)
 {
-    tilingData.ldc = tempRowStride;
     // The Cube kernel always writes the FP32 accumulator temporary, regardless of
     // the input dtype, so the temporary buffer size uses sizeof(float).
     // The derivation below is overflow-guarded (mirroring the totalTasks check in
@@ -227,12 +226,12 @@ static inline aclblasStatus_t GemmBatchedPrepareTempWorkspace(
         OP_LOGE(opName, "per-batch temp bytes overflow: origN=%d rowStride=%u", origN, tempRowStride);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    const size_t perBatchTempBytes = static_cast<size_t>(rowBytes) * sizeof(float);
+    perBatchTempBytes = static_cast<size_t>(rowBytes) * sizeof(float);
     if (perBatchTempBytes != 0 && static_cast<uint64_t>(batchCount) > UINT64_MAX / perBatchTempBytes) {
         OP_LOGE(opName, "total temp bytes overflow: batchCount=%d perBatch=%zu", batchCount, perBatchTempBytes);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    size_t totalTempBytes = static_cast<size_t>(batchCount) * perBatchTempBytes;
+    totalTempBytes = static_cast<size_t>(batchCount) * perBatchTempBytes;
 
     constexpr size_t TEMP_DATA_ALIGN = 64;
     size_t ptrArrayBytes = static_cast<size_t>(batchCount) * sizeof(void*);
@@ -243,7 +242,22 @@ static inline aclblasStatus_t GemmBatchedPrepareTempWorkspace(
             totalTempBytes);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    size_t totalWorkspaceBytes = alignedPtrArrayBytes + totalTempBytes;
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+static inline aclblasStatus_t GemmBatchedPrepareTempWorkspace(
+    const char* opName, _aclblas_handle* h, int batchCount, int origN, uint32_t tempRowStride,
+    GemmBatchedGemmTilingData& tilingData, uint8_t*& workspace, size_t& alignedPtrArrayBytes)
+{
+    tilingData.ldc = tempRowStride;
+    size_t perBatchTempBytes = 0;
+    size_t totalTempBytes = 0;
+    const auto sizeStatus = GemmBatchedCalcTempWorkspaceSize(
+        opName, batchCount, origN, tempRowStride, perBatchTempBytes, totalTempBytes, alignedPtrArrayBytes);
+    if (sizeStatus != ACLBLAS_STATUS_SUCCESS) {
+        return sizeStatus;
+    }
+    const size_t totalWorkspaceBytes = alignedPtrArrayBytes + totalTempBytes;
 
     aclblasStatus_t wsRet = GemmBatchedEnsureWorkspace(h, totalWorkspaceBytes);
     if (wsRet != ACLBLAS_STATUS_SUCCESS) {
@@ -257,6 +271,7 @@ static inline aclblasStatus_t GemmBatchedPrepareTempWorkspace(
     for (int i = 0; i < batchCount; i++) {
         tempPtrs[i] = tempDataBase + static_cast<uint64_t>(i) * perBatchTempBytes;
     }
+    const size_t ptrArrayBytes = static_cast<size_t>(batchCount) * sizeof(void*);
     aclError aclRet = aclrtMemcpy(workspace, ptrArrayBytes, tempPtrs.data(), ptrArrayBytes, ACL_MEMCPY_HOST_TO_DEVICE);
     if (aclRet != ACL_SUCCESS) {
         OP_LOGE(opName, "Failed to copy temp ptr array, err=%d", aclRet);

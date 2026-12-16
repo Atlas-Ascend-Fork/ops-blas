@@ -70,6 +70,8 @@ inline void ExpandArrayToGroupCount(std::vector<T>& values, int groupCount)
 
 inline aclDataType ParseAclDataTypeForGemm(const std::string& s)
 {
+    if (s == "FP32" || s == "ACL_FLOAT")
+        return ACL_FLOAT;
     if (s == "FP16" || s == "ACL_FLOAT16")
         return ACL_FLOAT16;
     if (s == "BF16" || s == "ACL_BF16")
