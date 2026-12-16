@@ -76,13 +76,18 @@ class MemcheckValidationTest(unittest.TestCase):
             xml = Path(directory) / "result.xml"
             suite = ET.Element("testsuite")
             for index in range(count):
-                test = ET.SubElement(suite, "testcase", name=str(index), result="completed")
+                test = ET.SubElement(
+                    suite, "testcase", name=str(index), status="run", result="completed"
+                )
                 if status:
                     ET.SubElement(test, status)
             ET.ElementTree(suite).write(xml)
+            # check_group 现在消费 run_group 预先算好的 XML 判定结果（66851036），
+            # 测试需按同一契约调用 check_xml，否则把 Path 当布尔值会恒为真。
+            xml_clean = run_memcheck.check_xml(xml, 2, {"*"})
             result = run_memcheck.check_group(
                 "unit", 2, {"cher2_kernel", "cher2_aiv_kernel"}, returncode,
-                self.clean_log() if text is None else text, xml,
+                self.clean_log() if text is None else text, xml_clean,
             )
         return result["passed"]
 
