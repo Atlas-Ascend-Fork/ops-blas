@@ -616,10 +616,11 @@ static aclblasStatus_t AllocAndInitRightCubeWorkspace(
     size_t scratchBytes = 0;
     size_t densePackBytes = 0;
     size_t configBytes = 0;
+    auto cleanup = [&]() { ReleaseRightCubeDeviceBuffers(ctx, aDenseDevice, scratchDevice, configDevice); };
     if (!TryConvertWorkspaceBytes(plan.workspace, &scratchBytes, &densePackBytes, &configBytes)) {
+        cleanup();
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    auto cleanup = [&]() { ReleaseRightCubeDeviceBuffers(ctx, aDenseDevice, scratchDevice, configDevice); };
     const aclblasStatus_t allocRet = AllocRightCubeBuffers(
         scratchBytes, densePackBytes, configBytes, strategy, ctx, aDenseDevice, scratchDevice, configDevice);
     if (allocRet != ACLBLAS_STATUS_SUCCESS) {
@@ -741,9 +742,6 @@ static aclblasStatus_t AllocAndInitLeftCubeWorkspace(
     size_t scratchBytes = 0;
     size_t workspaceBytes = 0;
     size_t configBytes = 0;
-    if (!TryConvertWorkspaceBytes(plan.workspace, &scratchBytes, &workspaceBytes, &configBytes)) {
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
     auto cleanup = [&]() {
         if (*workspaceDevice != nullptr)
             aclrtFree(*workspaceDevice);
@@ -756,6 +754,10 @@ static aclblasStatus_t AllocAndInitLeftCubeWorkspace(
         aclrtFree(ctx.cDevice);
         aclrtFree(ctx.tilingDevice);
     };
+    if (!TryConvertWorkspaceBytes(plan.workspace, &scratchBytes, &workspaceBytes, &configBytes)) {
+        cleanup();
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
     if (aclrtMalloc(reinterpret_cast<void**>(workspaceDevice), workspaceBytes, ACL_MEM_MALLOC_HUGE_FIRST) !=
             ACL_SUCCESS ||
         aclrtMalloc(reinterpret_cast<void**>(scratchDevice), scratchBytes, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS ||
