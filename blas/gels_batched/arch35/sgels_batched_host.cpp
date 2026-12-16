@@ -88,8 +88,14 @@ static SgelsBatchedTilingData BuildTilingData(
     aclblasOperation_t trans, int m, int n, int nrhs, int lda, int ldc, int batchSize, uint32_t coreNum)
 {
     uint32_t batchSizeU32 = static_cast<uint32_t>(batchSize);
-    uint32_t usedCoreNum = std::max(1u, std::min(batchSizeU32, coreNum));
-    uint32_t batchPerCore = (batchSizeU32 + usedCoreNum - 1) / usedCoreNum;
+    // 调用方入口已判零，此守卫使除数对静态检查可证非零（G.EXP.22-CPP）。
+    if (coreNum == 0u) {
+        coreNum = 1u;
+    }
+    // issue #1869: 先按核数求 batchPerCore 再导出 usedCoreNum（对齐 sgetrf_batched），
+    // 保证 batchTail ∈ [1, batchPerCore]；batchSize >= 1 由调用方保证，减一不下溢。
+    uint32_t batchPerCore = (batchSizeU32 - 1) / coreNum + 1;
+    uint32_t usedCoreNum = (batchSizeU32 - 1) / batchPerCore + 1;
     uint32_t batchTail = batchSizeU32 - (usedCoreNum - 1) * batchPerCore;
 
     const bool doTranspose = (trans == ACLBLAS_OP_T);

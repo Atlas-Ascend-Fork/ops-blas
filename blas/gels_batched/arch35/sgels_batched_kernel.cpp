@@ -398,6 +398,11 @@ __global__ __aicore__ void sgels_batched_simt_kernel(
 
     for (uint32_t b = 0; b < numBatch; b++) {
         uint32_t batchId = startBatch + b;
+        // issue #1869: 纵深防御——batchId 越出指针数组时中止本核循环，避免越界
+        // 解引用 aAddrArray/cAddrArray 与越写 devInfoGm（正常 tiling 下不会触发）。
+        if (batchId >= tiling.batchSize) {
+            break;
+        }
         __gm__ float* aGm = reinterpret_cast<__gm__ float*>(aAddrArray[batchId]);
         __gm__ float* cGm = reinterpret_cast<__gm__ float*>(cAddrArray[batchId]);
         __gm__ float* tauGm = workspaceGm + static_cast<uint64_t>(batchId) * tiling.minMN;
