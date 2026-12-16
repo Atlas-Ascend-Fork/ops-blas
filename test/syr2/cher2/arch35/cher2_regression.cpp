@@ -187,7 +187,8 @@ void RunProfile(
     const Cher2NpuWrapper& dy, const Cher2NpuWrapper& da)
 {
     ASSERT_TRUE(p.caseName.rfind("TC_PF_", 0) == 0);
-    const bool opMode = std::string(std::getenv("CHER2_PROFILE")) == "op";
+    const char* profileMode = std::getenv("CHER2_PROFILE");
+    const bool opMode = profileMode != nullptr && std::string(profileMode) == "op";
     // msprof op performs its own five warmups for each collected launch.
     const int WARMUP = opMode ? 0 : 5;
     const char* sampleOverride = std::getenv("CHER2_PROFILE_SAMPLES");
