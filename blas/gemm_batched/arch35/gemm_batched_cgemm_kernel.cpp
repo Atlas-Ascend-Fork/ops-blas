@@ -303,8 +303,8 @@ private:
         AscendC::Interleave(output, output[currentComplex], imag_, real_, currentComplex);
         AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(vToMte3_[bank]);
         AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(vToMte3_[bank]);
-        const uint32_t columnFloats = 2 * tiling_.m;
-        const uint64_t evenColumn = static_cast<uint64_t>(2 * col) * columnFloats;
+        const uint64_t columnFloats = 2ULL * static_cast<uint64_t>(tiling_.m);
+        const uint64_t evenColumn = 2ULL * static_cast<uint64_t>(col) * columnFloats;
         AscendC::DataCopyExtParams copyColumns{
             static_cast<uint16_t>(currentColumns), static_cast<uint32_t>(columnFloats * sizeof(float)), 0,
             static_cast<int64_t>(columnFloats * sizeof(float)), 0};
