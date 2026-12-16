@@ -1,9 +1,6 @@
 # aclblasCscal (950) 验收修订
 
-任务：`005181d868734baebffacbe679e5a6ba`。代码分支：
-https://gitcode.com/zee_920/ops-blas/tree/delivery/cscal950-acceptance
-
-设计 PR：https://gitcode.com/cann/cann-ops-competitions/pull/1432
+任务：`005181d868734baebffacbe679e5a6ba`。设计 PR：https://gitcode.com/cann/cann-ops-competitions/pull/1432
 
 ## 退回意见与修复
 

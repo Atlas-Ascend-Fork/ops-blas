@@ -165,7 +165,7 @@ Use the actual generated profiler table and documented kernel identity to select
 `chbmv_param.h` 统一解析参数，`chbmv_reference.h` 提供 FP64 golden 和分量判据，
 `chbmv_test_data.h` 提供专项数据生成及存储检查，均位于接口目录。
 数据生成、CSV 读取及分量判据参考 PR !800：
-https://gitcode.com/qunzhongjia/ops-blas/commit/4265ffb4c099de2e74cab9464eb25d418abeeda2，
+https://atomgit.com/cann/ops-blas/merge_requests/800，
 保留原版权及 CANN Open Software License Agreement 2.0。
 
 ```bash
