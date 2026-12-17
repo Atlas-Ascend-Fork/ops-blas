@@ -90,6 +90,10 @@ static bool LoadCtrsmCaseBuffers(
     const CfgCase& c, size_t sA, size_t sB, std::vector<std::complex<float>*>& hA,
     std::vector<std::complex<float>*>& hB, std::vector<void*>& dA, std::vector<void*>& dB)
 {
+    // B 输入文件为 gen_data 生成的 m*n 紧致矩阵数据；足迹 sB 在 m<n（默认步长）或
+    // ldb>n 时大于文件长度（步长间隙不属于矩阵数据），不能以足迹做长度校验：
+    // 按紧致长度读取，整块预清零保证间隙确定性，避免合法配置用例被误判为加载失败
+    const size_t denseB = (size_t)c.m * c.n * 2 * sizeof(float);
     for (int b = 0; b < c.batch; b++) {
         // issue #479: 分配失败时不能继续对空指针拷贝，需报错并返回失败
         if (aclrtMallocHost((void**)&hA[b], sA) != ACL_SUCCESS ||
@@ -100,13 +104,20 @@ static bool LoadCtrsmCaseBuffers(
             return false;
         }
         std::string fnA = c.tag + "/input_a_" + std::to_string(b) + ".bin";
-        ReadFile(fnA, sA, hA[b], sA);
+        if (!ReadFile(fnA, sA, hA[b], sA)) {
+            printf("[ERROR] ReadFile failed: %s at %s:%d\n", fnA.c_str(), __FILE__, __LINE__);
+            return false;
+        }
         if (aclrtMemcpy(dA[b], sA, hA[b], sA, ACL_MEMCPY_HOST_TO_DEVICE) != ACL_SUCCESS) {
             printf("[ERROR] aclrtMemcpy failed at %s:%d\n", __FILE__, __LINE__);
             return false;
         }
         std::string fnB = c.tag + "/input_b_" + std::to_string(b) + ".bin";
-        ReadFile(fnB, sB, hB[b], sB);
+        std::fill(hB[b], hB[b] + sB / sizeof(std::complex<float>), std::complex<float>(0.0f, 0.0f));
+        if (!ReadFile(fnB, denseB, hB[b], sB)) {
+            printf("[ERROR] ReadFile failed: %s at %s:%d\n", fnB.c_str(), __FILE__, __LINE__);
+            return false;
+        }
         if (aclrtMemcpy(dB[b], sB, hB[b], sB, ACL_MEMCPY_HOST_TO_DEVICE) != ACL_SUCCESS) {
             printf("[ERROR] aclrtMemcpy failed at %s:%d\n", __FILE__, __LINE__);
             return false;
