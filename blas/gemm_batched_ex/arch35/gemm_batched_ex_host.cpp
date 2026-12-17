@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <vector>
 #include "acl/acl.h"
 #include "log/log.h"
@@ -285,8 +286,8 @@ static void CalcBatchedMultiCorePartition(
     GemmBatchedExTilingData& tiling, const GemmBatchedProblem& prob, uint32_t cubeCoreNum)
 {
     int32_t maxCores = static_cast<int32_t>(cubeCoreNum);
-    int32_t mTiles = (prob.m + tiling.baseM - 1) / tiling.baseM;
-    int32_t nTiles = (prob.n + tiling.baseN - 1) / tiling.baseN;
+    int32_t mTiles = static_cast<int32_t>((static_cast<int64_t>(prob.m) + tiling.baseM - 1) / tiling.baseM);
+    int32_t nTiles = static_cast<int32_t>((static_cast<int64_t>(prob.n) + tiling.baseN - 1) / tiling.baseN);
     int32_t bestMBlocks = 1;
     int32_t bestNBlocks = 1;
     int32_t bestUtilization = 0;
@@ -308,38 +309,45 @@ static void CalcBatchedMultiCorePartition(
     }
     tiling.mBlocks = bestMBlocks;
     tiling.nBlocks = bestNBlocks;
-    int64_t totalTasks64 = static_cast<int64_t>(prob.batchCount) * bestMBlocks * bestNBlocks;
-    tiling.usedCoreNum = static_cast<int32_t>(std::min(static_cast<int64_t>(cubeCoreNum), totalTasks64));
-    tiling.totalTasks = static_cast<int32_t>(totalTasks64);
 }
 
-static void CalcBatchedPerCoreWorkload(GemmBatchedExTilingData& tiling, const GemmBatchedProblem& prob)
+static aclblasStatus_t CalcBatchedPerCoreWorkload(
+    GemmBatchedExTilingData& tiling, const GemmBatchedProblem& prob, uint32_t cubeCoreNum)
 {
-    tiling.singleCoreM = (prob.m + tiling.mBlocks - 1) / tiling.mBlocks;
-    tiling.singleCoreM = ((tiling.singleCoreM + tiling.baseM - 1) / tiling.baseM) * tiling.baseM;
-    if (tiling.singleCoreM > prob.m) {
-        tiling.singleCoreM = prob.m;
+    int64_t singleCoreM = (static_cast<int64_t>(prob.m) + tiling.mBlocks - 1) / tiling.mBlocks;
+    singleCoreM = ((singleCoreM + tiling.baseM - 1) / tiling.baseM) * tiling.baseM;
+    tiling.singleCoreM = static_cast<int32_t>(std::min(singleCoreM, static_cast<int64_t>(prob.m)));
+    int64_t singleCoreN = (static_cast<int64_t>(prob.n) + tiling.nBlocks - 1) / tiling.nBlocks;
+    singleCoreN = ((singleCoreN + tiling.baseN - 1) / tiling.baseN) * tiling.baseN;
+    tiling.singleCoreN = static_cast<int32_t>(std::min(singleCoreN, static_cast<int64_t>(prob.n)));
+
+    tiling.mBlocks = static_cast<int32_t>((static_cast<int64_t>(prob.m) + tiling.singleCoreM - 1) / tiling.singleCoreM);
+    tiling.nBlocks = static_cast<int32_t>((static_cast<int64_t>(prob.n) + tiling.singleCoreN - 1) / tiling.singleCoreN);
+    const int64_t totalTasks64 = static_cast<int64_t>(prob.batchCount) * tiling.mBlocks * tiling.nBlocks;
+    if (totalTasks64 > std::numeric_limits<int32_t>::max()) {
+        OP_LOGE(
+            "aclblasGemmBatchedEx", "total task count is too large: batch=%d, mBlocks=%d, nBlocks=%d",
+            prob.batchCount, tiling.mBlocks, tiling.nBlocks);
+        return ACLBLAS_STATUS_INVALID_VALUE;
     }
-    tiling.singleCoreN = (prob.n + tiling.nBlocks - 1) / tiling.nBlocks;
-    tiling.singleCoreN = ((tiling.singleCoreN + tiling.baseN - 1) / tiling.baseN) * tiling.baseN;
-    if (tiling.singleCoreN > prob.n) {
-        tiling.singleCoreN = prob.n;
-    }
+    tiling.totalTasks = static_cast<int32_t>(totalTasks64);
+    tiling.usedCoreNum = static_cast<int32_t>(std::min(static_cast<int64_t>(cubeCoreNum), totalTasks64));
     OP_LOGD(
         "aclblasGemmBatchedEx",
         "tiling: M=%d, N=%d, K=%d, batch=%d, baseM=%d, baseN=%d, baseK=%d, "
         "singleCoreM=%d, singleCoreN=%d, mBlocks=%d, nBlocks=%d, totalTasks=%d, usedCores=%d",
         prob.m, prob.n, tiling.k, tiling.batchCount, tiling.baseM, tiling.baseN, tiling.baseK, tiling.singleCoreM,
         tiling.singleCoreN, tiling.mBlocks, tiling.nBlocks, tiling.totalTasks, tiling.usedCoreNum);
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
-static GemmBatchedExTilingData CalcBatchedBlockMmadTiling(const GemmBatchedProblem& prob, uint32_t cubeCoreNum)
+static aclblasStatus_t CalcBatchedBlockMmadTiling(
+    const GemmBatchedProblem& prob, uint32_t cubeCoreNum, GemmBatchedExTilingData& tiling)
 {
-    GemmBatchedExTilingData tiling{};
+    tiling = {};
     InitBatchedTilingParams(tiling, prob);
     CalcBatchedMultiCorePartition(tiling, prob, cubeCoreNum);
-    CalcBatchedPerCoreWorkload(tiling, prob);
-    return tiling;
+    return CalcBatchedPerCoreWorkload(tiling, prob, cubeCoreNum);
 }
 
 // ── Tiling and execution helpers ──
@@ -348,7 +356,10 @@ static aclblasStatus_t PrepareTilingData(
     const GemmBatchedProblem& prob, uint32_t cubeCoreNum, GemmBatchedExTilingData& tilingData, bool& needPostProcess,
     GemmBatchedDTypeCase& dtypeCase, bool& useFP32Output)
 {
-    tilingData = CalcBatchedBlockMmadTiling(prob, cubeCoreNum);
+    const aclblasStatus_t tilingStatus = CalcBatchedBlockMmadTiling(prob, cubeCoreNum, tilingData);
+    if (tilingStatus != ACLBLAS_STATUS_SUCCESS) {
+        return tilingStatus;
+    }
     if (tilingData.usedCoreNum == 0) {
         OP_LOGE("aclblasGemmBatchedEx", "Invalid tiling data, usedCoreNum=0");
         return ACLBLAS_STATUS_EXECUTION_FAILED;
