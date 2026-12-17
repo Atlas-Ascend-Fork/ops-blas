@@ -46,7 +46,7 @@ aclblasStatus_t aclblasSspr2(aclblasHandle_t handle,
 | handle | 输入 | aclblasHandle_t | ops-blas 库上下文句柄，携带 stream，Host 内存 |
 | uplo | 输入 | aclblasFillMode_t | 指定更新的三角区域：ACLBLAS_UPPER(121) 或 ACLBLAS_LOWER(122)，Host 内存 |
 | n | 输入 | int | 矩阵阶数，n >= 0，Host 内存 |
-| alpha | 输入 | const float\*（FP32） | 标量乘数指针，Host 内存 |
+| alpha | 输入 | const float\*（FP32） | 标量乘数指针，Host 内存；Ascend 950（arch35）仅支持 Host 指针，传入 Device 指针返回 ACLBLAS_STATUS_INVALID_VALUE |
 | x | 输入 | const float\*（FP32） | 当 `n > 0` 且 `*alpha != 0` 时，长度至少 1 + (n-1)\*\|incx\|，Device 内存；当 `*alpha == 0` 时不读取 x，可为 `nullptr` |
 | incx | 输入 | int | x 的元素间步长，incx != 0 且 incx != INT_MIN，Host 内存 |
 | y | 输入 | const float\*（FP32） | 当 `n > 0` 且 `*alpha != 0` 时，长度至少 1 + (n-1)\*\|incy\|，Device 内存；当 `*alpha == 0` 时不读取 y，可为 `nullptr` |

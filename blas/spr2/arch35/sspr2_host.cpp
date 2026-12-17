@@ -81,6 +81,16 @@ aclblasStatus_t aclblasSspr2(
         return st;
     }
 
+    // issue #1877: arch35 alpha 仅支持 Host 指针（见 blas/spr2/README.md）。Device 指针
+    // 不能在 Host 直接解引用，先经指针位置校验，Device 指针返回明确错误码。
+    bool alphaIsDevice = false;
+    aclblasStatus_t alphaLocSt = CheckPtrLocation(alpha, &alphaIsDevice);
+    if (alphaLocSt != ACLBLAS_STATUS_SUCCESS) {
+        return alphaLocSt;
+    }
+    CHECK_RET(!alphaIsDevice, OP_LOGE("aclblasSspr2", "arch35 alpha supports host pointer only");
+              return ACLBLAS_STATUS_INVALID_VALUE);
+
     float alphaVal = *alpha;
     if (alphaVal == 0.0f) {
         return ACLBLAS_STATUS_SUCCESS;

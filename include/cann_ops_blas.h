@@ -530,6 +530,13 @@ aclblasStatus_t aclblasCher2(
     aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const aclblasComplex* alpha, const aclblasComplex* x,
     int incx, const aclblasComplex* y, int incy, aclblasComplex* A, int lda);
 
+/**
+ * Ssyr2 scalar pointer semantics differ by architecture: arch22 (Atlas A2/A3)
+ * accepts Host or Device alpha, and Device alpha is read through the handle
+ * stream with a synchronize before return; arch35 (Ascend 950PR/950DT) accepts
+ * Host alpha only, and a Device alpha pointer is rejected with
+ * ACLBLAS_STATUS_INVALID_VALUE before any dereference.
+ */
 aclblasStatus_t aclblasSsyr2(
     aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const float* alpha, const float* x, int incx, const float* y,
     int incy, float* A, int lda);
@@ -541,6 +548,12 @@ aclblasStatus_t aclblasCsyr2(
 aclblasStatus_t aclblasSspr(
     aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const float* alpha, const float* x, int incx, float* ap);
 
+/**
+ * Sspr2 alpha is a Host-memory pointer on both architectures; it is
+ * dereferenced directly on the host side. On arch35 (Ascend 950PR/950DT) a
+ * Device alpha pointer is rejected with ACLBLAS_STATUS_INVALID_VALUE by the
+ * pointer-location check before any dereference.
+ */
 aclblasStatus_t aclblasSspr2(
     aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const float* alpha, const float* x, int incx, const float* y,
     int incy, float* ap);

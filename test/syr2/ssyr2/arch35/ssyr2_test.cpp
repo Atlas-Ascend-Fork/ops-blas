@@ -11,6 +11,7 @@
 #include <cmath>
 #include <vector>
 
+#include "Ssyr2Arch35Test.h"
 #include "verify.h"
 #include "blas_test.h"
 #include "csv_loader.h"
@@ -18,14 +19,34 @@
 #include "ssyr2_golden.h"
 #include "ssyr2_npu_wrapper.h"
 
-class Ssyr2Arch35Test : public BlasTest<Ssyr2Param> {};
-
 TEST_F(Ssyr2Arch35Test, NullHandle)
 {
     float alpha = 1.0f;
     float dummy = 0.0f;
     aclblasStatus_t ret = aclblasSsyr2(nullptr, ACLBLAS_UPPER, 4, &alpha, &dummy, 1, &dummy, 1, &dummy, 4);
     EXPECT_NE(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_SUCCESS));
+}
+
+// issue #1877: arch35 alpha 仅支持 Host 指针（见 blas/syr2/README.md）。Device 指针
+// 需在解引用前被指针位置校验拒绝并返回明确错误码，而非在 Host 解引设备地址。
+TEST_F(Ssyr2Arch35Test, DeviceAlphaRejected)
+{
+    constexpr int n = 8;
+    constexpr int lda = 8;
+
+    std::vector<float> xHost = makeBlasStrided(n, 1, "RANDOM_NORM_5_5", 42);
+    std::vector<float> aHost = makeBlasArray(static_cast<int64_t>(lda) * n, "RANDOM_NORM_5_5", 43);
+
+    float alphaHost = 2.5f;
+    void* dAlpha = nullptr;
+    ASSERT_EQ(aclrtMalloc(&dAlpha, sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMemcpy(dAlpha, sizeof(float), &alphaHost, sizeof(float), ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+
+    aclblasStatus_t ret = aclblasSsyr2(
+        Ssyr2Arch35Test::handle_, ACLBLAS_UPPER, n, static_cast<const float*>(dAlpha), xHost.data(), 1, xHost.data(), 1,
+        aHost.data(), lda);
+    aclrtFree(dAlpha);
+    EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -40,10 +61,8 @@ TEST_P(Ssyr2Arch35Test, CsvDriven)
 
     std::vector<float> xHost = makeBlasStrided(p.n, p.incx, p.x, p.randomSeed);
     std::vector<float> yHost = makeBlasStrided(p.n, p.incy, p.y, p.randomSeed + 1);
-    std::vector<float> aHost =
-        makeBlasArray(static_cast<int64_t>(aSize), p.a, p.randomSeed);
-    std::vector<float> aOrig =
-        makeBlasArray(static_cast<int64_t>(aSize), p.a, p.randomSeed);
+    std::vector<float> aHost = makeBlasArray(static_cast<int64_t>(aSize), p.a, p.randomSeed);
+    std::vector<float> aOrig = makeBlasArray(static_cast<int64_t>(aSize), p.a, p.randomSeed);
 
     const float* xPtr = xHost.empty() ? nullptr : xHost.data();
     const float* yPtr = yHost.empty() ? nullptr : yHost.data();

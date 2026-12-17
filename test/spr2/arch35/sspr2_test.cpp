@@ -13,6 +13,7 @@
 #include <fstream>
 #include <vector>
 
+#include "Sspr2Arch35Test.h"
 #include "verify.h"
 #include "blas_test.h"
 #include "csv_loader.h"
@@ -20,13 +21,33 @@
 #include "sspr2_golden.h"
 #include "sspr2_npu_wrapper.h"
 
-class Sspr2Arch35Test : public BlasTest<Sspr2Param> { };
-
 TEST(NullHandleTest, NullHandle)
 {
     float alphaVal = 1.0f;
     aclblasStatus_t ret = aclblasSspr2(nullptr, ACLBLAS_UPPER, 4, &alphaVal, nullptr, 1, nullptr, 1, nullptr);
     EXPECT_EQ(ret, ACLBLAS_STATUS_HANDLE_IS_NULLPTR);
+}
+
+// issue #1877: arch35 alpha 仅支持 Host 指针（见 blas/spr2/README.md）。Device 指针
+// 需在解引用前被指针位置校验拒绝并返回明确错误码，而非在 Host 解引设备地址。
+TEST_F(Sspr2Arch35Test, DeviceAlphaRejected)
+{
+    constexpr int n = 8;
+
+    std::vector<float> xHost = makeBlasStrided(n, 1, "RANDOM_NORM_5_5", 42);
+    std::vector<float> yHost = makeBlasStrided(n, 1, "RANDOM_NORM_5_5", 44);
+    std::vector<float> apHost = makeBlasTriangular(n, true, "RANDOM_NORM_5_5", 43);
+
+    float alphaHost = 2.5f;
+    void* dAlpha = nullptr;
+    ASSERT_EQ(aclrtMalloc(&dAlpha, sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMemcpy(dAlpha, sizeof(float), &alphaHost, sizeof(float), ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+
+    aclblasStatus_t ret = aclblasSspr2(
+        Sspr2Arch35Test::handle_, ACLBLAS_UPPER, n, static_cast<const float*>(dAlpha), xHost.data(), 1, yHost.data(), 1,
+        apHost.data());
+    aclrtFree(dAlpha);
+    EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
 }
 
 static std::vector<Sspr2Param> GetAllSspr2Cases()
@@ -36,7 +57,8 @@ static std::vector<Sspr2Param> GetAllSspr2Cases()
     {
         std::string p(__FILE__);
         size_t s = p.rfind('/');
-        if (s != std::string::npos) dir = p.substr(0, s + 1);
+        if (s != std::string::npos)
+            dir = p.substr(0, s + 1);
     }
     std::string pfPath = dir + "sspr2_profiling.csv";
     if (std::ifstream(pfPath).good()) {
@@ -47,9 +69,7 @@ static std::vector<Sspr2Param> GetAllSspr2Cases()
 }
 
 INSTANTIATE_TEST_SUITE_P(
-    Sspr2, Sspr2Arch35Test,
-    ::testing::ValuesIn(GetAllSspr2Cases()),
-    PrintCaseInfoString<Sspr2Param>);
+    Sspr2, Sspr2Arch35Test, ::testing::ValuesIn(GetAllSspr2Cases()), PrintCaseInfoString<Sspr2Param>);
 
 TEST_P(Sspr2Arch35Test, CsvDriven)
 {
@@ -79,16 +99,17 @@ TEST_P(Sspr2Arch35Test, CsvDriven)
     float* apPtr = apHost.empty() ? nullptr : apHost.data();
     const float* alphaPtr = p.alphaNull ? nullptr : &p.alpha;
 
-    aclblasStatus_t ret = aclblasSspr2_npu(
-        Sspr2Arch35Test::handle_, p.uplo, p.n, alphaPtr, xPtr, p.incx, yPtr, p.incy, apPtr);
+    aclblasStatus_t ret =
+        aclblasSspr2_npu(Sspr2Arch35Test::handle_, p.uplo, p.n, alphaPtr, xPtr, p.incx, yPtr, p.incy, apPtr);
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(p.expectResult));
-    if (p.expectResult != ACLBLAS_STATUS_SUCCESS) return;
-    if (p.n == 0) return;
+    if (p.expectResult != ACLBLAS_STATUS_SUCCESS)
+        return;
+    if (p.n == 0)
+        return;
 
     std::vector<float> golden = apOrig;
     aclblasSspr2_cpu(
-        Sspr2Arch35Test::handle_, p.uplo, p.n, &p.alpha,
-        xHost.data(), p.incx, yHost.data(), p.incy, golden.data());
+        Sspr2Arch35Test::handle_, p.uplo, p.n, &p.alpha, xHost.data(), p.incx, yHost.data(), p.incy, golden.data());
 
     VerifyConfig cfg;
     if (p.alpha == 0.0f && !p.alphaNull) {
