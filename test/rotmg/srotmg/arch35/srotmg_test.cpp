@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <cmath>
 #include <array>
 #include <cstdlib>
 #include <limits>
@@ -56,9 +57,58 @@ TEST_F(SrotmgArch35Test, NonFiniteD1)
         aclblasSrotmg_npu(SrotmgArch35Test::handle_, &d1Dev, &d2Dev, &x1Dev, &y1Dev, paramDev), ACLBLAS_STATUS_SUCCESS);
 }
 
+TEST_F(SrotmgArch35Test, PreserveExplicitMatrixAcrossRescales)
+{
+    constexpr float x = 2.0f;
+    constexpr float y = 1.0f;
+    for (bool device : {false, true}) {
+        for (float weight : {0x1p28f, 0x1p-29f, 0x1p52f}) {
+            SCOPED_TRACE(::testing::Message() << "device=" << device << " weight=" << weight);
+            float d1 = weight;
+            float d2 = weight;
+            float x1 = x;
+            float param[5] = {};
+            const auto status = device ? aclblasSrotmg_npu(handle_, &d1, &d2, &x1, &y, param) :
+                                         aclblasSrotmg(handle_, &d1, &d2, &x1, &y, param);
+            ASSERT_EQ(status, ACLBLAS_STATUS_SUCCESS);
+            ASSERT_EQ(param[0], -1.0f);
+            // With all four entries explicit, H must still map (x,y) to (x1,0).
+            EXPECT_FLOAT_EQ(param[1] * x + param[3] * y, x1);
+            EXPECT_FLOAT_EQ(param[2] * x + param[4] * y, 0.0f);
+            EXPECT_FLOAT_EQ(d1 * param[1] * param[1] + d2 * param[2] * param[2], weight);
+            EXPECT_FLOAT_EQ(d1 * param[3] * param[3] + d2 * param[4] * param[4], weight);
+        }
+    }
+}
+
 INSTANTIATE_TEST_SUITE_P(
     Srotmg, SrotmgArch35Test, ::testing::ValuesIn(GetCasesFromCsv<SrotmgParam>(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<SrotmgParam>);
+
+// With equal positive weights and equal nonzero coordinates, H starts
+// as [[1,1],[-1,1]] and both weights halve. Derive the entire scaled H
+// independently since some CBLAS versions reset the off-diagonals.
+static void SymmetricReference(const SrotmgParam& input, float* param)
+{
+    if (param[0] != -1.0f || input.d1 <= 0.0f || input.d1 != input.d2 || input.x1 == 0.0f || input.x1 != input.y1) {
+        return;
+    }
+    double weight = 0.5 * input.d1;
+    float scale = 1.0f;
+    constexpr float GAM = 4096.0f;
+    while (weight > 0 && weight <= 5.96046e-8f) {
+        weight *= GAM * GAM;
+        scale /= GAM;
+    }
+    while (std::isfinite(weight) && weight >= 1.67772e7f) {
+        weight /= GAM * GAM;
+        scale *= GAM;
+    }
+    param[1] = scale;
+    param[2] = -scale;
+    param[3] = scale;
+    param[4] = scale;
+}
 
 // CSV-driven: all-device path (via NPU wrapper)
 TEST_P(SrotmgArch35Test, CsvDrivenDevice)
@@ -75,6 +125,7 @@ TEST_P(SrotmgArch35Test, CsvDrivenDevice)
     EXPECT_EQ(
         aclblasSrotmg_cpu(handle_, &d1Golden, &d2Golden, &x1Golden, &y1Golden, paramGolden), ACLBLAS_STATUS_SUCCESS);
 
+    SymmetricReference(p, paramGolden);
     aclblasStatus_t ret = aclblasSrotmg_npu(handle_, &d1Npu, &d2Npu, &x1Npu, &y1Val, paramNpu);
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(p.expectResult));
     if (p.expectResult != ACLBLAS_STATUS_SUCCESS)
@@ -115,6 +166,7 @@ TEST_P(SrotmgArch35Test, CsvDrivenHost)
     float paramG[5] = {};
     EXPECT_EQ(aclblasSrotmg_cpu(handle_, &d1G, &d2G, &x1G, &y1G, paramG), ACLBLAS_STATUS_SUCCESS);
 
+    SymmetricReference(p, paramG);
     aclblasStatus_t ret = aclblasSrotmg(handle_, d1, d2, x1, y1, param);
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(p.expectResult));
 

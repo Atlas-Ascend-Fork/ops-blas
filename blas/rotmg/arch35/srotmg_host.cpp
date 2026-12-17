@@ -59,14 +59,17 @@ static aclblasStatus_t SrotmgCheckPtrLocation(const void* ptr, bool* isDevice)
 //
 // Reference: http://www.netlib.org/blas/srotmg.f
 // ==========================================================================
-// netlib: flip the stored flag to -1 and reset the implied h slots to +-1
-// before each rescale round, exactly as the FORTRAN does inside its loops.
-// Shared by the SD1/SD2 rescale loops below (same helper as the arch22
-// implementation, srotmg_compute.h).
-static void SrotmgFlipFlagAndResetH(float& sh11, float& sh12, float& sh21, float& sh22, float& sflag)
+// Issue #1845: arch22 still resets explicit entries on repeated rescales.
+// Expand the implied entries only on the first rescale of either row.
+static void SrotmgExpandImplicitEntries(float& sh11, float& sh12, float& sh21, float& sh22, float& sflag)
 {
     constexpr float ZERO = 0.0f;
     constexpr float ONE = 1.0f;
+    // After the first rescale all four entries are explicit. Further
+    // iterations must scale the current matrix without resetting either row.
+    if (sflag == -ONE) {
+        return;
+    }
     if (sflag == ZERO) {
         sh11 = ONE;
         sh22 = ONE;
@@ -171,7 +174,7 @@ static void SrotmgCpuCompute(float* d1, float* d2, float* x1, float y1, float* p
                     // issue #871: d1 为 ±Inf 等非有限值时 rescale 不收敛，超上限退出（对齐 arch22）
                     break;
                 }
-                SrotmgFlipFlagAndResetH(sh11, sh12, sh21, sh22, sflag);
+                SrotmgExpandImplicitEntries(sh11, sh12, sh21, sh22, sflag);
                 if (sd1 <= RGAMSQ) {
                     sd1 = sd1 * GAM * GAM;
                     sx1 = sx1 / GAM;
@@ -193,7 +196,7 @@ static void SrotmgCpuCompute(float* d1, float* d2, float* x1, float y1, float* p
                     // issue #871: d2 为 ±Inf 等非有限值时 rescale 不收敛，超上限退出（对齐 arch22）
                     break;
                 }
-                SrotmgFlipFlagAndResetH(sh11, sh12, sh21, sh22, sflag);
+                SrotmgExpandImplicitEntries(sh11, sh12, sh21, sh22, sflag);
                 if (std::abs(sd2) <= RGAMSQ) {
                     sd2 = sd2 * GAM * GAM;
                     sh21 = sh21 / GAM;
@@ -258,15 +261,14 @@ static aclblasStatus_t ValidateSrotmgParams(
 // ==========================================================================
 // Keep the kernel launch and its status check in a separate helper so that
 // aclblasSrotmg stays within the codecheck function-size limit.
-static aclblasStatus_t LaunchSrotmgKernel(aclblasHandle_t handle, float* d1, float* d2, float* x1,
-                                          const float* y1, float* param)
+static aclblasStatus_t LaunchSrotmgKernel(
+    aclblasHandle_t handle, float* d1, float* d2, float* x1, const float* y1, float* param)
 {
     auto* h = handle;
     SrotmgTilingData tiling{};
     const aclError launchRet = srotmg_kernel_do(
         reinterpret_cast<uint8_t*>(d1), reinterpret_cast<uint8_t*>(d2), reinterpret_cast<uint8_t*>(x1),
-        reinterpret_cast<uint8_t*>(const_cast<float*>(y1)), reinterpret_cast<uint8_t*>(param), tiling, 1,
-        h->stream);
+        reinterpret_cast<uint8_t*>(const_cast<float*>(y1)), reinterpret_cast<uint8_t*>(param), tiling, 1, h->stream);
     if (launchRet != ACL_SUCCESS) {
         OP_LOGE("aclblasSrotmg", "kernel launch failed, ACL error %d.", static_cast<int>(launchRet));
         return ACLBLAS_STATUS_EXECUTION_FAILED;

@@ -25,17 +25,17 @@
 using namespace AscendC;
 
 // ==========================================================================
-// Helper: netlib flag flip / implied-h reset shared by the SD1/SD2 rescale
-// loops below. Kernel-side copy of the arch35 host helper, following the
-// arch22 convention (srotmg_compute.h vs the SrotmgKernel member copy): the
-// device unit keeps its own copy of the algorithm, with the arch22 kernel's
-// dflag/dh11.. parameter naming, so the host and device copies stay
-// textually distinct and in sync via the dual-path CSV tests.
-// ==========================================================================
-static __aicore__ inline void SrotmgFlipFlagAndResetH(float& dh11, float& dh12, float& dh21, float& dh22, float& dflag)
+// Expand the implied entries only on the first rescale of either row.
+static __aicore__ inline void SrotmgExpandImplicitEntries(
+    float& dh11, float& dh12, float& dh21, float& dh22, float& dflag)
 {
     constexpr float ZERO = 0.0f;
     constexpr float ONE = 1.0f;
+    // After the first rescale all four entries are explicit. Further
+    // iterations must scale the current matrix without resetting either row.
+    if (dflag == -ONE) {
+        return;
+    }
     if (dflag == ZERO) {
         dh11 = ONE;
         dh22 = ONE;
@@ -157,7 +157,7 @@ __global__ __aicore__ void srotmg_kernel(
                     // issue #871: 非有限值不收敛，超上限退出（对齐 arch22 kernel）
                     break;
                 }
-                SrotmgFlipFlagAndResetH(sh11, sh12, sh21, sh22, sflag);
+                SrotmgExpandImplicitEntries(sh11, sh12, sh21, sh22, sflag);
                 if (sd1 <= RGAMSQ) {
                     sd1 = sd1 * GAM * GAM;
                     sx1 = sx1 / GAM;
@@ -181,7 +181,7 @@ __global__ __aicore__ void srotmg_kernel(
                     // issue #871: 非有限值不收敛，超上限退出（对齐 arch22 kernel）
                     break;
                 }
-                SrotmgFlipFlagAndResetH(sh11, sh12, sh21, sh22, sflag);
+                SrotmgExpandImplicitEntries(sh11, sh12, sh21, sh22, sflag);
                 if (absSd2 <= RGAMSQ) {
                     sd2 = sd2 * GAM * GAM;
                     sh21 = sh21 / GAM;
