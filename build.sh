@@ -129,6 +129,10 @@ for arg in "$@"; do
 done
 
 if [ "${OPS_EXPLICIT}" == "TRUE" ]; then
+    if [[ "${BUILD_OPS}" == *$'\n'* || "${BUILD_OPS}" == *$'\r'* ]]; then
+        print_error "--ops expects a single comma-separated line"
+        exit 1
+    fi
     IFS=',' read -ra _raw_ops <<< "${BUILD_OPS}"
     _filtered_ops=""
     for _op in "${_raw_ops[@]}"; do

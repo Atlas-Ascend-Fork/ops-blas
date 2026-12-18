@@ -102,6 +102,27 @@ class BuildCmakeOptionsTests(unittest.TestCase):
             ("source tree", "CANN toolkit"), "lib64/cmake/ASC", chemv_config=True,
         )
 
+    def test_multiline_ops_preserve_existing_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copyfile(BUILD_SCRIPT, root / "build.sh")
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\nproject(check NONE)\n", encoding="utf-8"
+            )
+            marker = root / "build/marker"
+            marker.parent.mkdir()
+            marker.touch()
+            for separator in ("\n", ",\n", "\r\n"):
+                with self.subTest(separator=separator):
+                    result = subprocess.run(
+                        ["/bin/bash", "build.sh", "--soc=ascend950", f"--ops=scopy{separator}caxpy"],
+                        cwd=root, env=dict(os.environ, ASCEND_HOME_PATH=temporary),
+                        text=True, capture_output=True, timeout=30, check=False,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("--ops", result.stdout + result.stderr)
+                    self.assertTrue(marker.exists())
+
     def test_packaging_and_multiple_operators(self):
         self.check_configuration(
             ("source tree", "CANN toolkit"), "lib64/cmake/ASC",
