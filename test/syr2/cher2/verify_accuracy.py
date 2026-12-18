@@ -20,6 +20,10 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 HERE = Path(__file__).resolve().parent
+# Component statistics emitted by cher2_golden.h.
+REQUIRED_METRICS = frozenset({
+    "finite", "matched", "ratio", "max_abs", "cap", "nonfinite", "special_matched", "mere", "mare",
+})
 
 
 def read_cases(cases_csv=HERE / "arch35/cher2_test.csv"):
@@ -60,18 +64,45 @@ def make_result_row(name, params, metrics):
     return row
 
 
+def parse_component(line, expected_params):
+    fields = dict(re.findall(r"(\w+)=([^\s]+)", line))
+    if "case" not in fields or "part" not in fields:
+        raise RuntimeError(f"Missing case or part in accuracy record: {line}")
+    name, part = fields["case"], fields["part"]
+    if name not in expected_params:
+        raise RuntimeError(f"Unexpected accuracy case: {name}")
+    missing = REQUIRED_METRICS.difference(fields)
+    if missing:
+        raise RuntimeError(f"Missing accuracy metrics for {name} {part}: {', '.join(sorted(missing))}")
+    return name, part, fields
+
+
+def validate_components(params, metrics):
+    # Non-empty successful updates must produce both independent component records.
+    for name, row in params.items():
+        nonempty = (
+            int(row["expected"]) == 0
+            and int(row["n"]) > 0
+            and (float(row["alpha_real"]) != 0 or float(row["alpha_imag"]) != 0)
+        )
+        if nonempty and set(metrics.get(name, {})) != {"real", "imag"}:
+            raise RuntimeError("Missing real/imaginary statistics: " + name)
+
+
 def read_records(output, expected):
     log = (output / "accuracy.log").read_text(encoding="utf-8")
     params, metrics = {}, {}
+    expected_params = expected - {"NullHandle"}
     for line in log.splitlines():
         if line.startswith("[CASE] "):
             fields = dict(re.findall(r"(\w+)=([^\s]+)", line))
             params[fields["case"]] = fields
-        elif line.startswith("[ACCURACY] "):
-            fields = dict(re.findall(r"(\w+)=([^\s]+)", line))
-            metrics.setdefault(fields["case"], {})[fields["part"]] = fields
-    if set(params) != expected - {"NullHandle"}:
+        elif line == "[ACCURACY]" or line.startswith("[ACCURACY] "):
+            name, part, fields = parse_component(line, expected_params)
+            metrics.setdefault(name, {})[part] = fields
+    if set(params) != expected_params:
         raise RuntimeError("Missing case parameter records")
+    validate_components(params, metrics)
     return params, metrics
 
 
@@ -121,17 +152,6 @@ def summarize(output, cases_csv=HERE / "arch35/cher2_test.csv"):
     rows = []
     for name in names:
         rows.append(make_result_row(name, params, metrics))
-    # Non-empty successful updates must produce both independent component records.
-    for row in rows:
-        if row["case"] == "NullHandle":
-            continue
-        nonempty = (
-            int(row["expected"]) == 0
-            and int(row["n"]) > 0
-            and (float(row["alpha_real"]) != 0 or float(row["alpha_imag"]) != 0)
-        )
-        if nonempty and set(metrics.get(row["case"], {})) != {"real", "imag"}:
-            raise RuntimeError("Missing real/imaginary statistics: " + row["case"])
     fields = list(dict.fromkeys(key for row in rows for key in row))
     with (output / "accuracy_results.csv").open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fields)

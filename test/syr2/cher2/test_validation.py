@@ -60,6 +60,70 @@ class CsvIntegrityTest(unittest.TestCase):
                     verify_accuracy.read_cases(path)
 
 
+class AccuracyRecordTest(unittest.TestCase):
+    metrics = (
+        "finite=10 matched=10 ratio=1 max_abs=0 cap=0.01 "
+        "nonfinite=0 special_matched=0 mere=0 mare=0"
+    )
+
+    def read_log(self, text):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            (output / "accuracy.log").write_text(text, encoding="utf-8")
+            return verify_accuracy.read_records(output, {"TC_L0_001", "NullHandle"})
+
+    def read(self, imag):
+        return self.read_log(
+            "[CASE] case=TC_L0_001 n=4 alpha_real=1 alpha_imag=0 expected=0\n"
+            f"[ACCURACY] case=TC_L0_001 part=real {self.metrics}\n"
+            f"[ACCURACY] case=TC_L0_001 part=imag {imag}\n"
+        )
+
+    def test_missing_component_line(self):
+        case = "[CASE] case=TC_L0_001 n=4 alpha_real=1 alpha_imag=0 expected=0\n"
+        message = "Missing real/imaginary.*TC_L0_001"
+        for present in ("real", "imag"):
+            with self.subTest(present=present), self.assertRaisesRegex(RuntimeError, message):
+                self.read_log(case + f"[ACCURACY] case=TC_L0_001 part={present} {self.metrics}\n")
+
+    def test_truncated_accuracy_header(self):
+        for line in ("[ACCURACY]", "[ACCURACY] part=real", "[ACCURACY] case=TC_L0_001", "[ACCURACY] case=x part="):
+            with self.subTest(line=line):
+                with self.assertRaises(RuntimeError) as error:
+                    self.read_log(line)
+                self.assertIn("Missing case or part", str(error.exception))
+                self.assertIn(line, str(error.exception))
+
+    def test_unexpected_accuracy_case(self):
+        with self.assertRaisesRegex(RuntimeError, "Unexpected accuracy case: unknown"):
+            self.read_log(f"[ACCURACY] case=unknown part=real {self.metrics}")
+
+    def test_no_statistics_required_for_no_op_or_error(self):
+        for n, alpha, expected in ((0, 1, 0), (4, 0, 0), (4, 1, 9)):
+            with self.subTest(n=n, alpha=alpha, expected=expected):
+                _, metrics = self.read_log(
+                    f"[CASE] case=TC_L0_001 n={n} alpha_real={alpha} alpha_imag=0 expected={expected}\n"
+                )
+                self.assertEqual(metrics, {})
+
+    def test_complete_component_metrics(self):
+        params, metrics = self.read(self.metrics)
+        row = verify_accuracy.make_result_row("TC_L0_001", params, metrics)
+        self.assertEqual(row["real_ratio"], 1.0)
+        self.assertEqual(row["imag_mare"], 0.0)
+
+    def test_truncated_component(self):
+        with self.assertRaisesRegex(RuntimeError, "TC_L0_001.*imag"):
+            self.read("")
+
+    def test_each_metric_is_required(self):
+        fields = self.metrics.split()
+        for field in fields:
+            key = field.split("=")[0]
+            with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, "TC_L0_001.*imag.*" + key):
+                self.read(" ".join(item for item in fields if item != field))
+
+
 class MemcheckValidationTest(unittest.TestCase):
     @staticmethod
     def clean_log():
