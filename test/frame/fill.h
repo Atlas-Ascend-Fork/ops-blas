@@ -397,8 +397,12 @@ inline std::vector<float> makeBlasStrided(int count, int inc, const BlasFillMode
     if (fill.method == BlasFillMode::M_NULLPTR)
         return {};
 
-    const int absInc = std::abs(inc);
-    const size_t size = (count > 0) ? static_cast<size_t>((count - 1) * absInc + 1) : 1;
+    // issue #1898: 跨步尺寸与索引必须按 64 位计算——(count-1)*|inc| 超 INT_MAX 时 32 位
+    // 有符号乘法回绕（UB），尺寸按回绕值分配过小、data[idx] 以回绕索引堆越界写。先拓宽到
+    // int64 再取绝对值，避免 INT32_MIN 在 int 域取负的 UB；算子层允许的最大跨度按 uint64
+    // 尺寸表达（如 arch22 ssbmv 的跨度上限检查），测试公共层的合法窗口必须覆盖到该域。
+    const int64_t absInc = std::abs(static_cast<int64_t>(inc));
+    const size_t size = (count > 0) ? static_cast<size_t>(static_cast<int64_t>(count - 1) * absInc + 1) : 1;
     std::vector<float> data(size, 0.0f);
     if (count <= 0)
         return data;
@@ -407,7 +411,8 @@ inline std::vector<float> makeBlasStrided(int count, int inc, const BlasFillMode
     auto gen = createGenerator(fill, rng);
 
     for (int i = 0; i < count; i++) {
-        int idx = (inc > 0) ? (i * inc) : ((count - 1 - i) * absInc);
+        const int64_t idx =
+            (inc > 0) ? (static_cast<int64_t>(i) * inc) : (static_cast<int64_t>(count - 1 - i) * absInc);
         data[idx] = gen->at(i);
     }
     return data;
@@ -425,8 +430,9 @@ inline std::vector<float> makeBlasMixed(int count, int inc, const std::string& f
     if (count <= 0) {
         return {};
     }
-    const int absInc = std::abs(inc);
-    const size_t size = static_cast<size_t>((count - 1) * absInc + 1);
+    // issue #1898: 与 makeBlasStrided 同款 64 位尺寸/索引计算（INT_MAX 以上跨度回绕防护）。
+    const int64_t absInc = std::abs(static_cast<int64_t>(inc));
+    const size_t size = static_cast<size_t>(static_cast<int64_t>(count - 1) * absInc + 1);
     std::vector<float> data(size, 0.0f);
     float specialVal = INFINITY;
     if (fillStr.find("_NAN") != std::string::npos) {
@@ -436,7 +442,8 @@ inline std::vector<float> makeBlasMixed(int count, int inc, const std::string& f
     std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
     const int halfCount = count / 2;
     for (int i = 0; i < count; i++) {
-        int idx = (inc > 0) ? (i * inc) : ((count - 1 - i) * absInc);
+        const int64_t idx =
+            (inc > 0) ? (static_cast<int64_t>(i) * inc) : (static_cast<int64_t>(count - 1 - i) * absInc);
         data[idx] = (i < halfCount) ? dist(rng) : specialVal;
     }
     return data;

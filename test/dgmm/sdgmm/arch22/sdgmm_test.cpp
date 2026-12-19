@@ -22,9 +22,11 @@
 
 class SdgmmTest : public BlasTest<SdgmmParam> {};
 
-TEST_F(SdgmmTest, NullHandle)
+TEST_F(SdgmmTest, NullHandleSideLeft)
 {
-    aclblasStatus_t ret = aclblasSdgmm_npu(nullptr, ACLBLAS_SIDE_LEFT, 4, 4, nullptr, 4, nullptr, 1, nullptr, 4);
+    // 用例名按本侧实际覆盖的 SIDE 命名并与 arch35 姊妹文件区分；handle 空检查先于一切参数，
+    // 其余实参取任意合法占位值不影响断言结果。
+    aclblasStatus_t ret = aclblasSdgmm_npu(nullptr, ACLBLAS_SIDE_LEFT, 3, 3, nullptr, 3, nullptr, 1, nullptr, 3);
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_HANDLE_IS_NULLPTR));
 }
 
@@ -110,8 +112,9 @@ TEST_F(SdgmmTest, InPlaceLdaEqLdc)
         incx, static_cast<float*>(dAC), ldc);
     EXPECT_EQ(static_cast<int>(dgmmRet), static_cast<int>(ACLBLAS_STATUS_SUCCESS));
     if (dgmmRet != ACLBLAS_STATUS_SUCCESS) {
-        aclrtFree(dX);
+        /* 两个缓冲互不相交，释放顺序不影响语义（与 arch35 姊妹用例书写顺序差异仅此）。 */
         aclrtFree(dAC);
+        aclrtFree(dX);
         return;
     }
     EXPECT_EQ(aclrtSynchronizeStream(SdgmmTest::stream_), ACL_SUCCESS);
@@ -158,6 +161,52 @@ TEST_F(SdgmmTest, IncxZeroRejectedLeft) { SdgmmIncxZeroRejected(handle_, ACLBLAS
 
 TEST_F(SdgmmTest, IncxZeroRejectedRight) { SdgmmIncxZeroRejected(handle_, ACLBLAS_SIDE_RIGHT); }
 
+// issue #1898: 框架级用例——makeBlasStrided/makeBlasMixed 的跨步尺寸与索引按 64 位计算，
+// (count-1)*|inc| 超 INT_MAX 的合法大跨度不再触发有符号溢出（UB）与堆越界写。
+// 挂载于 sdgmm（本二进制直接消费 fill.h 框架函数）。修复前 32 位乘法回绕：size 按
+// 回绕值分配过小、data[idx] 以回绕索引越界写；修复后 size = 2^31+1、写入位置 = i*inc。
+// 同 fill + seed 的连续向量给出相同生成序列，据此比对元素落位与非跨步位置保持 0。
+TEST_F(SdgmmTest, FillFrameStridedSpanBeyondIntMax)
+{
+    // (count-1)*|inc| = 2 * 2^30 = 2^31 > INT_MAX：最小的可表达溢出跨度（约 8.6GB 向量）。
+    const int count = 3;
+    const int inc = 1 << 30;
+    const int64_t span = static_cast<int64_t>(count - 1) * inc;
+    ASSERT_GT(span, static_cast<int64_t>(INT_MAX));
+
+    // 正步长：元素 i 落在 i*inc，与同 seed 连续向量逐元素一致，其余位置保持 0。
+    std::vector<float> dense = makeBlasStrided(count, 1, "RANDOM_NORM_5_5", 20260601);
+    {
+        std::vector<float> data = makeBlasStrided(count, inc, "RANDOM_NORM_5_5", 20260601);
+        ASSERT_EQ(data.size(), static_cast<size_t>(span + 1));
+        for (int i = 0; i < count; i++) {
+            EXPECT_EQ(data[static_cast<int64_t>(i) * inc], dense[i]) << "position " << static_cast<int64_t>(i) * inc;
+        }
+        EXPECT_EQ(data[1], 0.0f);
+        EXPECT_EQ(data[inc / 2], 0.0f);
+    }
+
+    // 负步长：元素 i 落在 (count-1-i)*|inc|，物理下标自向量尾起排（Netlib 约定）。
+    {
+        std::vector<float> data = makeBlasStrided(count, -inc, "RANDOM_NORM_5_5", 20260601);
+        ASSERT_EQ(data.size(), static_cast<size_t>(span + 1));
+        for (int i = 0; i < count; i++) {
+            const int64_t idx = static_cast<int64_t>(count - 1 - i) * inc;
+            EXPECT_EQ(data[idx], dense[i]) << "position " << idx;
+        }
+        EXPECT_EQ(data[1], 0.0f);
+    }
+
+    // makeBlasMixed 同款口径：size 按 64 位展开，前半随机（i=0，有限值）、后半特殊值（INF）。
+    {
+        std::vector<float> data = makeBlasMixed(count, inc, "MIXED_RANDOM_INF", 20260601);
+        ASSERT_EQ(data.size(), static_cast<size_t>(span + 1));
+        EXPECT_NE(data[0], INFINITY);
+        EXPECT_EQ(data[static_cast<int64_t>(count - 1) * inc], INFINITY);
+        EXPECT_EQ(data[1], 0.0f);
+    }
+}
+
 INSTANTIATE_TEST_SUITE_P(
     Sdgmm, SdgmmTest, ::testing::ValuesIn(GetCasesFromCsv<SdgmmParam>(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<SdgmmParam>);
@@ -176,13 +225,13 @@ TEST_P(SdgmmTest, CsvDriven)
             xHost = makeBlasStrided(xLen, p.incx, p.xFill, p.randomSeed);
         }
     }
-    std::vector<float> aHost;
-    if (p.nullA == 0 && p.m > 0 && p.n > 0) {
-        aHost = makeBlasMatrix(p.m, p.n, p.lda, p.aFill, p.randomSeed);
-    }
     std::vector<float> cHost;
     if (p.nullC == 0 && p.m > 0 && p.n > 0) {
         cHost.assign(static_cast<size_t>(p.ldc) * static_cast<size_t>(p.n), kBlasSentinel);
+    }
+    std::vector<float> aHost;
+    if (p.nullA == 0 && p.m > 0 && p.n > 0) {
+        aHost = makeBlasMatrix(p.m, p.n, p.lda, p.aFill, p.randomSeed);
     }
 
     const float* xPtr = xHost.empty() ? nullptr : xHost.data();
