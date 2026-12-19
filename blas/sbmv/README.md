@@ -51,12 +51,12 @@ aclblasStatus_t aclblasSsbmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 | uplo | 输入 | aclblasFillMode_t | ACLBLAS_UPPER(121) 或 ACLBLAS_LOWER(122)，Host 内存；非法值在 Arch22 返回 `ACLBLAS_STATUS_INVALID_ENUM`，在 Arch35 返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | n | 输入 | int | 方阵阶数，Host 内存 |
 | k | 输入 | int | 次对角线/超对角线数量，Host 内存 |
-| alpha | 输入 | const float*（FP32） | 标量 alpha 的指针，Host 内存 |
+| alpha | 输入 | const float*（FP32） | 标量 alpha 的指针，Host 内存；亦支持 Device 内存（issue #1896：Device 标量经 handle stream 读回解析，引入一次同步） |
 | A | 输入 | const float*（FP32） | 带状对称矩阵，列主序存储，数组维度 lda×n；行映射见上文，Device 内存 |
 | lda | 输入 | int | A 的主维数，相邻列起始位置之间的元素数，Host 内存 |
 | x | 输入 | const float*（FP32） | 输入向量，n 个元素，Device 内存 |
 | incx | 输入 | int | x 的步长（可正可负），Host 内存 |
-| beta | 输入 | const float*（FP32） | 标量 beta 的指针，Host 内存 |
+| beta | 输入 | const float*（FP32） | 标量 beta 的指针，Host 内存；亦支持 Device 内存（issue #1896：Device 标量经 handle stream 读回解析，引入一次同步） |
 | y | 输入/输出 | float*（FP32） | 输入/输出向量，n 个元素，Device 内存 |
 | incy | 输入 | int | y 的步长（可正可负），Host 内存 |
 
@@ -64,6 +64,7 @@ aclblasStatus_t aclblasSsbmv(aclblasHandle_t handle, aclblasFillMode_t uplo, int
 
 - n >= 0, k >= 0
 - n > 0 时，lda >= k + 1
+- alpha、beta 不可为 nullptr；可为 Host 或 Device 内存指针（issue #1896：Host 指针直接解引用，Device 指针经 handle stream 异步读回并同步后使用，两种架构口径一致；n == 0 的 no-op 仍不触碰标量指针）
 - handle 非空且 n == 0 时为合法 no-op，直接返回 `ACLBLAS_STATUS_SUCCESS`；不检查 uplo、k、lda、alpha、beta、A、x、y、incx、incy，y 保持不变。
 - incx != 0, incy != 0，且不为 INT32_MIN（步长无合法使用场景，返回 `ACLBLAS_STATUS_INVALID_VALUE`，issue #1370：arch35 对齐 arch22 口径）
 - (n-1)*|incx|、(n-1)*|incy| 不超过 UINT32_MAX（跨度超出 uint32 承载域返回 `ACLBLAS_STATUS_INVALID_VALUE`，issue #1370：arch35 对齐 arch22 口径）

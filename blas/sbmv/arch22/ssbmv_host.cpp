@@ -702,15 +702,17 @@ void TryRetileSsbmvEdgeDots(SsbmvTilingData& tiling, const SsbmvDeviceLimits& li
 uint64_t AbsInc(int64_t inc) { return inc < 0 ? 0U - static_cast<uint64_t>(inc) : static_cast<uint64_t>(inc); }
 
 /*!
- * \brief 校验 aclblasSsbmv 的标量维度与指针参数。
+ * \brief 校验 aclblasSsbmv 的标量维度与指针参数（不含解引用 alpha 的分支）。
  *
  * 拆成独立函数是因为这些检查本身就接近代码规范允许的函数长度上限（nbnc 行 <= 50）。
  * 顺序与 BLAS 惯例一致：标量维度在前、指针在后；n == 0 的提前返回不在这里，
  * 它必须先于 k/lda 的校验发生（任务书要求 n == 0 时即使 k 非法也返回 SUCCESS）。
+ * 依赖 alpha 取值的检查（A/x 非空）与跨度上限在 ValidateSsbmvAlphaDeps 中，
+ * 于标量经 ResolveAlphaBetaHost 解析之后执行，保证 Device 标量输入不在此处解引用。
  */
 aclblasStatus_t ValidateSsbmvArgs(
-    aclblasFillMode_t uplo, int n, int k, const float* alpha, const float* a, int lda, const float* x, int incx,
-    const float* beta, float* y, int incy)
+    aclblasFillMode_t uplo, int n, int k, const float* alpha, int lda, const float* beta, const float* y, int incx,
+    int incy)
 {
     CHECK_RET(uplo == ACLBLAS_UPPER || uplo == ACLBLAS_LOWER,
               OP_LOGE("aclblasSsbmv", "invalid uplo=%d", static_cast<int>(uplo));
@@ -726,30 +728,93 @@ aclblasStatus_t ValidateSsbmvArgs(
     CHECK_RET(y != nullptr, OP_LOGE("aclblasSsbmv", "y must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(incx != 0, OP_LOGE("aclblasSsbmv", "incx must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(incy != 0, OP_LOGE("aclblasSsbmv", "incy must not be zero"); return ACLBLAS_STATUS_INVALID_VALUE);
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+/*!
+ * \brief 依赖 alpha 取值的校验：A/x 非空要求与 x/y 跨度上限。
+ *
+ * 在 ValidateSsbmvArgs 与标量解析（ResolveAlphaBetaHost）之后调用，输入顺序与拆分前
+ * ValidateSsbmvArgs 的尾部检查一致（A/x 在前、跨度在后），Host 路径的校验顺序不变。
+ */
+aclblasStatus_t ValidateSsbmvAlphaDeps(float alphaVal, const float* a, const float* x, int n, int incx, int incy)
+{
     /* alpha == 0 leaves A * x unread, so A and x are only required for a non-zero alpha. */
-    if (*alpha != 0.0f) {
+    if (alphaVal != 0.0f) {
         CHECK_RET(a != nullptr, OP_LOGE("aclblasSsbmv", "A must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
         CHECK_RET(x != nullptr, OP_LOGE("aclblasSsbmv", "x must not be nullptr"); return ACLBLAS_STATUS_INVALID_VALUE);
     }
     /* The kernel forms the physical index of a strided x/y as logical * |inc| in uint32
      * (XPhysicalPos/YPhysicalPos), while the buffers themselves are sized in uint64. Once
      * (n-1)*|inc| passes UINT32_MAX the product wraps to a small index that is still inside the
-     * buffer, so the call silently reads and writes the wrong elements instead of failing. */
-    const uint64_t xSpanElems = static_cast<uint64_t>(n - 1) * AbsInc(incx);
-    if (xSpanElems > UINT32_MAX) {
-        OP_LOGE(
-            "aclblasSsbmv", "incx=%d is too large: (n-1)*|incx|=%llu exceeds UINT32_MAX %u", incx,
-            static_cast<unsigned long long>(xSpanElems), UINT32_MAX);
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
-    const uint64_t ySpanElems = static_cast<uint64_t>(n - 1) * AbsInc(incy);
-    if (ySpanElems > UINT32_MAX) {
-        OP_LOGE(
-            "aclblasSsbmv", "incy=%d is too large: (n-1)*|incy|=%llu exceeds UINT32_MAX %u", incy,
-            static_cast<unsigned long long>(ySpanElems), UINT32_MAX);
-        return ACLBLAS_STATUS_INVALID_VALUE;
+     * buffer, so the call silently reads and writes the wrong elements instead of failing.
+     * x/y 两维在这里按循环统一校验，拒绝域与拆分前逐项一致。 */
+    const int incDims[2] = {incx, incy};
+    for (int dim = 0; dim < 2; dim++) {
+        const uint64_t spanElems = static_cast<uint64_t>(n - 1) * AbsInc(incDims[dim]);
+        if (spanElems > UINT32_MAX) {
+            OP_LOGE(
+                "aclblasSsbmv", "%s=%d is too large: (n-1)*|inc|=%llu exceeds UINT32_MAX %u",
+                dim == 0 ? "incx" : "incy", incDims[dim], static_cast<unsigned long long>(spanElems), UINT32_MAX);
+            return ACLBLAS_STATUS_INVALID_VALUE;
+        }
     }
     return ACLBLAS_STATUS_SUCCESS;
+}
+
+/*!
+ * \brief 标量解析与依赖 alpha 取值的校验（issue #1896）。
+ *
+ * alpha/beta 经 ResolveAlphaBetaHost 解析（Host 指针直接解引用，Device 指针经 handle
+ * stream 异步读回 + 同步）后重指 host 副本；A/x 非空与跨度上限随后校验，检查顺序与
+ * 拆分前一致。任一步失败返回对应错误码。
+ */
+aclblasStatus_t ResolveSsbmvScalarsAndValidateDeps(
+    aclrtStream stream, const float*& alpha, const float*& beta, float& alphaHost, float& betaHost, const float* a,
+    const float* x, int n, int incx, int incy)
+{
+    const aclblasStatus_t scalarStatus = ResolveAlphaBetaHost(stream, "aclblasSsbmv", alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasSsbmv", "scalar resolve failed, status=%d", static_cast<int>(scalarStatus));
+        return scalarStatus;
+    }
+    const aclblasStatus_t depStatus = ValidateSsbmvAlphaDeps(alphaHost, a, x, n, incx, incy);
+    if (depStatus != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasSsbmv", "argument validation failed, status=%d", static_cast<int>(depStatus));
+        return depStatus;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+/*!
+ * \brief alpha == 0 且 beta == 1 时结果恒为输入 y（BLAS 语义 no-op），无需启动 kernel。
+ */
+bool SsbmvIsNoopScaling(const float* alpha, const float* beta) { return *alpha == 0.0f && *beta == 1.0f; }
+
+/*!
+ * \brief 连续非原位形态：x/y 均连续、缓冲不同且 alpha 非零（对角快速路径的准入条件之一）。
+ */
+bool SsbmvIsContiguousOutOfPlace(int incx, int incy, const float* x, const float* y, const float* alpha)
+{
+    return incx == 1 && incy == 1 && x != y && *alpha != 0.0f;
+}
+
+/*!
+ * \brief 就地且没有副本时禁止重选核数：多核下每个核写回的 y 都可能覆盖别的核还要当 x 读
+ * 的元素。CopyInPlaceX 在备份不出来时已经直接返回错误，所以这一支恒不成立，是结构性兜底。
+ * 重选核数（对角/列形式成本模型与边界点积重排）只在非就地场景执行。
+ */
+void RetileSsbmvTilingIfNeeded(
+    SsbmvTilingData& tiling, const SsbmvDeviceLimits& limits, bool singleSmallBlock, const float* x, const float* y,
+    const float* alpha, bool copied)
+{
+    const bool inPlaceWithoutCopy = (x == y) && (*alpha != 0.0f) && !copied;
+    if (singleSmallBlock || inPlaceWithoutCopy) {
+        return;
+    }
+    MaybeRetileForDiagForm(tiling, limits);
+    TryRetileSsbmvEdgeDots(tiling, limits);
+    MaybeRetileForBandColumns(tiling, limits);
 }
 
 /*!
@@ -809,6 +874,19 @@ bool ReadSsbmvDeviceLimits(SsbmvDeviceLimits& limits)
     }
     limits.ubSize = 192U * 1024U;
     platform->GetCoreMemSize(platform_ascendc::CoreMemType::UB, limits.ubSize);
+    return true;
+}
+
+/*!
+ * \brief 读取设备上限并规划核数；small shape 用保守的一 block 预算，其余按平台实际值。
+ * \return false 表示平台信息读取失败（调用方返回 EXECUTION_FAILED）。
+ */
+bool SsbmvReadLimitsForShape(bool singleSmallBlock, int n, SsbmvDeviceLimits& limits, uint32_t& useCoreNum)
+{
+    if (!singleSmallBlock && !ReadSsbmvDeviceLimits(limits)) {
+        return false;
+    }
+    useCoreNum = CalSsbmvCoreNum(static_cast<uint32_t>(n), limits.aivCores);
     return true;
 }
 
@@ -885,7 +963,7 @@ aclblasStatus_t aclblasSsbmv(
     if (n == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
-    const aclblasStatus_t status = ValidateSsbmvArgs(uplo, n, k, alpha, A, lda, x, incx, beta, y, incy);
+    const aclblasStatus_t status = ValidateSsbmvArgs(uplo, n, k, alpha, lda, beta, y, incx, incy);
     if (status != ACLBLAS_STATUS_SUCCESS) {
         OP_LOGE("aclblasSsbmv", "argument validation failed, status=%d", static_cast<int>(status));
         return status;
@@ -893,25 +971,32 @@ aclblasStatus_t aclblasSsbmv(
 
     aclrtStream useStream = handle->stream;
 
-    if (*alpha == 0.0f && *beta == 1.0f) {
+    float alphaHost = 0.0f;
+    float betaHost = 0.0f;
+    const aclblasStatus_t scalarStatus =
+        ResolveSsbmvScalarsAndValidateDeps(useStream, alpha, beta, alphaHost, betaHost, A, x, n, incx, incy);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+
+    if (SsbmvIsNoopScaling(alpha, beta)) {
         return ACLBLAS_STATUS_SUCCESS;
     }
-    const bool contiguousOutOfPlace = incx == 1 && incy == 1 && x != y && *alpha != 0.0f;
     // A diagonal matrix needs no band window or indexed gather when columns
     // are tightly packed. Order one also has a single contiguous coefficient.
-    if (contiguousOutOfPlace && ((k == 0 && lda == 1) || n == 1)) {
+    if (SsbmvIsContiguousOutOfPlace(incx, incy, x, y, alpha) && ((k == 0 && lda == 1) || n == 1)) {
         LaunchSsbmvContiguousDiagonal(uplo, n, k, lda, *alpha, *beta, A, x, y, useStream);
         return ACLBLAS_STATUS_SUCCESS;
     }
 
-    const bool singleSmallBlock = contiguousOutOfPlace && IsSsbmvSmallShape(n, k, lda);
+    const bool singleSmallBlock = SsbmvIsContiguousOutOfPlace(incx, incy, x, y, alpha) && IsSsbmvSmallShape(n, k, lda);
     // With at most 64 rows and a 64-element leading dimension, the exact
     // diagonal UB check fits in this conservative one-block budget.
     SsbmvDeviceLimits limits{1U, 64U * 1024U};
-    if (!singleSmallBlock && !ReadSsbmvDeviceLimits(limits)) {
+    uint32_t useCoreNum = 0U;
+    if (!SsbmvReadLimitsForShape(singleSmallBlock, n, limits, useCoreNum)) {
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
-    const uint32_t useCoreNum = CalSsbmvCoreNum(static_cast<uint32_t>(n), limits.aivCores);
 
     const uint64_t xSpan = static_cast<uint64_t>(n - 1) * AbsInc(incx) + 1U;
     const float* xUsed = x;
@@ -926,13 +1011,6 @@ aclblasStatus_t aclblasSsbmv(
         useCoreNum, static_cast<uint32_t>(n), static_cast<uint32_t>(k), static_cast<uint32_t>(lda),
         static_cast<uint32_t>(uplo), *alpha, *beta, static_cast<int64_t>(incx), static_cast<int64_t>(incy),
         limits.ubSize);
-    /* 就地且没有副本时禁止重选核数：多核下每个核写回的 y 都可能覆盖别的核还要当 x 读的元素。
-     * CopyInPlaceX 在备份不出来时已经直接返回错误，所以这一支恒不成立，是结构性兜底。 */
-    const bool inPlaceWithoutCopy = (x == y) && (*alpha != 0.0f) && !copied;
-    if (!singleSmallBlock && !inPlaceWithoutCopy) {
-        MaybeRetileForDiagForm(tiling, limits);
-        TryRetileSsbmvEdgeDots(tiling, limits);
-        MaybeRetileForBandColumns(tiling, limits);
-    }
+    RetileSsbmvTilingIfNeeded(tiling, limits, singleSmallBlock, x, y, alpha, copied);
     return LaunchSsbmvTiled(tiling, limits.aivCores, A, xUsed, y, useStream);
 }

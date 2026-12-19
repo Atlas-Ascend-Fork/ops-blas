@@ -39,6 +39,7 @@
 #include "blas_test.h"
 #include "csv_loader.h"
 #include "securec.h"
+#include "SsbmvDeviceScalarsTest.h"
 #include "ssbmv_param.h"
 #include "ssbmv_golden.h"
 #include "ssbmv_npu_wrapper.h"
@@ -510,6 +511,13 @@ TEST_F(SsbmvTest, InPlaceAlphaNonZeroMatchesReference)
     EXPECT_TRUE(
         Verifier::verifyVector(xy.data(), expected.data(), static_cast<size_t>(n), 1, cfg, "InPlaceAlphaNonZero"));
 }
+
+/*!
+ * \brief issue #1896：alpha/beta 位于 Device 内存时经 handle stream 读回解析，
+ * 计算结果与 Host 标量路径一致（与 csbmv/chbmv 的 #1810 口径对齐）。
+ * 用例逻辑在共享头 SsbmvDeviceScalarsTest.h，两 arch 测试二进制各自编译执行。
+ */
+TEST_F(SsbmvTest, DeviceScalarsMatchReference) { SsbmvDeviceScalarsTest::Run(handle_); }
 
 /*!
  * \brief 用户注入的 workspace 放不下 x 时必须直接失败（ALLOC_FAILED），不能悄悄退回单核硬算。

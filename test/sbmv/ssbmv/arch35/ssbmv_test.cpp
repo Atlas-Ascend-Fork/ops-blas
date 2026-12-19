@@ -9,11 +9,13 @@
  */
 
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "verify.h"
 #include "blas_test.h"
 #include "csv_loader.h"
+#include "SsbmvDeviceScalarsTest.h"
 #include "ssbmv_param.h"
 #include "ssbmv_golden.h"
 #include "ssbmv_npu_wrapper.h"
@@ -40,9 +42,34 @@ TEST_F(SsbmvArch35Test, KIntMaxLdaCheck)
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
 }
 
+/*!
+ * \brief issue #1896：alpha/beta 位于 Device 内存时经 handle stream 读回解析，
+ * 计算结果与 Host 标量路径一致（与 csbmv/chbmv 的 #1810 口径对齐）。
+ * 用例逻辑在共享头 SsbmvDeviceScalarsTest.h，两 arch 测试二进制各自编译执行。
+ */
+TEST_F(SsbmvArch35Test, DeviceScalarsMatchReference) { SsbmvDeviceScalarsTest::Run(handle_); }
+
 INSTANTIATE_TEST_SUITE_P(
     Ssbmv, SsbmvArch35Test, ::testing::ValuesIn(GetCasesFromCsv<SsbmvParam>(ReplaceFileExtension2Csv(__FILE__))),
     PrintCaseInfoString<SsbmvParam>);
+
+// 负步长的物理下标自向量尾起排（fill 跨步约定）：把 NPU 与参考输出都折算到逻辑序后，
+// 再按 mixed tolerance 比对。参数取值形参（n/incy）而非用例结构体字段，便于复用。
+static void SsbmvArch35VerifyLogicalStrided(
+    const std::vector<float>& yNpu, const std::vector<float>& yCpu, int n, int incy, const std::string& caseId)
+{
+    const int absIncy = std::abs(incy);
+    std::vector<float> npuLogical(n);
+    std::vector<float> cpuLogical(n);
+    for (int i = 0; i < n; i++) {
+        const int idx = (incy > 0) ? (i * incy) : ((n - 1 - i) * absIncy);
+        npuLogical[i] = yNpu[idx];
+        cpuLogical[i] = yCpu[idx];
+    }
+    VerifyConfig cfg;
+    applyMixedTolerance(cfg, ACL_FLOAT, cpuLogical.data(), static_cast<size_t>(n));
+    EXPECT_TRUE(Verifier::verifyVector(npuLogical.data(), cpuLogical.data(), static_cast<size_t>(n), 1, cfg, caseId));
+}
 
 TEST_P(SsbmvArch35Test, CsvDriven)
 {
@@ -75,16 +102,5 @@ TEST_P(SsbmvArch35Test, CsvDriven)
         return;
     }
 
-    const int absIncy = std::abs(p.incy);
-    std::vector<float> npuLogical(p.n), cpuLogical(p.n);
-    for (int i = 0; i < p.n; i++) {
-        int idx = (p.incy > 0) ? (i * p.incy) : ((p.n - 1 - i) * absIncy);
-        npuLogical[i] = yNpu[idx];
-        cpuLogical[i] = yCpu[idx];
-    }
-
-    VerifyConfig cfg;
-    applyMixedTolerance(cfg, ACL_FLOAT, cpuLogical.data(), static_cast<size_t>(p.n));
-    EXPECT_TRUE(
-        Verifier::verifyVector(npuLogical.data(), cpuLogical.data(), static_cast<size_t>(p.n), 1, cfg, p.caseName));
+    SsbmvArch35VerifyLogicalStrided(yNpu, yCpu, p.n, p.incy, p.caseName);
 }

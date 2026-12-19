@@ -213,6 +213,15 @@ aclblasStatus_t aclblasChemv(
     aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const aclblasComplex* alpha, const aclblasComplex* A,
     int lda, const aclblasComplex* x, int incx, const aclblasComplex* beta, aclblasComplex* y, int incy);
 
+/**
+ * Ssbmv computes y = alpha * A * x + beta * y for a symmetric band matrix.
+ * A, x, and y are Device pointers; alpha and beta may be Host or Device
+ * pointers on both architectures (issue #1896). Device scalars are resolved
+ * through a readback over the handle stream before any dereference, so a
+ * Device scalar adds one stream synchronization; Host scalars behave exactly
+ * as before. For n == 0 the call is a legal no-op that returns success before
+ * any other argument is inspected.
+ */
 aclblasStatus_t aclblasSsbmv(
     aclblasHandle_t handle, aclblasFillMode_t uplo, int n, int k, const float* alpha, const float* A, int lda,
     const float* x, int incx, const float* beta, float* y, int incy);

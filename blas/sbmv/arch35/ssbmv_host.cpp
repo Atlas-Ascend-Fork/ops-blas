@@ -107,6 +107,17 @@ aclblasStatus_t aclblasSsbmv(
     auto* h = handle;
     aclrtStream useStream = h->stream;
 
+    // issue #1896: alpha/beta 也可能位于 Device 内存（与同族 chbmv 的 #1810 口径一致）。
+    // 经共享 helper 在任何解引用前解析：Host 指针直接解引用（行为不变），Device 指针经
+    // handle stream 异步读回 + 同步，后续 tiling 统一消费解析出的 host 值。
+    float alphaHost = 0.0f;
+    float betaHost = 0.0f;
+    const aclblasStatus_t scalarStatus =
+        ResolveAlphaBetaHost(useStream, "aclblasSsbmv", alpha, beta, alphaHost, betaHost);
+    if (scalarStatus != ACLBLAS_STATUS_SUCCESS) {
+        return scalarStatus;
+    }
+
     uint32_t aivCoreNum = GetAivCoreCount();
     if (aivCoreNum == 0) {
         OP_LOGE("aclblasSsbmv", "GetAivCoreCount failed");
@@ -114,7 +125,7 @@ aclblasStatus_t aclblasSsbmv(
     }
     uint32_t useNumBlocks = std::min(CeilDiv<uint32_t>(n, SIMT_MIN_THREAD_NUM), aivCoreNum);
 
-    SsbmvTilingData tiling = CalSsbmvTilingData(useNumBlocks, n, k, lda, uplo, *alpha, *beta, incx, incy);
+    SsbmvTilingData tiling = CalSsbmvTilingData(useNumBlocks, n, k, lda, uplo, alphaHost, betaHost, incx, incy);
 
     OP_LOGD(
         "aclblasSsbmv", "tiling: n=%u k=%u lda=%u uplo=%u numBlocks=%u numThreads=%u", tiling.n, tiling.k, tiling.lda,
