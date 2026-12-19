@@ -30,10 +30,11 @@ class TestSmokeShapeCap(unittest.TestCase):
         cls.script.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / "scripts/ci/smoke_sample.py", cls.script)
 
-    def write_csv(self, rows, sub="gemmlike", soc="arch22"):
+    def write_csv(self, rows, sub="gemmlike", soc="arch22", header=None):
         path = self.root / f"test/{sub}/{soc}/{sub}_test.csv"
         path.parent.mkdir(parents=True, exist_ok=True)
-        header = ["case_name,n,k,batchCount"] if sub == "herklike" else ["case_name,expect_result,m,n,k,batchCount"]
+        if header is None:
+            header = ["case_name,n,k,batchCount"] if sub == "herklike" else ["case_name,expect_result,m,n,k,batchCount"]
         lines = header + rows
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return path
@@ -129,6 +130,43 @@ class TestSmokeShapeCap(unittest.TestCase):
         self.assertIn("TC_BIG_001", picked)
         self.assertNotIn("TC_BIG_002", picked)
         self.assertIn("keep smallest gemmlike/TC_BIG_001", result.stderr)
+
+    def test_perf_family_not_sampled_for_any_operator(self):
+        # issue #1899：TC_PF 性能族（warmup + 60 次计时）只在全量回归与显式
+        # CSV 增量执行，冒烟抽样一律排除（此前仅 blasLtMatmul+arch22 排除）
+        self.write_csv([
+            "TC_PF_001,SUCCESS,8,8,8,1",
+            "TC_PF_002,SUCCESS,16,16,16,1",
+            "TC_MN_001,SUCCESS,8,8,8,1",
+            "TC_NEG_001,INVALID_VALUE,8,8,8,1",
+        ], sub="ctrsvlike")
+        result = self.run_sampler(op="ctrsvlike")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        picked = result.stdout.rstrip(";").split(":", 1)[1].split(",")
+        self.assertEqual(picked, ["TC_MN_001", "TC_NEG_001"])
+
+    def test_trsm_family_golden_estimated_without_k_column(self):
+        # issue #1899：trsm 族 CSV 无 k 列，golden 按 2*m*n*min(m,n)*batch 估算，
+        # 使 BLAS_SMOKE_MAX_GFLOP 上限生效（2048x2048xb4 golden ~128s 不得滞留冒烟）
+        self.write_csv([
+            "TC_SQ_001,SUCCESS,256,256,1",     # 2*256^3 ≈ 0.03 GFLOP, 保留
+            "TC_SQ_071,SUCCESS,2048,2048,4",   # 2*2048^3*4 ≈ 68.7 GFLOP, 剔除
+            "TC_NEG_001,INVALID_VALUE,2048,2048,4",  # 负例保留
+        ], sub="ctrsmbatched", header=["case_name,expect_result,m,n,batchCount"])
+        result = self.run_sampler(op="ctrsmbatched")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        picked = result.stdout.rstrip(";").split(":", 1)[1].split(",")
+        self.assertIn("TC_SQ_001", picked)
+        self.assertIn("TC_NEG_001", picked)
+        self.assertNotIn("TC_SQ_071", picked)
+        self.assertIn("drop ctrsmbatched/TC_SQ_071", result.stderr)
+
+    def test_non_solve_family_without_k_not_capped(self):
+        # 仅 m/n 列的非 trsm 族（如 gemv）golden 为 O(m*n)，不得按 m*n*min(m,n) 误判
+        self.write_csv(["TC_SQ_001,SUCCESS,8192,8192,1"], sub="gemvlike")
+        result = self.run_sampler(op="gemvlike")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "gemvlike:TC_SQ_001;")
 
 
 if __name__ == "__main__":

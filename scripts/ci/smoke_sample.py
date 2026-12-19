@@ -9,8 +9,9 @@
 
 """冒烟模式用例分级抽样（issue #457 全量耗时优化·方案2）。
 
-背景：全量回归 6548 用例约 30 分钟；公共目录变更（如新增算子改
-include/cann_ops_blas.h）必然触发 run_all，30 分钟硬超时。本脚本在
+背景：全量回归用例规模已超十万（含 TC_PF 性能族）；公共目录变更（如新增算子改
+include/cann_ops_blas.h、test/frame）必然触发 run_all，PreSmoke 50 分钟硬超时
+（issue #1899 实测全仓冒烟约 53 分钟，超出 50 分钟上限被杀）。本脚本在
 BLAS_TEST_MODE=smoke 时把每个算子的 CSV 用例做确定性抽样，
 生成 BLAS_TEST_CASES 条目供 test_main.cpp 构造 gtest_filter。
 
@@ -27,6 +28,12 @@ BLAS_TEST_MODE=smoke 时把每个算子的 CSV 用例做确定性抽样，
      的 herk/syrk 族按 4*n*n*k*batch），超过 BLAS_SMOKE_MAX_GFLOP（默认 4，
      0 关闭）的剔除；负例与无形状列的算子不受影响；全量回归
      （RUN_FLAGS=--no-smoke）不受影响。剔除清单输出到 stderr 供 CI 排查。
+  6. TC_PF_ 前缀（性能基线族）不进入冒烟抽样（issue #1899）：其 warmup +
+     60 次计时属于全量回归职责，曾占全仓冒烟设备时间的 12.2/22.4 分钟；
+     PR 显式 CSV 增量名单经 build.sh 并集保留，不受影响。
+  7. trsm 族（ctrsm/strsm/ctrsmbatched/strsmbatched）CSV 无 k 列，golden 按
+     2*m*n*min(m,n)*batch 估算，纳入形状上限（此前返回 None 使上限对该族
+     失效，如 ctrsmbatched 2048x2048xb4 单例 golden 约 128s 滞留冒烟）。
 
 用法：
     python3 smoke_sample.py <soc_arch> <op1> [op2 ...]
@@ -47,6 +54,12 @@ SMALL_GROUP_KEEP = 12
 LARGE_GROUP_KEEP = 24
 LARGE_GROUP_STEP_DIVISOR = 8
 
+# trsm 族：CSV 无 k 列，golden 为三角方程组求解 2*m*n*min(m,n)*batch
+SOLVE_FAMILY_OPS = ("ctrsm", "strsm", "ctrsmbatched", "strsmbatched")
+
+# 性能基线族前缀：仅全量回归与显式 CSV 增量执行，不进入冒烟抽样
+PERF_CASE_PREFIX = "TC_PF_"
+
 # 冒烟 golden 规模上限（实数等效 GFLOP），env BLAS_SMOKE_MAX_GFLOP 可覆盖，0 关闭
 DEFAULT_MAX_GOLDEN_GFLOP = 4.0
 
@@ -64,11 +77,13 @@ def smoke_golden_cap():
     return max(value, 0.0) * 1e9
 
 
-def golden_flop_estimate(row):
+def golden_flop_estimate(row, op=""):
     """估算用例的 golden 计算规模（实数等效 FLOP）；无形状列时返回 None。
 
     gemm 族按 2*m*n*k*batch；无 m 而 n/k 齐备的 herk/syrk 族按
-    4*n*n*k*batch（herk 4n^2k 与 her2k 8n^2k 的折中下界）。估算偏低
+    4*n*n*k*batch（herk 4n^2k 与 her2k 8n^2k 的折中下界）；trsm 族无 k 列，
+    按 2*m*n*min(m,n)*batch 估算（issue #1899：此前返回 None 使
+    BLAS_SMOKE_MAX_GFLOP 上限对 trsm 族失效，巨型 golden 滞留冒烟）。估算偏低
     （复数算子约 4 倍）只会让个别用例留在冒烟，不影响正确性。
     """
     def number(key):
@@ -81,16 +96,18 @@ def golden_flop_estimate(row):
     batch = number("batchCount") or 1.0
     if None not in (m, n, k):
         return 2 * m * n * k * batch
+    if None not in (m, n) and op in SOLVE_FAMILY_OPS:
+        return 2 * m * n * min(m, n) * batch
     if None not in (n, k):
         return 4 * n * n * k * batch
     return None
 
 
-def positive_by_flop(positive, row_by_name):
+def positive_by_flop(positive, row_by_name, op=""):
     """全部正例的 (估算 FLOP, 用例名)；无形状列按 0 计（视为规模最小）。"""
     for names in positive.values():
         for name in names:
-            flop = golden_flop_estimate(row_by_name.get(name))
+            flop = golden_flop_estimate(row_by_name.get(name), op)
             yield (flop if flop is not None else 0.0, name)
 
 
@@ -163,7 +180,7 @@ def read_csv_rows(csv_path):
     return rows or None
 
 
-def split_cases(op, soc_arch, rows):
+def split_cases(rows):
     """按 expect_result 把用例分为正例组（按前缀分组）与负例全量清单。"""
     positive = {}
     negatives = []
@@ -172,8 +189,11 @@ def split_cases(op, soc_arch, rows):
         name = (row.get("case_name") or "").strip()
         if not name:
             continue
-        # The arch22 TC_PF family is for full runs or explicitly requested CSV deltas.
-        if op == "blasLtMatmul" and soc_arch == "arch22" and name.startswith("TC_PF_"):
+        # The TC_PF family is the performance baseline for full runs or
+        # explicitly requested CSV deltas; its warmup + 60-iteration timing
+        # loop must not run in smoke sampling (issue #1899: it once took
+        # 12.2 of 22.4 minutes device time on a full-repo smoke run).
+        if name.startswith(PERF_CASE_PREFIX):
             continue
         row_by_name[name] = row
         if is_negative(row):
@@ -189,7 +209,7 @@ def drop_oversized(op, picked, positive, negatives, row_by_name, cap):
         return
     oversized = set()
     for name in sorted(picked - set(negatives)):
-        flop = golden_flop_estimate(row_by_name.get(name))
+        flop = golden_flop_estimate(row_by_name.get(name), op)
         if flop is not None and flop > cap:
             print(
                 f"smoke_sample: drop {op}/{name} (golden ~{flop / 1e9:.1f} GFLOP > cap {cap / 1e9:.1f})",
@@ -201,7 +221,7 @@ def drop_oversized(op, picked, positive, negatives, row_by_name, cap):
     # 保证该算子在冒烟中仍至少执行一个正确性用例而不是整体缺席
     # （picked 可能仍含负例，必须单独检查正例是否为空）
     if not (picked - set(negatives)) and positive:
-        keep_name = min(positive_by_flop(positive, row_by_name))[1]
+        keep_name = min(positive_by_flop(positive, row_by_name, op))[1]
         picked.add(keep_name)
         print(f"smoke_sample: keep smallest {op}/{keep_name} (all positives over cap)", file=sys.stderr)
 
@@ -214,7 +234,7 @@ def sample_op(op, soc_arch):
     if not rows:
         return None
 
-    positive, negatives, row_by_name = split_cases(op, soc_arch, rows)
+    positive, negatives, row_by_name = split_cases(rows)
 
     picked = set(negatives)
     for prefix in sorted(positive):
