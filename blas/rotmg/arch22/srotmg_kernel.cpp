@@ -61,7 +61,8 @@ private:
         float& sd1, float& sx1, float& dh11, float& dh12, float& dh21, float& dh22, float& dflag) const;
     __aicore__ inline void RescaleD2(
         float& sd2, float& dh11, float& dh12, float& dh21, float& dh22, float& dflag) const;
-    __aicore__ inline void FlipFlagAndResetH(float& dh11, float& dh12, float& dh21, float& dh22, float& dflag) const;
+    __aicore__ inline void ExpandImplicitEntries(
+        float& dh11, float& dh12, float& dh21, float& dh22, float& dflag) const;
     __aicore__ inline void StoreParam(float dflag, float dh11, float dh21, float dh12, float dh22);
 
     GlobalTensor<float> d1GM;
@@ -155,11 +156,20 @@ __aicore__ inline void SrotmgKernel::ComputeBranch(
     }
 }
 
-// netlib: flip the stored flag to -1 and reset the implied h slots to +-1
-// before each rescale round, exactly as the FORTRAN does inside its loops.
-__aicore__ inline void SrotmgKernel::FlipFlagAndResetH(
+// Issue #1891: expand the implied h entries only on the first rescale round
+// of either row. After the first round all four entries are explicit and
+// further rounds must scale the current matrix without resetting either row
+// (netlib re-expands every round, which clobbers already-scaled entries and
+// breaks the "H maps (x, y) to (x1, 0)" contract; arch35 keeps the same
+// expand-once semantics). Kernel-side member copy of the arch22 host helper
+// (srotmg_compute.h ExpandImplicitEntries); both stay in sync via the
+// dual-path CSV tests.
+__aicore__ inline void SrotmgKernel::ExpandImplicitEntries(
     float& dh11, float& dh12, float& dh21, float& dh22, float& dflag) const
 {
+    if (dflag == -SROTMG_ONE) {
+        return;
+    }
     if (dflag == SROTMG_ZERO) {
         dh11 = SROTMG_ONE;
         dh22 = SROTMG_ONE;
@@ -171,8 +181,9 @@ __aicore__ inline void SrotmgKernel::FlipFlagAndResetH(
     }
 }
 
-// netlib SCALE-CHECK for SD1: single combined loop; the implied h values
-// are reset to +-1 each round as the flag flips to -1.
+// netlib SCALE-CHECK for SD1: single combined loop; the implied h entries
+// are expanded once on the first round, then the explicit entries keep
+// scaling on later rounds (issue #1891).
 __aicore__ inline void SrotmgKernel::RescaleD1(
     float& sd1, float& sx1, float& dh11, float& dh12, float& dh21, float& dh22, float& dflag) const
 {
@@ -183,7 +194,7 @@ __aicore__ inline void SrotmgKernel::RescaleD1(
         if (guard >= SROTMG_MAX_RESCALE_LOOPS) {
             break;
         }
-        FlipFlagAndResetH(dh11, dh12, dh21, dh22, dflag);
+        ExpandImplicitEntries(dh11, dh12, dh21, dh22, dflag);
         if (sd1 <= SROTMG_RGAMSQ) {
             sd1 = sd1 * SROTMG_GAM * SROTMG_GAM;
             sx1 = sx1 / SROTMG_GAM;
@@ -209,7 +220,7 @@ __aicore__ inline void SrotmgKernel::RescaleD2(
         if (guard >= SROTMG_MAX_RESCALE_LOOPS) {
             break;
         }
-        FlipFlagAndResetH(dh11, dh12, dh21, dh22, dflag);
+        ExpandImplicitEntries(dh11, dh12, dh21, dh22, dflag);
         if (Abs(sd2) <= SROTMG_RGAMSQ) {
             sd2 = sd2 * SROTMG_GAM * SROTMG_GAM;
             dh21 = dh21 / SROTMG_GAM;

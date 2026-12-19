@@ -20,8 +20,12 @@
  *        book: the d1 < 0 branch precedes the flag = -2 quick return; no
  *        degenerate-input special case (those fall through to the regular
  *        branches); the su <= 0 safety branch is kept; two combined rescale
- *        loops reset the implied h values to +-1 as the flag flips;
- *        GAMSQ / RGAMSQ use the netlib constants (1.67772e7 / 5.96046e-8).
+ *        loops expand the implied h entries once on the first rescale round
+ *        and keep scaling the now-explicit entries on later rounds (issue
+ *        #1891: netlib itself re-expands every round, which breaks the
+ *        "H maps (x, y) to (x1, 0)" contract whenever a row needs repeated
+ *        rescaling — same fix as arch35, !2094); GAMSQ / RGAMSQ use the
+ *        netlib constants (1.67772e7 / 5.96046e-8).
  *
  *        Plain inline C++ only — no ACL / AscendC dependencies.
  */
@@ -48,10 +52,17 @@ constexpr uint32_t MAX_RESCALE_LOOPS = 64;
 
 static inline float Abs(float value) { return value < ZERO ? -value : value; }
 
-// netlib: flip the stored flag to -1 and reset the implied h slots to +-1
-// before each rescale round, exactly as the FORTRAN does inside its loops.
-static inline void FlipFlagAndResetH(float& dh11, float& dh12, float& dh21, float& dh22, float& dflag)
+// Issue #1891: expand the implied h entries only on the first rescale round
+// of either row. After the first round all four entries are explicit and
+// further rounds must scale the current matrix without resetting either row
+// (netlib re-expands every round, which clobbers already-scaled entries and
+// breaks the "H maps (x, y) to (x1, 0)" contract; arch35 keeps the same
+// expand-once semantics).
+static inline void ExpandImplicitEntries(float& dh11, float& dh12, float& dh21, float& dh22, float& dflag)
 {
+    if (dflag == -ONE) {
+        return;
+    }
     if (dflag == ZERO) {
         dh11 = ONE;
         dh22 = ONE;
@@ -63,10 +74,10 @@ static inline void FlipFlagAndResetH(float& dh11, float& dh12, float& dh21, floa
     }
 }
 
-// netlib SCALE-CHECK for SD1: single combined loop; the implied h values
-// are reset to +-1 each round as the flag flips to -1.
-static inline void RescaleD1(float& sd1, float& sx1, float& dh11, float& dh12, float& dh21, float& dh22,
-                             float& dflag)
+// netlib SCALE-CHECK for SD1: single combined loop; the implied h entries
+// are expanded once on the first round, then the explicit entries keep
+// scaling on later rounds (issue #1891).
+static inline void RescaleD1(float& sd1, float& sx1, float& dh11, float& dh12, float& dh21, float& dh22, float& dflag)
 {
     if (sd1 != ZERO) {
         uint32_t guard = 0;
@@ -74,7 +85,7 @@ static inline void RescaleD1(float& sd1, float& sx1, float& dh11, float& dh12, f
             if (++guard > MAX_RESCALE_LOOPS) {
                 break;
             }
-            FlipFlagAndResetH(dh11, dh12, dh21, dh22, dflag);
+            ExpandImplicitEntries(dh11, dh12, dh21, dh22, dflag);
             if (sd1 <= RGAMSQ) {
                 sd1 = sd1 * GAM * GAM;
                 sx1 = sx1 / GAM;
@@ -99,7 +110,7 @@ static inline void RescaleD2(float& sd2, float& dh11, float& dh12, float& dh21, 
             if (++guard > MAX_RESCALE_LOOPS) {
                 break;
             }
-            FlipFlagAndResetH(dh11, dh12, dh21, dh22, dflag);
+            ExpandImplicitEntries(dh11, dh12, dh21, dh22, dflag);
             if (Abs(sd2) <= RGAMSQ) {
                 sd2 = sd2 * GAM * GAM;
                 dh21 = dh21 / GAM;
@@ -114,13 +125,14 @@ static inline void RescaleD2(float& sd2, float& dh11, float& dh12, float& dh21, 
 }
 
 /*!
- * \brief netlib SCALE-CHECK entry: two combined loops; the implied h values
- *        are reset to +-1 each round as the flag flips to -1. Each loop is
+ * \brief netlib SCALE-CHECK entry: two combined loops; the implied h entries
+ *        are expanded once on the first rescale round and the explicit
+ *        entries keep scaling on later rounds (issue #1891). Each loop is
  *        guarded against non-finite leftovers only; finite inputs converge
  *        within a handful of passes, far below the cap.
  */
-static inline void Rescale(float& sd1, float& sd2, float& sx1,
-                           float& dh11, float& dh12, float& dh21, float& dh22, float& dflag)
+static inline void Rescale(
+    float& sd1, float& sd2, float& sx1, float& dh11, float& dh12, float& dh21, float& dh22, float& dflag)
 {
     RescaleD1(sd1, sx1, dh11, dh12, dh21, dh22, dflag);
     RescaleD2(sd2, dh11, dh12, dh21, dh22, dflag);
