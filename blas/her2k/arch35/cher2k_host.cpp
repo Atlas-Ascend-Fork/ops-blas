@@ -952,10 +952,21 @@ static aclblasStatus_t PrepareCher2kWorkspace(
 // verbatim (numerically zero change); the t1..t4 mapping table stays reviewable as a
 // local array with per-port comments inside the two dispatch functions.
 
+// issue #1914: gemm_kernel_do returns its launch status; thread it through
+// the same EXECUTION_FAILED mapping as the other consumers.
+static aclblasStatus_t Cher2kCheckGemmLaunch(const char* what, aclError ret)
+{
+    if (ret != ACL_SUCCESS) {
+        OP_LOGE("aclblasCher2k", "%s launch failed: %d", what, static_cast<int>(ret));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 // Phase 0 part: core-split deinterleave. The Ar/Ai/Br/Bi four-buffer layout is given by
 // this comment (in workspace after the 4 temp areas); the caller derives the pointers
 // from the same layout.
-static void Cher2kLaunchDeinterleave(
+static aclblasStatus_t Cher2kLaunchDeinterleave(
     const aclblasComplex* A, uint32_t lda, const aclblasComplex* B, uint32_t ldb, uint32_t logicalRows,
     uint32_t physCols, uint32_t aivCoreNum, uint8_t* dAr, uint8_t* dAi, uint8_t* dBr, uint8_t* dBi, aclrtStream stream)
 {
@@ -991,11 +1002,12 @@ static void Cher2kLaunchDeinterleave(
     uint32_t deintBlocks = std::min(aivCoreNum, splitCore * 2);
 
     OP_LOGI("aclblasCher2k", "launching cher2k deinterleave kernel: aivBlocks=%u splitCore=%u", deintBlocks, splitCore);
-    cher2k_deinterleave_kernel_do(
+    const aclError launchErr = cher2k_deinterleave_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(B)), reinterpret_cast<uint8_t*>(dAr),
         reinterpret_cast<uint8_t*>(dAi), reinterpret_cast<uint8_t*>(dBr), reinterpret_cast<uint8_t*>(dBi), deintTiling,
         deintBlocks, stream);
+    return Cher2kCheckGemmLaunch("cher2k_deinterleave_kernel_do", launchErr);
 }
 
 // tiling build part: cube tiling + the fused-path L1 half-boundary / P1-E tileKChunk
@@ -1061,7 +1073,7 @@ static GemmTilingData CalCher2kProductTiling(
 //     c3 is X1 times Y2, c4 is X2 times Y1.
 //     N path: t3 comes from X1 times Y2, t4 from X2 times Y1, so c3 lands in dT3 and c4 in dT4
 //     C path: t3 comes from X2 times Y1, t4 from X1 times Y2, so c3 lands in dT4 and c4 in dT3
-static void Cher2kLaunchFused4(
+static aclblasStatus_t Cher2kLaunchFused4(
     uint32_t numBlocks, aclrtStream stream, uint8_t* dAr, uint8_t* dAi, uint8_t* dBr, uint8_t* dBi, uint8_t* dT1,
     uint8_t* dT2, uint8_t* dT3, uint8_t* dT4, const GemmTilingData& cubeTiling, aclblasOperation_t trans,
     uint32_t foldMode, const Cher2kCombineParams& combineParams)
@@ -1073,12 +1085,12 @@ static void Cher2kLaunchFused4(
     // Any other value selects the MIX kernel with that AIV sink; under
     // CHER2K_FOLD_PRPI the c2/c4 pointers are unused (PR to t1, PI to t3).
     if (foldMode == CHER2K_FOLD_LEGACY) {
-        cher2k_fused4_do(
+        const aclError launchErr = cher2k_fused4_do(
             numBlocks, stream, reinterpret_cast<uint8_t*>(dBr), reinterpret_cast<uint8_t*>(dBi),
             reinterpret_cast<uint8_t*>(dAr), reinterpret_cast<uint8_t*>(dAi), reinterpret_cast<uint8_t*>(dC[0]),
             reinterpret_cast<uint8_t*>(dC[1]), reinterpret_cast<uint8_t*>(dC[2]), reinterpret_cast<uint8_t*>(dC[3]),
             cubeTiling);
-        return;
+        return Cher2kCheckGemmLaunch("cher2k_fused4_do", launchErr);
     }
     // [SEG] Fallback-shape segmented accumulation (design 2.2 §4-R1/§5.2): the
     // fallback 32x16 shape (baseM 32 — n below 64 or the CHER2K_L1_SHAPE hatch)
@@ -1105,11 +1117,12 @@ static void Cher2kLaunchFused4(
     // [stage2 Step 3a] The combine parameter channel is threaded into the MIX
     // kernel here (stored, not yet consumed). The legacy AIC-only path above
     // takes no such parameter, so its behaviour is untouched.
-    cher2k_fused4_mix_do(
+    const aclError launchErr = cher2k_fused4_mix_do(
         numBlocks, stream, reinterpret_cast<uint8_t*>(dBr), reinterpret_cast<uint8_t*>(dBi),
         reinterpret_cast<uint8_t*>(dAr), reinterpret_cast<uint8_t*>(dAi), reinterpret_cast<uint8_t*>(dC[0]),
         reinterpret_cast<uint8_t*>(dC[1]), reinterpret_cast<uint8_t*>(dC[2]), reinterpret_cast<uint8_t*>(dC[3]),
         cubeTiling, foldMode, combineParams);
+    return Cher2kCheckGemmLaunch("cher2k_fused4_mix_do", launchErr);
     // [p1l R1] no twin fill: K3 reads the (j,i) partner tile directly
     // from the t frames (swapped-origin 2D strided copy).
 }
@@ -1124,17 +1137,6 @@ static void Cher2kLaunchFused4(
 //             t3 from Bi,Ar gives Ar^T * Bi; t4 from Br,Ai gives Ai^T * Br
 // t1/t2 operands match on both the N and C paths; only t3/t4 swap with trans (the same difference
 // table as the c3/c4 output-port swap of the fused path).
-// issue #1914: gemm_kernel_do returns its launch status; thread it through
-// the same EXECUTION_FAILED mapping as the other consumers.
-static aclblasStatus_t Cher2kCheckGemmLaunch(const char* what, aclError ret)
-{
-    if (ret != ACL_SUCCESS) {
-        OP_LOGE("aclblasCher2k", "%s launch failed: %d", what, static_cast<int>(ret));
-        return ACLBLAS_STATUS_EXECUTION_FAILED;
-    }
-    return ACLBLAS_STATUS_SUCCESS;
-}
-
 static aclblasStatus_t Cher2kLaunchUnfused4(
     uint32_t numBlocks, aclrtStream stream, uint8_t* dAr, uint8_t* dAi, uint8_t* dBr, uint8_t* dBi, uint8_t* dT1,
     uint8_t* dT2, uint8_t* dT3, uint8_t* dT4, const GemmTilingData& cubeTiling, aclblasOperation_t trans)
@@ -1189,7 +1191,11 @@ static aclblasStatus_t RunCher2kGemmPhase(
     uint8_t* dBi = dBr + arBytes;
 
     // Phase 0: core-split deinterleave (A/B deinterleaved into Ar/Ai/Br/Bi).
-    Cher2kLaunchDeinterleave(A, lda, B, ldb, logicalRows, physCols, aivCoreNum, dAr, dAi, dBr, dBi, stream);
+    const aclblasStatus_t deintSt =
+        Cher2kLaunchDeinterleave(A, lda, B, ldb, logicalRows, physCols, aivCoreNum, dAr, dAi, dBr, dBi, stream);
+    if (deintSt != ACLBLAS_STATUS_SUCCESS) {
+        return deintSt;
+    }
 
     // Phase 1: 4 real products.
     // Two execution paths, byte-identical outputs (validated by the accuracy
@@ -1231,9 +1237,8 @@ static aclblasStatus_t RunCher2kGemmPhase(
             "launching fused 4-product gemm kernel: aicBlocks=%u tile=%dx%d tkc=%d mb=%d nb=%d fold=%u", numBlocks,
             cubeTiling.baseM, cubeTiling.baseN, cubeTiling.tileKChunk, cubeTiling.mBlocks, cubeTiling.nBlocks,
             foldMode);
-        Cher2kLaunchFused4(
+        return Cher2kLaunchFused4(
             numBlocks, stream, dAr, dAi, dBr, dBi, dT1, dT2, dT3, dT4, cubeTiling, trans, foldMode, combineParams);
-        return ACLBLAS_STATUS_SUCCESS;
     }
     const aclblasStatus_t st =
         Cher2kLaunchUnfused4(numBlocks, stream, dAr, dAi, dBr, dBi, dT1, dT2, dT3, dT4, cubeTiling, trans);
@@ -1279,12 +1284,12 @@ static aclblasStatus_t LaunchCher2kSmallKernel(
         "aclblasCher2k", "launching cher2k simt small kernel: n=%u k=%u aivCores=%u trans=%d", n, k, usedAivCoreNum,
         static_cast<int>(trans));
     (void)aivCoreNum;
-    cher2k_simt_small_do(
+    const aclError launchErr = cher2k_simt_small_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(B)), reinterpret_cast<uint8_t*>(C),
         isAlphaDev ? reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(alpha)) : nullptr,
         isBetaDev ? reinterpret_cast<uint8_t*>(const_cast<float*>(beta)) : nullptr, tiling, usedAivCoreNum, h->stream);
-    return ACLBLAS_STATUS_SUCCESS;
+    return Cher2kCheckGemmLaunch("cher2k_simt_small_do", launchErr);
 }
 
 // ==========================================================================
@@ -1460,7 +1465,7 @@ static aclblasStatus_t Cher2kDispatchGemmPhase(
 
 // [codecheck B4/C3] K3 combine dispatch. Split out of DispatchCher2kPipelinePaths;
 // the tiling derivation, the diagnostic call and the launch order are unchanged.
-static void Cher2kDispatchCombine(
+static aclblasStatus_t Cher2kDispatchCombine(
     _aclblas_handle* h, aclblasFillMode_t uplo, uint32_t n, uint32_t ldc, const aclblasComplex* alpha,
     const float* beta, aclblasComplex* C, float alphaReal, float alphaImag, float betaVal, bool isAlphaZero,
     bool isKZero, bool isBetaZero, bool skipTemp, bool isAlphaDev, bool isBetaDev, uint32_t foldMode,
@@ -1498,12 +1503,13 @@ static void Cher2kDispatchCombine(
         "launching cher2k combine kernel: aivCores=%u (tuned from %u) tileMode=%d tiles=%u skipTemp=%d isBetaZero=%d",
         combineCores, asm_.usedAivCoreNum, combineTiling.tileMode, combineTiling.tileTotal, skipTemp ? 1 : 0,
         isBetaZero ? 1 : 0);
-    cher2k_combine_kernel_do(
+    const aclError launchErr = cher2k_combine_kernel_do(
         reinterpret_cast<uint8_t*>(asm_.dT1), reinterpret_cast<uint8_t*>(asm_.dT2),
         reinterpret_cast<uint8_t*>(asm_.dT3), reinterpret_cast<uint8_t*>(asm_.dT4), reinterpret_cast<uint8_t*>(C),
         isAlphaDev ? reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(alpha)) : nullptr,
         isBetaDev ? reinterpret_cast<uint8_t*>(const_cast<float*>(beta)) : nullptr, combineTiling, combineCores,
         h->stream);
+    return Cher2kCheckGemmLaunch("cher2k_combine_kernel_do", launchErr);
 }
 
 // [codecheck #6] Paths 2/3 of the three-way dispatch: the Phase0+Phase1 4-launch GEMM (K1+K2,
@@ -1525,10 +1531,9 @@ static aclblasStatus_t DispatchCher2kPipelinePaths(
             return st;
         }
     }
-    Cher2kDispatchCombine(
+    return Cher2kDispatchCombine(
         h, uplo, n, ldc, alpha, beta, C, alphaReal, alphaImag, betaVal, isAlphaZero, isKZero, isBetaZero, skipTemp,
         isAlphaDev, isBetaDev, foldMode, asm_);
-    return ACLBLAS_STATUS_SUCCESS;
 }
 
 static aclblasStatus_t LaunchCher2kKernel(

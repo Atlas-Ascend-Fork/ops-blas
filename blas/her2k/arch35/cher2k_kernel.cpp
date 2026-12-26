@@ -408,11 +408,14 @@ extern "C" __global__ __aicore__ void cher2k_deinterleave_kernel(
     Cher2kProcessDeintLoop(ctx);
 }
 
-void cher2k_deinterleave_kernel_do(
+aclError cher2k_deinterleave_kernel_do(
     uint8_t* a, uint8_t* b, uint8_t* ar, uint8_t* ai, uint8_t* br, uint8_t* bi,
     const Cher2kDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cher2k_deinterleave_kernel<<<numBlocks, nullptr, stream>>>(a, b, ar, ai, br, bi, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
 // ==========================================================================
@@ -1571,11 +1574,14 @@ extern "C" __global__ __aicore__ void cher2k_combine_kernel(
     Cher2kProcessCombineLoop(ctx);
 }
 
-void cher2k_combine_kernel_do(
+aclError cher2k_combine_kernel_do(
     uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* c, uint8_t* alphaGm, uint8_t* betaGm,
     const Cher2kCombineTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cher2k_combine_kernel<<<numBlocks, nullptr, stream>>>(t1, t2, t3, t4, c, alphaGm, betaGm, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
 // ==========================================================================
@@ -3048,20 +3054,26 @@ extern "C" __global__ __aicore__ void cher2k_fused4_mix_kernel(
     }
 }
 
-void cher2k_fused4_do(
+aclError cher2k_fused4_do(
     uint32_t numBlocks, void* stream, uint8_t* x1, uint8_t* x2, uint8_t* y1, uint8_t* y2, uint8_t* c1, uint8_t* c2,
     uint8_t* c3, uint8_t* c4, const GemmTilingData& tilingData)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cher2k_fused4_kernel<<<numBlocks, nullptr, stream>>>(x1, x2, y1, y2, c1, c2, c3, c4, tilingData);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void cher2k_fused4_mix_do(
+aclError cher2k_fused4_mix_do(
     uint32_t numBlocks, void* stream, uint8_t* x1, uint8_t* x2, uint8_t* y1, uint8_t* y2, uint8_t* c1, uint8_t* c2,
     uint8_t* c3, uint8_t* c4, const GemmTilingData& tilingData, uint32_t foldMode,
     const Cher2kCombineParams& combineParams)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cher2k_fused4_mix_kernel<<<numBlocks, nullptr, stream>>>(
         x1, x2, y1, y2, c1, c2, c3, c4, tilingData, foldMode, combineParams);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
 #endif // ASC_DEVKIT_GE_9_1
@@ -3104,7 +3116,10 @@ __simt_callee__ __aicore__ inline void Cher2kSimtDotPair(
         // (i,p) times the conjugate of A at (j,p), not a reuse of the P operands.
         // Reusing the P loads computed the conjugate of P instead of Q, which
         // broke every off-diagonal element and zeroed the imaginary part.
-        uint64_t aOffI, bOffJ, aOffJ, bOffI;
+        uint64_t aOffI;
+        uint64_t bOffJ;
+        uint64_t aOffJ;
+        uint64_t bOffI;
         if (transN != 0) {
             // N: A(n×k), B(n×k) — A at (i,p), B at (j,p) for P / A at (j,p),
             // B at (i,p) for Q
@@ -3246,15 +3261,19 @@ extern "C" __global__ __aicore__ void cher2k_simt_small_kernel(
     const uint32_t uploUpper = (tiling.uploMode == ACLBLAS_UPPER) ? 1U : 0U;
     const uint32_t transN = (tiling.transN != 0) ? 1U : 0U;
     const uint32_t rows = rowEnd - rowStart;
+    const dim3 simtBlocks(CHER2K_ARCH35_SIMT_THREADS, 1, 1);
     asc_vf_call<Cher2kSimtCompute>(
-        dim3{CHER2K_ARCH35_SIMT_THREADS, 1, 1}, tiling.n, tiling.k, tiling.lda, tiling.ldb, tiling.ldc, rowStart, rows,
-        uploUpper, transN, alphaReal, alphaImag, beta, reinterpret_cast<__gm__ const float*>(a),
-        reinterpret_cast<__gm__ const float*>(b), reinterpret_cast<__gm__ float*>(c));
+        simtBlocks, tiling.n, tiling.k, tiling.lda, tiling.ldb, tiling.ldc, rowStart, rows, uploUpper, transN,
+        alphaReal, alphaImag, beta, reinterpret_cast<__gm__ const float*>(a), reinterpret_cast<__gm__ const float*>(b),
+        reinterpret_cast<__gm__ float*>(c));
 }
 
-void cher2k_simt_small_do(
+aclError cher2k_simt_small_do(
     uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* alphaGm, uint8_t* betaGm, const Cher2kSimtTilingData& tiling,
     uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cher2k_simt_small_kernel<<<numBlocks, nullptr, stream>>>(a, b, c, alphaGm, betaGm, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

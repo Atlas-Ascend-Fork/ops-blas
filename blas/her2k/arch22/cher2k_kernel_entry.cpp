@@ -471,9 +471,9 @@ __aicore__ inline void Cher2kTinySquareApplyBeta(
     const uint64_t cOffset = (static_cast<uint64_t>(col) * tiling.ldc + rowBegin) * 2ULL;
     const uint32_t oldBytes = count * 2U * sizeof(float);
     const uint32_t oldAlignedBytes = (oldBytes + 31U) & ~31U;
+    const uint8_t oldPadTail = static_cast<uint8_t>((oldAlignedBytes - oldBytes) / sizeof(float));
     const DataCopyExtParams oldCopy{1U, oldBytes, 0U, 0U, 0U};
-    const DataCopyPadExtParams<float> oldPad{
-        oldBytes != oldAlignedBytes, 0U, static_cast<uint8_t>((oldAlignedBytes - oldBytes) / sizeof(float)), 0.0f};
+    const DataCopyPadExtParams<float> oldPad(oldBytes != oldAlignedBytes, 0U, oldPadTail, 0.0f);
     DataCopyPad(aAos, cG[cOffset], oldCopy, oldPad);
     SetFlag<HardEvent::MTE2_V>(mte2ToV);
     WaitFlag<HardEvent::MTE2_V>(mte2ToV);
@@ -1262,7 +1262,7 @@ inline bool TryLaunchCher2kDirectNormalPanel(
     return true;
 }
 
-void cher2k_kernel_do(
+inline void Cher2kDispatchGraph(
     GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR workspace, const Cher2kTilingData& tiling, void* stream,
     bool skipPreprocess, GM_ADDR alpha, GM_ADDR beta, GM_ADDR interleaveOffsets)
 {
@@ -1301,4 +1301,14 @@ void cher2k_kernel_do(
         }
     }
     LaunchCher2kEpilogue(c, workspace, tiling, stream, alpha, beta, postprocessBlocks);
+}
+
+aclError cher2k_kernel_do(
+    GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR workspace, const Cher2kTilingData& tiling, void* stream,
+    bool skipPreprocess, GM_ADDR alpha, GM_ADDR beta, GM_ADDR interleaveOffsets)
+{
+    // 发射前清线程级残留错误，保证返回值只上报本次调用图内发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    Cher2kDispatchGraph(a, b, c, workspace, tiling, stream, skipPreprocess, alpha, beta, interleaveOffsets);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

@@ -470,15 +470,18 @@ aclblasStatus_t ValidateCher2kNullOutput(const aclblasComplex* alpha, int k, con
     return ACLBLAS_STATUS_INVALID_VALUE;
 }
 
-bool TryLaunchCher2kSmallIngress(
+// Returns whether the small-ingress path took over the launch through `handled`;
+// the returned status is only meaningful when `handled` is true.
+aclblasStatus_t TryLaunchCher2kSmallIngress(
     _aclblas_handle* h, aclblasFillMode_t uplo, aclblasOperation_t trans, int n, int k, const aclblasComplex* alpha,
     const aclblasComplex* a, int lda, const aclblasComplex* b, int ldb, const float* beta, aclblasComplex* c, int ldc,
-    bool alphaDevice, bool betaDevice)
+    bool alphaDevice, bool betaDevice, bool& handled)
 {
+    handled = false;
     const bool smallIngress = n <= 32 || (n <= 128 && k <= 4);
     const bool smallOutputAligned = IsCher2kSmallOutputAligned(uplo, trans, n, ldc);
     if (!smallIngress || !smallOutputAligned || alphaDevice != betaDevice) {
-        return false;
+        return ACLBLAS_STATUS_SUCCESS;
     }
     Cher2kTilingData tiling{};
     tiling.n = static_cast<uint32_t>(n);
@@ -500,14 +503,19 @@ bool TryLaunchCher2kSmallIngress(
     GM_ADDR interleaveOffsets = nullptr;
     if (GetCher2kInterleaveOffsets(h, interleaveOffsets) != ACLBLAS_STATUS_SUCCESS) {
         // The shared path below retries the allocation and reports the failure.
-        return false;
+        return ACLBLAS_STATUS_SUCCESS;
     }
-    cher2k_kernel_do(
+    handled = true;
+    const aclError launchErr = cher2k_kernel_do(
         reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(a)),
         reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(b)), reinterpret_cast<GM_ADDR>(c), nullptr, tiling,
         h->stream, false, alphaDevice ? reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(alpha)) : nullptr,
         betaDevice ? reinterpret_cast<GM_ADDR>(const_cast<float*>(beta)) : nullptr, interleaveOffsets);
-    return true;
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCher2k", "cher2k small-ingress kernel launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 aclblasStatus_t PrepareCher2kLaunchBuffers(
@@ -561,12 +569,16 @@ aclblasStatus_t BuildAndLaunchCher2k(
     if (status != ACLBLAS_STATUS_SUCCESS) {
         return status;
     }
-    cher2k_kernel_do(
+    const aclError launchErr = cher2k_kernel_do(
         reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(a)),
         reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(b)), reinterpret_cast<GM_ADDR>(c),
         reinterpret_cast<GM_ADDR>(GetEffectiveWorkspace(h)), tiling, h->stream, false,
         deviceScalarFast ? reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(alpha)) : nullptr,
         deviceScalarFast ? reinterpret_cast<GM_ADDR>(const_cast<float*>(beta)) : nullptr, interleaveOffsets);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCher2k", "cher2k_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -615,10 +627,11 @@ extern "C" aclblasStatus_t aclblasCher2k(
     // Kernel dispatch allocates via std::vector/aclrt; a std::exception here
     // must not cross the extern "C" boundary (sgemm_grouped_batched contract).
     try {
-        const bool smallIngressOk = TryLaunchCher2kSmallIngress(
-            h, uplo, trans, n, k, alpha, a, lda, b, ldb, beta, c, ldc, alphaDevice, betaDevice);
-        if (smallIngressOk) {
-            return ACLBLAS_STATUS_SUCCESS;
+        bool smallIngressHandled = false;
+        const aclblasStatus_t smallIngressStatus = TryLaunchCher2kSmallIngress(
+            h, uplo, trans, n, k, alpha, a, lda, b, ldb, beta, c, ldc, alphaDevice, betaDevice, smallIngressHandled);
+        if (smallIngressHandled) {
+            return smallIngressStatus;
         }
 
         // Device scalars stay in GM; host scalars are read once to select the graph.

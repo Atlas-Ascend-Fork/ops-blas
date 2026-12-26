@@ -24,6 +24,7 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "cher2k_tiling_data.h"
 #include "gemm/arch35/gemm_tiling_data.h"
 
@@ -31,7 +32,8 @@
 // Reads column-major complex A and B from GM, splits each into real/imag float
 // matrices in GM (tightly packed, row stride equals the physical row count).
 // Core split: cores below tiling.splitCore process A, the rest process B.
-void cher2k_deinterleave_kernel_do(
+// Returns the launch status of this phase (ACL_SUCCESS or the launch error).
+aclError cher2k_deinterleave_kernel_do(
     uint8_t* a, uint8_t* b, uint8_t* ar, uint8_t* ai, uint8_t* br, uint8_t* bi,
     const Cher2kDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream);
 
@@ -43,7 +45,8 @@ void cher2k_deinterleave_kernel_do(
 // the shared kernel receives (host maps X and Y so the products land in the same
 // GM areas as before).
 // tiling uses the shared GemmTilingData (gemm/arch35/gemm_tiling_data.h).
-void cher2k_fused4_do(
+// Returns the launch status of this phase (ACL_SUCCESS or the launch error).
+aclError cher2k_fused4_do(
     uint32_t numBlocks, void* stream, uint8_t* x1, uint8_t* x2, uint8_t* y1, uint8_t* y2, uint8_t* c1, uint8_t* c2,
     uint8_t* c3, uint8_t* c4, const GemmTilingData& tilingData);
 
@@ -52,7 +55,8 @@ void cher2k_fused4_do(
 // the AIV sink (CHER2K_FOLD_STORE4 / CHER2K_FOLD_PRPI, cher2k_tiling_data.h).
 // The 4 output pointers keep the c1..c4 meaning; under CHER2K_FOLD_PRPI only
 // c1 (PR) and c3 (PI) receive data.
-void cher2k_fused4_mix_do(
+// Returns the launch status of this phase (ACL_SUCCESS or the launch error).
+aclError cher2k_fused4_mix_do(
     uint32_t numBlocks, void* stream, uint8_t* x1, uint8_t* x2, uint8_t* y1, uint8_t* y2, uint8_t* c1, uint8_t* c2,
     uint8_t* c3, uint8_t* c4, const GemmTilingData& tilingData, uint32_t foldMode,
     const Cher2kCombineParams& combineParams);
@@ -83,7 +87,8 @@ void cher2k_fused4_mix_do(
 // derives alphaReal/alphaImag/betaVal/isAlphaZero/isBetaZero (the tiling fields
 // are placeholders on this path); the host no longer stages them through a
 // device-to-host scalar read inside the timed window (~24us/call).
-void cher2k_combine_kernel_do(
+// Returns the launch status of this phase (ACL_SUCCESS or the launch error).
+aclError cher2k_combine_kernel_do(
     uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* c, uint8_t* alphaGm, uint8_t* betaGm,
     const Cher2kCombineTilingData& tiling, uint32_t numBlocks, void* stream);
 
@@ -100,6 +105,7 @@ void cher2k_combine_kernel_do(
 // [iter34] alphaGm/betaGm are the device pointers of alpha ({real,imag}) and
 // beta; the kernel reads them from GM instead of the tiling placeholders (the
 // host no longer stages them via a D2H read + stream sync).
-void cher2k_simt_small_do(
+// Returns the launch status of this phase (ACL_SUCCESS or the launch error).
+aclError cher2k_simt_small_do(
     uint8_t* a, uint8_t* b, uint8_t* c, uint8_t* alphaGm, uint8_t* betaGm, const Cher2kSimtTilingData& tiling,
     uint32_t numBlocks, void* stream);

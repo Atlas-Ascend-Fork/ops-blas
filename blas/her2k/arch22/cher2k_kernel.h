@@ -11,6 +11,7 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "cher2k_tiling_data.h"
 
 #ifndef GM_ADDR
@@ -38,6 +39,8 @@ constexpr uint32_t CHER2K_POST_TRANSPOSE_OFFSET = CHER2K_TINY_INTERLEAVE_OFFSET 
 constexpr uint32_t CHER2K_POST_TRANSPOSE_COUNT = CHER2K_POST_TRANSPOSE_ROWS * CHER2K_POST_TRANSPOSE_COLS;
 constexpr uint32_t CHER2K_INTERLEAVE_OFFSET_COUNT = CHER2K_POST_TRANSPOSE_OFFSET + CHER2K_POST_TRANSPOSE_COUNT;
 
-void cher2k_kernel_do(
+// Returns the launch status of the whole dispatch graph (ACL_SUCCESS, or the
+// thread-level launch error of the first failing launch inside the graph).
+aclError cher2k_kernel_do(
     GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR workspace, const Cher2kTilingData& tiling, void* stream,
     bool skipPreprocess = false, GM_ADDR alpha = nullptr, GM_ADDR beta = nullptr, GM_ADDR interleaveOffsets = nullptr);
