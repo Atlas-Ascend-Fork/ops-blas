@@ -56,10 +56,13 @@ extern "C" __global__ __aicore__ void cherk_deinterleave_kernel(
     ProcessDeinterleaveLoop<true, CHERK_ARCH35_SCALE_BLOCK, CHERK_ARCH35_ELEMENTS_PER_BLOCK>(ctx);
 }
 
-void cherk_deinterleave_kernel_do(
+aclError cherk_deinterleave_kernel_do(
     uint8_t* a, uint8_t* ar, uint8_t* ai, const CherkDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cherk_deinterleave_kernel<<<numBlocks, nullptr, stream>>>(a, ar, ai, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
 extern "C" __global__ __aicore__ void cherk_combine_kernel(
@@ -73,9 +76,12 @@ extern "C" __global__ __aicore__ void cherk_combine_kernel(
     ProcessLoop<true, CHERK_ARCH35_SCALE_BLOCK, CHERK_ARCH35_ELEMENTS_PER_BLOCK>(ctx, tiling.alphaVal, 0.0f);
 }
 
-void cherk_combine_kernel_do(
+aclError cherk_combine_kernel_do(
     uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* c, const CherkCombineTilingData& tiling,
     uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     cherk_combine_kernel<<<numBlocks, nullptr, stream>>>(t1, t2, t3, t4, c, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

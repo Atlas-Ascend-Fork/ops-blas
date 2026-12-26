@@ -11,13 +11,16 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "cherk_tiling_data.h"
 
 #ifndef GM_ADDR
 #define GM_ADDR uint8_t*
 #endif
 
-void cherk_arch22_kernel_do(
+// Returns the launch status of the whole dispatch graph (ACL_SUCCESS, or the
+// thread-level launch error of the first failing launch inside the graph).
+aclError cherk_arch22_kernel_do(
     GM_ADDR alpha, GM_ADDR a, GM_ADDR beta, GM_ADDR c, GM_ADDR workspace, GM_ADDR metadata,
     const CherkArch22TilingData& tiling, void* stream);
 

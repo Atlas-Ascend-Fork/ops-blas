@@ -46,17 +46,16 @@ __aicore__ inline void LoadCherkOldColumn(
     AscendC::PipeBarrier<PIPE_V>();
     const uint32_t oldBytes = count * 2U * sizeof(float);
     const uint32_t alignedBytes = (oldBytes + 31U) & ~31U;
+    const uint8_t padTail = static_cast<uint8_t>((alignedBytes - oldBytes) / sizeof(float));
     const AscendC::DataCopyExtParams copy{1U, oldBytes, 0U, 0U, 0U};
-    const AscendC::DataCopyPadExtParams<float> pad{
-        alignedBytes != oldBytes, 0U, static_cast<uint8_t>((alignedBytes - oldBytes) / sizeof(float)), 0.0f};
+    const AscendC::DataCopyPadExtParams<float> pad(alignedBytes != oldBytes, 0U, padTail, 0.0f);
     AscendC::DataCopyPad(aos, c[cOffset], copy, pad);
     AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(mte2ToV);
     AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(mte2ToV);
     uint64_t reserved = 0ULL;
-    AscendC::GatherMask(
-        oldReal, aos, 1U, false, 0U, {1U, static_cast<uint16_t>((planeSize + 31U) / 32U), 8U, 8U}, reserved);
-    AscendC::GatherMask(
-        oldImag, aos, 2U, false, 0U, {1U, static_cast<uint16_t>((planeSize + 31U) / 32U), 8U, 8U}, reserved);
+    const AscendC::GatherMaskParams gatherParams{1U, static_cast<uint16_t>((planeSize + 31U) / 32U), 8U, 8U};
+    AscendC::GatherMask(oldReal, aos, 1U, false, 0U, gatherParams, reserved);
+    AscendC::GatherMask(oldImag, aos, 2U, false, 0U, gatherParams, reserved);
     AscendC::PipeBarrier<PIPE_V>();
     AscendC::Muls(oldReal, oldReal, beta, planeSize);
     AscendC::Muls(oldImag, oldImag, beta, planeSize);
@@ -330,11 +329,11 @@ __aicore__ inline bool LoadTinyVectorInput(TinyVectorContext<N>& ctx, const Cher
     AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(ctx.events.vToMte2);
     const uint32_t bytes = tiling.n * 2U * sizeof(float);
     const uint32_t aligned = (bytes + 31U) & ~31U;
+    const uint8_t padTail = static_cast<uint8_t>((aligned - bytes) / sizeof(float));
     const AscendC::DataCopyExtParams copy{
         static_cast<uint16_t>(tiling.k), bytes, static_cast<uint32_t>((tiling.lda - tiling.n) * 2U * sizeof(float)),
         static_cast<uint32_t>((N * 2U * sizeof(float) - aligned) / 32U), 0U};
-    const AscendC::DataCopyPadExtParams<float> pad{
-        aligned != bytes, 0U, static_cast<uint8_t>((aligned - bytes) / sizeof(float)), 0.0f};
+    const AscendC::DataCopyPadExtParams<float> pad(aligned != bytes, 0U, padTail, 0.0f);
     AscendC::DataCopyPad(ctx.aos, ctx.a, copy, pad);
     AscendC::DataCopy(
         ctx.interleaveOffsets, ctx.metadata[CHERK_ARCH22_META_TINY_INTERLEAVE_OFFSET],
@@ -514,18 +513,22 @@ __aicore__ inline void CherkArch22TinyVectorImpl(
     CherkArch22RunTinyVector<TINY_N>(aGm, cGm, metadataGm, tiling, alpha, beta);
 }
 
-#define CHERK_TINY_VECTOR_KERNEL(N)                                                     \
-    extern "C" __global__ __aicore__ void cherk_arch22_tiny_vector_##N##_kernel(        \
-        GM_ADDR alphaGm, GM_ADDR aGm, GM_ADDR betaGm, GM_ADDR cGm, GM_ADDR metadataGm,  \
-        const CherkArch22TilingData tiling)                                             \
-    {                                                                                   \
-        KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);                                 \
-        CherkArch22TinyVectorImpl<N##U>(alphaGm, aGm, betaGm, cGm, metadataGm, tiling); \
-    }
+// 8/16 两个 tiny vector 入口内核：同一模板实现的两份显式实例（原宏生成写法
+// 会让静态检查引擎把后续命名空间整体误归入宏"函数"统计，改为显式函数消除歧义）。
+extern "C" __global__ __aicore__ void cherk_arch22_tiny_vector_8_kernel(
+    GM_ADDR alphaGm, GM_ADDR aGm, GM_ADDR betaGm, GM_ADDR cGm, GM_ADDR metadataGm, const CherkArch22TilingData tiling)
+{
+    KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
+    CherkArch22TinyVectorImpl<8U>(alphaGm, aGm, betaGm, cGm, metadataGm, tiling);
+}
 
-CHERK_TINY_VECTOR_KERNEL(8)
-CHERK_TINY_VECTOR_KERNEL(16)
-#undef CHERK_TINY_VECTOR_KERNEL
+extern "C" __global__ __aicore__ void cherk_arch22_tiny_vector_16_kernel(
+    GM_ADDR alphaGm, GM_ADDR aGm, GM_ADDR betaGm, GM_ADDR cGm, GM_ADDR metadataGm, const CherkArch22TilingData tiling)
+{
+    KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
+    CherkArch22TinyVectorImpl<16U>(alphaGm, aGm, betaGm, cGm, metadataGm, tiling);
+}
+
 /** Vector-reduction path for the UPPER/OP_N square tiny family. */
 namespace {
 template <uint32_t N>
@@ -599,8 +602,9 @@ __aicore__ inline bool LoadTinyTransposeInput(TinyTransposeContext<N>& ctx, cons
     AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(ctx.events.vToMte2);
     const AscendC::DataCopyExtParams copy{
         static_cast<uint16_t>(tiling.k), bytes, (tiling.lda - tiling.n) * 8U, (N * 8U - aligned) / 32U, 0U};
-    AscendC::DataCopyPad(
-        ctx.aos, ctx.a, copy, {aligned != bytes, 0U, static_cast<uint8_t>((aligned - bytes) / 4U), 0.0f});
+    const AscendC::DataCopyPadExtParams<float> pad(
+        aligned != bytes, 0U, static_cast<uint8_t>((aligned - bytes) / 4U), 0.0f);
+    AscendC::DataCopyPad(ctx.aos, ctx.a, copy, pad);
     AscendC::DataCopy(ctx.transposeOffsets, ctx.metadata[TRANSPOSE_OFFSET], TRANSPOSE_COUNT);
     AscendC::DataCopy(ctx.interleaveOffsets, ctx.metadata[INTERLEAVE_OFFSET], INTERLEAVE_COUNT);
     AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(ctx.events.mte2ToV);
@@ -1072,8 +1076,8 @@ void LaunchGeneralPath(
 }
 } // namespace
 
-/** Stream-ordered host-visible launch graph. */
-void cherk_arch22_kernel_do(
+namespace {
+void CherkArch22DispatchGraph(
     GM_ADDR alpha, GM_ADDR a, GM_ADDR beta, GM_ADDR c, GM_ADDR workspace, GM_ADDR metadata,
     const CherkArch22TilingData& tiling, void* stream)
 {
@@ -1086,4 +1090,16 @@ void cherk_arch22_kernel_do(
         return;
     }
     LaunchGeneralPath(alpha, a, beta, c, workspace, metadata, tiling, stream);
+}
+} // namespace
+
+/** Stream-ordered host-visible launch graph. */
+aclError cherk_arch22_kernel_do(
+    GM_ADDR alpha, GM_ADDR a, GM_ADDR beta, GM_ADDR c, GM_ADDR workspace, GM_ADDR metadata,
+    const CherkArch22TilingData& tiling, void* stream)
+{
+    // 发射前清线程级残留错误，保证返回值只上报本次调用图内发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+    CherkArch22DispatchGraph(alpha, a, beta, c, workspace, metadata, tiling, stream);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

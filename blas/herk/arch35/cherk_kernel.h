@@ -20,11 +20,13 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "cherk_tiling_data.h"
 
 // Phase 0: Deinterleave complex A → Ar, Ai (AIV-only)
 // Reads complex A from GM, splits into real/imag float matrices in GM.
-void cherk_deinterleave_kernel_do(
+// Returns the launch status of this phase (ACL_SUCCESS or the launch error).
+aclError cherk_deinterleave_kernel_do(
     uint8_t* a, uint8_t* ar, uint8_t* ai, const CherkDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream);
 
 // Phase 2: Combine/Scale/Hermitian kernel (AIV-only)
@@ -32,6 +34,7 @@ void cherk_deinterleave_kernel_do(
 //   Cr = t1 + t2 (symmetric), Ci = t3 - t4 (anti-symmetric, diagonal = 0)
 //   C = alpha * (Cr + i*Ci) + beta * C_old
 //   Only writes uplo triangle; diagonal imaginary part is forced to zero.
-void cherk_combine_kernel_do(
+// Returns the launch status of this phase (ACL_SUCCESS or the launch error).
+aclError cherk_combine_kernel_do(
     uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* c, const CherkCombineTilingData& tiling,
     uint32_t numBlocks, void* stream);

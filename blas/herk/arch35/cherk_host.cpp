@@ -349,9 +349,13 @@ static aclblasStatus_t RunCherkGemmPhase(
     uint32_t deintBlocks = aivCoreNum;
 
     OP_LOGI(OP_TAG, "launching deinterleave kernel: aivBlocks=%u", deintBlocks);
-    cherk_deinterleave_kernel_do(
+    const aclError launchErr = cherk_deinterleave_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(A)), reinterpret_cast<uint8_t*>(dAr),
         reinterpret_cast<uint8_t*>(dAi), deintTiling, deintBlocks, stream);
+    aclblasStatus_t st = CherkCheckGemmLaunch("cherk_deinterleave_kernel_do", launchErr);
+    if (st != ACLBLAS_STATUS_SUCCESS) {
+        return st;
+    }
 
     // Phase 1: 4 real GEMM launches (transa/transb derived from HERK trans)
     aclblasOperation_t transaGemm = (trans == ACLBLAS_OP_N) ? ACLBLAS_OP_N : ACLBLAS_OP_T;
@@ -364,7 +368,7 @@ static aclblasStatus_t RunCherkGemmPhase(
     uint32_t numBlocks = static_cast<uint32_t>(cubeTiling.usedCoreNum);
     OP_LOGI(OP_TAG, "launching 4 gemm kernels: aicBlocks=%u", numBlocks);
 
-    aclblasStatus_t st = CherkLaunchGemm4(numBlocks, stream, dAr, dAi, dT1, dT2, dT3, dT4, cubeTiling, trans);
+    st = CherkLaunchGemm4(numBlocks, stream, dAr, dAi, dT1, dT2, dT3, dT4, cubeTiling, trans);
     if (st != ACLBLAS_STATUS_SUCCESS) {
         return st;
     }
@@ -425,11 +429,10 @@ static aclblasStatus_t LaunchCherkKernel(
 
     OP_LOGI(OP_TAG, "launching combine kernel: aivCores=%u", usedAivCoreNum);
     aclrtStream stream = h->stream;
-    cherk_combine_kernel_do(
+    const aclError launchErr = cherk_combine_kernel_do(
         reinterpret_cast<uint8_t*>(dT1), reinterpret_cast<uint8_t*>(dT2), reinterpret_cast<uint8_t*>(dT3),
         reinterpret_cast<uint8_t*>(dT4), reinterpret_cast<uint8_t*>(C), combineTiling, usedAivCoreNum, stream);
-
-    return ACLBLAS_STATUS_SUCCESS;
+    return CherkCheckGemmLaunch("cherk_combine_kernel_do", launchErr);
 }
 
 // ==========================================================================

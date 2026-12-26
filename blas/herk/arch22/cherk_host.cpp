@@ -324,11 +324,15 @@ extern "C" aclblasStatus_t aclblasCherk(
                 return ACLBLAS_STATUS_ALLOC_FAILED;
             }
         }
-        cherk_arch22_kernel_do(
+        const aclError launchErr = cherk_arch22_kernel_do(
             reinterpret_cast<GM_ADDR>(const_cast<float*>(alpha)),
             reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(a)),
             reinterpret_cast<GM_ADDR>(const_cast<float*>(beta)), reinterpret_cast<GM_ADDR>(c),
             reinterpret_cast<GM_ADDR>(workspace), metadata, tiling, internalHandle->stream);
+        if (launchErr != ACL_SUCCESS) {
+            OP_LOGE(OP_TAG, "aclblasCherk: kernel launch failed: %d", static_cast<int>(launchErr));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
     } catch (const std::exception&) {
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
