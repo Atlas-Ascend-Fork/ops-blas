@@ -92,7 +92,14 @@ aclblasStatus_t aclblasStpsv(
     // Determine execution path: numThreads=0 → scalar, numThreads>0 → SIMT
     uint32_t numThreads = 0;
     if (static_cast<uint32_t>(n) >= SIMT_THRESHOLD) {
-        numThreads = std::min(CeilAlign<uint32_t>(static_cast<uint32_t>(n), SIMT_MIN_THREAD_NUM), SIMT_MAX_THREAD_NUM);
+        // The SIMT reduction halves blockDim.x each round and therefore requires
+        // a power-of-two thread count. CeilAlign can produce 384/640 for sizes
+        // just above 256/512, which drops terms in the tree reduction.
+        numThreads = SIMT_MIN_THREAD_NUM;
+        while (numThreads < static_cast<uint32_t>(n) &&
+               numThreads <= SIMT_MAX_THREAD_NUM / 2) {
+            numThreads <<= 1;
+        }
     }
 
     StpsvTilingData tiling{};
