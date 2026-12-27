@@ -16,8 +16,12 @@
 #include <iostream>
 #include <vector>
 #include <cstdint>
+#include <cstring>
 #include <algorithm>
+#include <exception>
 #include <iterator>
+#include <map>
+#include <mutex>
 #include "acl/acl.h"
 #include "cann_ops_blas.h"
 #include "cann_ops_blas_common.h"
@@ -94,6 +98,64 @@ CopyTilingData CalTilingData(uint32_t totalEleNum, uint32_t vecCoreNum)
     return tilingData;
 }
 
+// tiling 缓冲生命周期（免同步，stpsv/ctrsv/ctpsv 先例）：tiling GM 缓冲按 stream 维度
+// 进程级缓存复用，aclrtMemcpyAsync 与 kernel 同 stream 下发——同 stream 任务天然按序，
+// 下一轮 H2D 必然排在上一轮 kernel 读完之后执行，无竞态、无阻塞、无泄漏（每 stream
+// 一个缓冲，sizeof(CopyTilingData) 足迹，进程生命周期驻留）。issue #1974 的核函数
+// Init 阶段异步读 tiling 的 UAF 风险由此消除：缓冲不再随调用释放。内容去重：同 stream
+// 连续调用 tiling 逐字节相同时跳过 H2D。
+struct CopyTilingSlot {
+    uint8_t* dev = nullptr;
+    CopyTilingData last = {};
+    bool valid = false;
+    std::mutex mu; // 序列化同 stream 并发调用的去重读改写（跨 stream 由池锁隔离）
+};
+
+static CopyTilingSlot* CopyGetTilingSlot(void* stream)
+{
+    static std::mutex poolMu;
+    static std::map<void*, CopyTilingSlot> pool;
+    std::lock_guard<std::mutex> lock(poolMu);
+    auto it = pool.find(stream);
+    if (it != pool.end()) {
+        return &it->second;
+    }
+    // 槽内含 std::mutex（不可拷贝）——try_emplace 原位默认构造，dev 事后回填
+    auto ins = pool.try_emplace(stream);
+    uint8_t* buf = nullptr;
+    if (aclrtMalloc(reinterpret_cast<void**>(&buf), sizeof(CopyTilingData), ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) {
+        pool.erase(ins.first);
+        return nullptr;
+    }
+    ins.first->second.dev = buf;
+    return &ins.first->second;
+}
+
+// tiling 槽 H2D 去重 + kernel 下发。锁覆盖「去重判定 + H2D + kernel 下发」全序
+// （TOCTOU 防护，stpsv/ctrsv 先例）；异步返回，无内部同步。
+static aclblasStatus_t CopyLaunchKernel(
+    const CopyTilingData& tiling, uint8_t* x, uint8_t* y, uint32_t numBlocks, void* useStream)
+{
+    CopyTilingSlot* tilingSlot = CopyGetTilingSlot(useStream);
+    if (tilingSlot == nullptr || tilingSlot->dev == nullptr) {
+        return ACLBLAS_STATUS_ALLOC_FAILED;
+    }
+    std::lock_guard<std::mutex> lock(tilingSlot->mu);
+    if (!tilingSlot->valid || std::memcmp(&tilingSlot->last, &tiling, sizeof(CopyTilingData)) != 0) {
+        const aclError copyRet = aclrtMemcpyAsync(
+            tilingSlot->dev, sizeof(CopyTilingData), &tiling, sizeof(CopyTilingData), ACL_MEMCPY_HOST_TO_DEVICE,
+            useStream);
+        if (copyRet != ACL_SUCCESS) {
+            LOG_PRINT("aclrtMemcpyAsync failed. ERROR: %d\n", copyRet);
+            return ACLBLAS_STATUS_INTERNAL_ERROR;
+        }
+        tilingSlot->last = tiling;
+        tilingSlot->valid = true;
+    }
+    scopy_kernel_do(x, y, nullptr, tilingSlot->dev, numBlocks, useStream);
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 aclblasStatus_t aclblasScopy_legacy(
     aclblasHandle_t handle, uint8_t* x, uint8_t* y, const int64_t n, const int64_t incx, const int64_t incy)
 {
@@ -114,21 +176,17 @@ aclblasStatus_t aclblasScopy_legacy(
     uint32_t numBlocks = 8;
     CopyTilingData tiling = CalTilingData(n, numBlocks);
 
-    uint8_t* tilingDevice = nullptr;
-    aclError aclRet = aclrtMalloc((void**)&tilingDevice, sizeof(CopyTilingData), ACL_MEM_MALLOC_HUGE_FIRST);
-    CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMalloc failed. ERROR: %d\n", aclRet);
-              return ACLBLAS_STATUS_ALLOC_FAILED);
-
-    aclRet =
-        aclrtMemcpy(tilingDevice, sizeof(CopyTilingData), &tiling, sizeof(CopyTilingData), ACL_MEMCPY_HOST_TO_DEVICE);
-    CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMemcpy failed. ERROR: %d\n", aclRet); aclrtFree(tilingDevice);
-              return ACLBLAS_STATUS_INTERNAL_ERROR);
-
-    scopy_kernel_do(x, y, nullptr, tilingDevice, numBlocks, useStream);
-
-    aclrtFree(tilingDevice);
-
-    return ACLBLAS_STATUS_SUCCESS;
+    // Kernel dispatch allocates via the per-stream tiling slot pool (static
+    // std::map first-miss insertion) and aclrt device buffers; a std::exception
+    // here must not cross the extern "C" boundary (sgemm_grouped_batched
+    // contract). Parameter validation stays outside the guard.
+    try {
+        // 异步返回：无内部同步；调用方读回前自行 aclrtSynchronizeStream
+        return CopyLaunchKernel(tiling, x, y, numBlocks, useStream);
+    } catch (const std::exception&) {
+        LOG_PRINT("aclblasScopy_legacy: host exception in kernel dispatch path\n");
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 }
 
 aclblasStatus_t aclblasCcopy(
@@ -160,21 +218,17 @@ aclblasStatus_t aclblasCcopy(
     const bool strided = (incx != 1 || incy != 1);
     CopyTilingData tiling = CalTilingData(static_cast<uint64_t>(n) * 2, numBlocks);
 
-    uint8_t* tilingDevice = nullptr;
-    aclError aclRet = aclrtMalloc((void**)&tilingDevice, sizeof(CopyTilingData), ACL_MEM_MALLOC_HUGE_FIRST);
-    CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMalloc failed. ERROR: %d\n", aclRet);
-              return ACLBLAS_STATUS_ALLOC_FAILED);
-
-    aclRet =
-        aclrtMemcpy(tilingDevice, sizeof(CopyTilingData), &tiling, sizeof(CopyTilingData), ACL_MEMCPY_HOST_TO_DEVICE);
-    CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMemcpy failed. ERROR: %d\n", aclRet); aclrtFree(tilingDevice);
-              return ACLBLAS_STATUS_INTERNAL_ERROR);
-
-    scopy_kernel_do(
-        reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(y), nullptr,
-        tilingDevice, numBlocks, useStream);
-
-    aclrtFree(tilingDevice);
-
-    return ACLBLAS_STATUS_SUCCESS;
+    // Kernel dispatch allocates via the per-stream tiling slot pool (static
+    // std::map first-miss insertion) and aclrt device buffers; a std::exception
+    // here must not cross the extern "C" boundary (sgemm_grouped_batched
+    // contract). Parameter validation stays outside the guard.
+    try {
+        // 异步返回：无内部同步；调用方读回前自行 aclrtSynchronizeStream
+        return CopyLaunchKernel(
+            tiling, reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(y),
+            numBlocks, useStream);
+    } catch (const std::exception&) {
+        LOG_PRINT("aclblasCcopy: host exception in kernel dispatch path\n");
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 }
