@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
@@ -326,8 +326,8 @@ static aclblasStatus_t CalcBatchedPerCoreWorkload(
     const int64_t totalTasks64 = static_cast<int64_t>(prob.batchCount) * tiling.mBlocks * tiling.nBlocks;
     if (totalTasks64 > std::numeric_limits<int32_t>::max()) {
         OP_LOGE(
-            "aclblasGemmBatchedEx", "total task count is too large: batch=%d, mBlocks=%d, nBlocks=%d",
-            prob.batchCount, tiling.mBlocks, tiling.nBlocks);
+            "aclblasGemmBatchedEx", "total task count is too large: batch=%d, mBlocks=%d, nBlocks=%d", prob.batchCount,
+            tiling.mBlocks, tiling.nBlocks);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     tiling.totalTasks = static_cast<int32_t>(totalTasks64);
@@ -554,6 +554,65 @@ static aclblasStatus_t SetupPostProcessWorkspace(
     return ACLBLAS_STATUS_SUCCESS;
 }
 
+// issue #1976: 拒绝式标量位置校验（对齐 gemm_strided_batched_ex 已合入口径）
+static aclblasStatus_t RejectDeviceScalars(const char* opName, const void* alpha, const void* beta)
+{
+    bool alphaIsDevice = false;
+    bool betaIsDevice = false;
+    const aclblasStatus_t alphaLocSt = CheckPtrLocation(alpha, &alphaIsDevice);
+    if (alphaLocSt != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(opName, "alpha/beta pointer location query failed, st=%d", static_cast<int>(alphaLocSt));
+        return alphaLocSt;
+    }
+    const aclblasStatus_t betaLocSt = CheckPtrLocation(beta, &betaIsDevice);
+    if (betaLocSt != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(opName, "alpha/beta pointer location query failed, st=%d", static_cast<int>(betaLocSt));
+        return betaLocSt;
+    }
+    if (alphaIsDevice || betaIsDevice) {
+        OP_LOGE(opName, "arch35 alpha/beta support host pointer only");
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+// Early-exit paths, workspace setup and the main kernel dispatch, split out of the
+// entry to keep the single-function scale gate (the entry delegates the FP32
+// combination to aclblasSgemmBatched before reaching here).
+static aclblasStatus_t LaunchGemmBatchedExDevicePath(
+    aclblasHandle_t handle, const GemmBatchedProblem& prob, const void* const aarray[], const void* const barray[],
+    void* const carray[])
+{
+    // Early-exit paths (k=0 or alpha=0): handle via device kernel
+    if (prob.k == 0 || prob.alpha == 0.0f) {
+        return LaunchEarlyExitKernel(handle, prob, carray);
+    }
+
+    // Main execution path: set up workspace if needed, then launch kernels
+    bool needPostProcess = (prob.alpha != 1.0f) || (prob.beta != 0.0f);
+    GemmBatchedDTypeCase dtypeCase = GetDtypeCase(prob);
+    bool useFP32Output =
+        needPostProcess && (dtypeCase == GEMM_BATCHED_DTYPE_FP16 || dtypeCase == GEMM_BATCHED_DTYPE_BF16);
+
+    uint8_t* workspace = nullptr;
+    size_t ptrArrayBytes = 0;
+    size_t perBatchBytes = 0;
+    if (needPostProcess) {
+        const aclblasStatus_t setupRet =
+            SetupPostProcessWorkspace(handle, prob, useFP32Output, workspace, ptrArrayBytes, perBatchBytes);
+        if (setupRet != ACLBLAS_STATUS_SUCCESS) {
+            return setupRet;
+        }
+    }
+
+    GemmBatchedContext ctx{};
+    ctx.aarray = aarray;
+    ctx.barray = barray;
+    ctx.carray = carray;
+
+    return ExecuteGemmBatchedMainPath(handle, prob, ctx, needPostProcess, workspace, ptrArrayBytes);
+}
+
 aclblasStatus_t aclblasGemmBatchedEx(
     aclblasHandle_t handle, aclblasOperation_t transa, aclblasOperation_t transb, int m, int n, int k,
     const void* alpha, const void* const aarray[], aclDataType aType, int lda, const void* const barray[],
@@ -573,6 +632,15 @@ aclblasStatus_t aclblasGemmBatchedEx(
         OP_LOGE("aclblasGemmBatchedEx", "parameter validation failed, status=%d", static_cast<int>(st));
         return st;
     }
+    // issue #1976: arch35 alpha/beta 统一仅支持 Host 指针，与 aclblasGemmEx 同口径。校验
+    // 前移至 FP32 委托分支之前：FP32 委托 aclblasSgemmBatched 虽经 ResolveAlphaBetaHost
+    // 支持 Device 标量，但跨 API/跨 dtype 契约不一致（检视意见），统一拦截并补充 FP32
+    // Device 标量负向用例。ReadAlphaBeta 为 Host 直接解引用，Device 指针在解引用前拒绝，
+    // 与 gemm_strided_batched_ex 已合入口径一致。
+    const aclblasStatus_t scalarSt = RejectDeviceScalars("aclblasGemmBatchedEx", alpha, beta);
+    if (scalarSt != ACLBLAS_STATUS_SUCCESS) {
+        return scalarSt;
+    }
     // The typed backend consumes the same device pointer tables and preserves
     // FP32 accumulation, scaling and quick-return behavior.
     if (aType == ACL_FLOAT && bType == ACL_FLOAT && cType == ACL_FLOAT) {
@@ -585,32 +653,5 @@ aclblasStatus_t aclblasGemmBatchedEx(
     if (m == 0 || n == 0 || batchCount == 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
-
-    // Early-exit paths (k=0 or alpha=0): handle via device kernel
-    if (k == 0 || prob.alpha == 0.0f) {
-        return LaunchEarlyExitKernel(handle, prob, carray);
-    }
-
-    // Main execution path: set up workspace if needed, then launch kernels
-    bool needPostProcess = (prob.alpha != 1.0f) || (prob.beta != 0.0f);
-    GemmBatchedDTypeCase dtypeCase = GetDtypeCase(prob);
-    bool useFP32Output =
-        needPostProcess && (dtypeCase == GEMM_BATCHED_DTYPE_FP16 || dtypeCase == GEMM_BATCHED_DTYPE_BF16);
-
-    uint8_t* workspace = nullptr;
-    size_t ptrArrayBytes = 0;
-    size_t perBatchBytes = 0;
-    if (needPostProcess) {
-        st = SetupPostProcessWorkspace(handle, prob, useFP32Output, workspace, ptrArrayBytes, perBatchBytes);
-        if (st != ACLBLAS_STATUS_SUCCESS) {
-            return st;
-        }
-    }
-
-    GemmBatchedContext ctx{};
-    ctx.aarray = aarray;
-    ctx.barray = barray;
-    ctx.carray = carray;
-
-    return ExecuteGemmBatchedMainPath(handle, prob, ctx, needPostProcess, workspace, ptrArrayBytes);
+    return LaunchGemmBatchedExDevicePath(handle, prob, aarray, barray, carray);
 }

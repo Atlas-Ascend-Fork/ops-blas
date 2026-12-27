@@ -139,6 +139,25 @@ static aclblasStatus_t ValidateDtypeAndPointers(
               return ACLBLAS_STATUS_INVALID_VALUE);
     CHECK_RET(beta != nullptr, OP_LOGE("aclblasGemmEx", "beta must not be nullptr");
               return ACLBLAS_STATUS_INVALID_VALUE);
+    // issue #1976: arch35 alpha/beta 仅支持 Host 指针。Device 指针不能被 Host 直接解引用，
+    // 先经指针位置校验，Device 指针返回明确错误码（与 gemm_strided_batched_ex 已合入口径一致）。
+    // 校验位于 m==0/n==0 快速返回之前，保证所有解引用路径先被拦截。
+    bool alphaIsDevice = false;
+    bool betaIsDevice = false;
+    const aclblasStatus_t alphaLocSt = CheckPtrLocation(alpha, &alphaIsDevice);
+    if (alphaLocSt != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasGemmEx", "alpha/beta pointer location query failed, st=%d", static_cast<int>(alphaLocSt));
+        return alphaLocSt;
+    }
+    const aclblasStatus_t betaLocSt = CheckPtrLocation(beta, &betaIsDevice);
+    if (betaLocSt != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE("aclblasGemmEx", "alpha/beta pointer location query failed, st=%d", static_cast<int>(betaLocSt));
+        return betaLocSt;
+    }
+    if (alphaIsDevice || betaIsDevice) {
+        OP_LOGE("aclblasGemmEx", "arch35 alpha/beta support host pointer only");
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
     CHECK_RET(algo == ACLBLAS_GEMM_DEFAULT, OP_LOGE("aclblasGemmEx", "unsupported algo=%d", static_cast<int>(algo));
               return ACLBLAS_STATUS_NOT_SUPPORTED);
     CHECK_RET(IsValidDtypeCombination(Atype, Btype, Ctype, computeType),

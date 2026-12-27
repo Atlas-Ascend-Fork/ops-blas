@@ -122,20 +122,19 @@ inline VerifyConfig MakeFp16MixedConfig()
 {
     VerifyConfig cfg;
     cfg.mode = PrecisionMode::MIXED_TOLERANCE;
-    cfg.mixedAtol = 0.0009765625;            // 2^-10
-    cfg.mixedRtol = 0.0009765625;            // 2^-10
+    cfg.mixedAtol = 0.0009765625; // 2^-10
+    cfg.mixedRtol = 0.0009765625; // 2^-10
     cfg.mixedRequiredMatchedRatio = 0.99;
-    cfg.mixedMaxAbsErrorLimit = 1e-1;        // 32 * ULP fallback handled per element
-    cfg.mixedMantissaBits = 10;              // FLOAT16 mantissa bits (implicit + explicit = 11, ULP uses 10)
-    cfg.mixedEmin = -14;                     // FLOAT16 min normal exponent
+    cfg.mixedMaxAbsErrorLimit = 1e-1; // 32 * ULP fallback handled per element
+    cfg.mixedMantissaBits = 10;       // FLOAT16 mantissa bits (implicit + explicit = 11, ULP uses 10)
+    cfg.mixedEmin = -14;              // FLOAT16 min normal exponent
     return cfg;
 }
 
 // Compare one produced C_i against the FLOAT16 ideal.  Golden is computed in
 // FLOAT32 (cblas_sgemm) then rounded to FLOAT16; both actual and golden are
 // expanded to FLOAT32 for element-wise comparison.
-inline bool VerifyBatch(
-    const HgemmBatchedParam& p, HgemmBatchedTestData& data, int b, size_t cCount, int safeBatch)
+inline bool VerifyBatch(const HgemmBatchedParam& p, HgemmBatchedTestData& data, int b, size_t cCount, int safeBatch)
 {
     int origM = p.m;
     int origN = p.n;
@@ -168,15 +167,14 @@ inline bool VerifyBatch(
 
 } // namespace
 
-class HgemmBatchedTest : public BlasTest<HgemmBatchedParam> { };
+class HgemmBatchedTest : public BlasTest<HgemmBatchedParam> {};
 
 TEST_F(HgemmBatchedTest, NullHandle)
 {
     aclblasHalf one = FloatToHalf(1.0f);
     aclblasHalf zero = FloatToHalf(0.0f);
     aclblasStatus_t ret = aclblasHgemmBatched(
-        nullptr, ACLBLAS_OP_N, ACLBLAS_OP_N, 8, 8, 8,
-        &one, nullptr, 8, nullptr, 8, &zero, nullptr, 8, 4);
+        nullptr, ACLBLAS_OP_N, ACLBLAS_OP_N, 8, 8, 8, &one, nullptr, 8, nullptr, 8, &zero, nullptr, 8, 4);
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_HANDLE_IS_NULLPTR));
 }
 
@@ -240,8 +238,8 @@ TEST_P(HgemmBatchedTest, CsvDriven)
     aclblasHalf* const* cArr = (p.carrayNull || safeBatch == 0) ? nullptr : ptrs.cPtrs.data();
 
     aclblasStatus_t ret = aclblasHgemmBatched_npu(
-        testHandle, p.transA, p.transB, p.m, p.n, p.k,
-        alphaPtr, aArr, p.lda, bArr, p.ldb, betaPtr, cArr, p.ldc, p.batchCount);
+        testHandle, p.transA, p.transB, p.m, p.n, p.k, alphaPtr, aArr, p.lda, bArr, p.ldb, betaPtr, cArr, p.ldc,
+        p.batchCount);
 
     ASSERT_EQ(static_cast<int>(ret), static_cast<int>(p.expectResult))
         << "case=" << p.caseName << " desc=" << p.description;
@@ -280,29 +278,41 @@ struct HgemmPerfBuffers {
 
     void Free()
     {
-        if (a) aclrtFree(a);
-        if (b) aclrtFree(b);
-        if (c) aclrtFree(c);
-        if (aPtrs) aclrtFree(aPtrs);
-        if (bPtrs) aclrtFree(bPtrs);
-        if (cPtrs) aclrtFree(cPtrs);
+        if (a)
+            aclrtFree(a);
+        if (b)
+            aclrtFree(b);
+        if (c)
+            aclrtFree(c);
+        if (aPtrs)
+            aclrtFree(aPtrs);
+        if (bPtrs)
+            aclrtFree(bPtrs);
+        if (cPtrs)
+            aclrtFree(cPtrs);
     }
 };
 
 inline bool AllocHgemmPerfBuffers(
-    HgemmPerfBuffers& buf, aclblasOperation_t transA, aclblasOperation_t transB,
-    int m, int n, int k, int lda, int ldb, int ldc, int batchCount)
+    HgemmPerfBuffers& buf, aclblasOperation_t transA, aclblasOperation_t transB, int m, int n, int k, int lda, int ldb,
+    int ldc, int batchCount)
 {
     auto sizes = ComputeHgemmBatchedBufferSizes(transA, transB, m, n, k, lda, ldb, ldc);
     const size_t allA = sizes.aBytes * static_cast<size_t>(batchCount);
     const size_t allB = sizes.bBytes * static_cast<size_t>(batchCount);
     const size_t allC = sizes.cBytes * static_cast<size_t>(batchCount);
-    if (aclrtMalloc(&buf.a, allA, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) return false;
-    if (aclrtMalloc(&buf.b, allB, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) return false;
-    if (aclrtMalloc(&buf.c, allC, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) return false;
-    if (aclrtMemset(buf.a, allA, 0, allA) != ACL_SUCCESS) return false;
-    if (aclrtMemset(buf.b, allB, 0, allB) != ACL_SUCCESS) return false;
-    if (aclrtMemset(buf.c, allC, 0, allC) != ACL_SUCCESS) return false;
+    if (aclrtMalloc(&buf.a, allA, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS)
+        return false;
+    if (aclrtMalloc(&buf.b, allB, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS)
+        return false;
+    if (aclrtMalloc(&buf.c, allC, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS)
+        return false;
+    if (aclrtMemset(buf.a, allA, 0, allA) != ACL_SUCCESS)
+        return false;
+    if (aclrtMemset(buf.b, allB, 0, allB) != ACL_SUCCESS)
+        return false;
+    if (aclrtMemset(buf.c, allC, 0, allC) != ACL_SUCCESS)
+        return false;
 
     std::vector<const aclblasHalf*> aPtrs(batchCount);
     std::vector<const aclblasHalf*> bPtrs(batchCount);
@@ -313,9 +323,12 @@ inline bool AllocHgemmPerfBuffers(
         cPtrs[batch] = reinterpret_cast<aclblasHalf*>(static_cast<uint8_t*>(buf.c) + sizes.cBytes * batch);
     }
     const size_t ptrBytes = static_cast<size_t>(batchCount) * sizeof(void*);
-    if (aclrtMalloc(&buf.aPtrs, ptrBytes, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) return false;
-    if (aclrtMalloc(&buf.bPtrs, ptrBytes, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) return false;
-    if (aclrtMalloc(&buf.cPtrs, ptrBytes, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) return false;
+    if (aclrtMalloc(&buf.aPtrs, ptrBytes, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS)
+        return false;
+    if (aclrtMalloc(&buf.bPtrs, ptrBytes, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS)
+        return false;
+    if (aclrtMalloc(&buf.cPtrs, ptrBytes, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS)
+        return false;
     if (aclrtMemcpy(buf.aPtrs, ptrBytes, aPtrs.data(), ptrBytes, ACL_MEMCPY_HOST_TO_DEVICE) != ACL_SUCCESS)
         return false;
     if (aclrtMemcpy(buf.bPtrs, ptrBytes, bPtrs.data(), ptrBytes, ACL_MEMCPY_HOST_TO_DEVICE) != ACL_SUCCESS)
@@ -326,8 +339,8 @@ inline bool AllocHgemmPerfBuffers(
 }
 
 inline double RunHgemmBatchedPerformanceCase(
-    aclblasHandle_t handle, aclrtStream stream, aclblasOperation_t transA, aclblasOperation_t transB,
-    int m, int n, int k, int lda, int ldb, int ldc, int batchCount)
+    aclblasHandle_t handle, aclrtStream stream, aclblasOperation_t transA, aclblasOperation_t transB, int m, int n,
+    int k, int lda, int ldb, int ldc, int batchCount)
 {
     constexpr int warmups = 5;
     constexpr int samples = 60;
@@ -392,8 +405,8 @@ TEST_F(HgemmBatchedTest, PerformanceContract)
         const double limitUs = perf.gpuUs / performanceRatio;
         std::cout << std::fixed << std::setprecision(3) << "[HGEMM_BATCHED_PERF] case=" << perf.name
                   << " device=Ascend-950PR backend=npu warmups=5 samples=60"
-                  << " average_us=" << averageUs << " gpu_us=" << perf.gpuUs
-                  << " ratio=" << (perf.gpuUs / averageUs) << " limit_us=" << limitUs << std::endl;
+                  << " average_us=" << averageUs << " gpu_us=" << perf.gpuUs << " ratio=" << (perf.gpuUs / averageUs)
+                  << " limit_us=" << limitUs << std::endl;
         EXPECT_LE(averageUs, limitUs) << perf.name;
     }
 }
@@ -413,12 +426,12 @@ TEST_P(HgemmBatchedTest, CsvPerformance)
     }
 
     const double averageUs = RunHgemmBatchedPerformanceCase(
-        handle_, stream_, p.transA, p.transB, p.m, p.n, p.k, std::max(1, p.lda), std::max(1, p.ldb),
-        std::max(1, p.ldc), p.batchCount);
+        handle_, stream_, p.transA, p.transB, p.m, p.n, p.k, std::max(1, p.lda), std::max(1, p.ldb), std::max(1, p.ldc),
+        p.batchCount);
     ASSERT_GE(averageUs, 0.0) << p.caseName;
     std::cout << std::fixed << std::setprecision(3) << "[HGEMM_BATCHED_CSV_PERF] case=" << p.caseName
               << " device=Ascend-950PR backend=npu warmups=5 samples=60"
-              << " transA=" << static_cast<int>(p.transA) << " transB=" << static_cast<int>(p.transB)
-              << " m=" << p.m << " n=" << p.n << " k=" << p.k << " batchCount=" << p.batchCount
-              << " average_us=" << averageUs << std::endl;
+              << " transA=" << static_cast<int>(p.transA) << " transB=" << static_cast<int>(p.transB) << " m=" << p.m
+              << " n=" << p.n << " k=" << p.k << " batchCount=" << p.batchCount << " average_us=" << averageUs
+              << std::endl;
 }

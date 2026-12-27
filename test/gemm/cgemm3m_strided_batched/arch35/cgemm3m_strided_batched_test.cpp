@@ -12,17 +12,19 @@
 #include <cstring>
 #include <iostream>
 #include <vector>
+#include "Cgemm3mSbTest.h"
 #include "blas_test.h"
 #include "csv_loader.h"
 #include "cgemm3m_strided_batched_golden.h"
 
 namespace cgemm3m_strided_batched_test {
-class Cgemm3mSbTest : public BlasTest<Case> {};
 constexpr size_t GUARD_ELEMENTS = 16;
 constexpr int GUARD_PATTERN = -999;
 
 struct Inputs {
-    Matrix a, b, c;
+    Matrix a;
+    Matrix b;
+    Matrix c;
     explicit Inputs(const Invocation& q)
         : a(q.ta == ACLBLAS_OP_N ? q.m : q.k, q.ta == ACLBLAS_OP_N ? q.k : q.m, q.lda, q.sa, q.batch, q.p.S("a_fill"),
             q.p.I("random_seed"), q.p.I("a_offset"), q.p.I("random_seed") % 2 != 0, false),
@@ -36,7 +38,8 @@ struct Inputs {
 void Verify(
     const Invocation& q, const Matrix& c, const std::vector<Complex>& actual, const std::vector<Complex>& expected)
 {
-    ComponentResult real, imag;
+    ComponentResult real;
+    ComponentResult imag;
     std::vector<bool> written(actual.size(), false);
     for (int batch = 0; batch < q.batch; ++batch) {
         for (int col = 0; col < q.n; ++col) {
@@ -92,6 +95,52 @@ TEST_P(Cgemm3mSbTest, Accuracy)
     ASSERT_EQ(aclrtSynchronizeStream(stream_), ACL_SUCCESS);
     data.c.device->copyToHost(repeat.data(), data.c.device->size());
     EXPECT_EQ(std::memcmp(actual.data(), repeat.data(), data.c.device->size()), 0) << "determinism";
+}
+
+TEST_F(Cgemm3mSbTest, DeviceScalarsRejected)
+{
+    // issue #1976：alpha/beta 按 API 契约为 Host 内存指针；Device 指针必须在解引用前被
+    // 指针位置校验拒绝并返回 INVALID_VALUE（与 gemm_strided_batched_ex DeviceScalarsRejected
+    // 口径一致）。A/B/C 均分配有效 Device 缓冲（batchCount=1、m=n=k=4、stride=16 元素），
+    // 确保 InvalidPointers 通过、位置校验是唯一 INVALID_VALUE 来源；空矩阵指针场景由
+    // 既有 InvalidPointers 口径覆盖，与本用例无关。
+    constexpr size_t kMatrixBytes = 16 * sizeof(aclblasComplex);
+    void* dAlpha = nullptr;
+    void* dBeta = nullptr;
+    ASSERT_EQ(aclrtMalloc(&dAlpha, sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dBeta, sizeof(aclblasComplex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    void* bufs[3] = {nullptr, nullptr, nullptr};
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_EQ(aclrtMalloc(&bufs[i], kMatrixBytes, ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    }
+    auto* dAlphaC = reinterpret_cast<const aclblasComplex*>(dAlpha);
+    auto* dBetaC = reinterpret_cast<const aclblasComplex*>(dBeta);
+    const aclblasComplex* aPtr = reinterpret_cast<const aclblasComplex*>(bufs[0]);
+    const aclblasComplex* bPtr = reinterpret_cast<const aclblasComplex*>(bufs[1]);
+    auto* cPtr = reinterpret_cast<aclblasComplex*>(bufs[2]);
+    EXPECT_EQ(
+        static_cast<int>(aclblasCgemm3mStridedBatched(
+            handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, 4, 4, 4, dAlphaC, aPtr, 4, 16, bPtr, 4, 16, dBetaC, cPtr, 4, 16, 1)),
+        static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    // beta 单侧 Device 指针
+    const aclblasComplex alphaHost{1.0f, 0.0f};
+    EXPECT_EQ(
+        static_cast<int>(aclblasCgemm3mStridedBatched(
+            handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, 4, 4, 4, &alphaHost, aPtr, 4, 16, bPtr, 4, 16, dBetaC, cPtr, 4, 16,
+            1)),
+        static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    // 退化 shape（m==0）同样被校验拦截
+    const aclblasComplex betaHost{0.0f, 0.0f};
+    EXPECT_EQ(
+        static_cast<int>(aclblasCgemm3mStridedBatched(
+            handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, 0, 4, 4, dAlphaC, aPtr, 4, 16, bPtr, 4, 16, &betaHost, cPtr, 4, 16,
+            1)),
+        static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclrtFree(dAlpha);
+    aclrtFree(dBeta);
+    for (int i = 2; i >= 0; --i) {
+        ASSERT_EQ(aclrtFree(bufs[i]), ACL_SUCCESS);
+    }
 }
 
 TEST_P(Cgemm3mSbTest, Performance)

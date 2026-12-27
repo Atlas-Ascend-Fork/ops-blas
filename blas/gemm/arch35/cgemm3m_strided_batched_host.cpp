@@ -63,6 +63,31 @@ aclblasStatus_t Validate(
         OP_LOGE(OP, "invalid leading dimensions: m=%d n=%d k=%d lda=%d ldb=%d ldc=%d", m, n, k, lda, ldb, ldc);
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
+    // issue #1976: arch35 alpha/beta 仅支持 Host 指针。空指针先行判断，保持 InvalidPointers
+    // 的 INVALID_VALUE 错误码与日志口径（位置查询入参须为有效指针，不得替代空指针口径）；
+    // Device 指针不能被 Host 直接解引用（InvalidPointers 的 alpha->real 与入口 tiling
+    // 构造均按 Host 内存访问），非空后先查位置再进入解引用路径，与 gemm_strided_batched_ex
+    // 已合入口径一致。
+    if (alpha == nullptr || beta == nullptr) {
+        OP_LOGE(OP, "invalid scalar or matrix pointer: m=%d n=%d k=%d batch=%d", m, n, k, batch);
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    bool alphaIsDevice = false;
+    bool betaIsDevice = false;
+    const aclblasStatus_t alphaLocSt = CheckPtrLocation(alpha, &alphaIsDevice);
+    if (alphaLocSt != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(OP, "alpha/beta pointer location query failed, st=%d", static_cast<int>(alphaLocSt));
+        return alphaLocSt;
+    }
+    const aclblasStatus_t betaLocSt = CheckPtrLocation(beta, &betaIsDevice);
+    if (betaLocSt != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(OP, "alpha/beta pointer location query failed, st=%d", static_cast<int>(betaLocSt));
+        return betaLocSt;
+    }
+    if (alphaIsDevice || betaIsDevice) {
+        OP_LOGE(OP, "arch35 alpha/beta support host pointer only");
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
     if (InvalidPointers(alpha, a, b, beta, c, m, n, k, batch)) {
         OP_LOGE(OP, "invalid scalar or matrix pointer: m=%d n=%d k=%d batch=%d", m, n, k, batch);
         return ACLBLAS_STATUS_INVALID_VALUE;
@@ -87,7 +112,8 @@ aclblasStatus_t LaunchBatches(
     aclblasHandle_t handle, const aclblasComplex* a, const aclblasComplex* b, aclblasComplex* c,
     const Cgemm3mSbTiling& t)
 {
-    const aclblasComplex alpha{t.ar, t.ai}, beta{t.br, t.bi};
+    const aclblasComplex alpha{t.ar, t.ai};
+    const aclblasComplex beta{t.br, t.bi};
     const auto ta = t.transa == 0 ? ACLBLAS_OP_N : t.transa == 1 ? ACLBLAS_OP_T : ACLBLAS_OP_C;
     const auto tb = t.transb == 0 ? ACLBLAS_OP_N : t.transb == 1 ? ACLBLAS_OP_T : ACLBLAS_OP_C;
     const bool repair = t.strideC == 0 && (t.br < 0 || t.bi != 0);
@@ -110,7 +136,9 @@ aclblasStatus_t LaunchBatches(
 }
 bool UseOnchipKernel(const Cgemm3mSbTiling& t)
 {
-    const int m = t.m, n = t.n, k = t.k;
+    const int m = t.m;
+    const int n = t.n;
+    const int k = t.k;
     return (k <= 128 && std::max(m, n) <= 128) ||
            (k >= 512 && ((std::min(m, n) > 32 && std::min(m, n) <= 64) || (k <= 768 && std::min(m, n) <= 128)));
 }
@@ -118,7 +146,9 @@ aclblasStatus_t LaunchUnitBatches(
     aclblasHandle_t handle, const aclblasComplex* a, const aclblasComplex* b, aclblasComplex* c,
     const Cgemm3mSbTiling& t)
 {
-    const int m = t.m, n = t.n, k = t.k;
+    const int m = t.m;
+    const int n = t.n;
+    const int k = t.k;
     const auto ta = t.transa == 0 ? ACLBLAS_OP_N : t.transa == 1 ? ACLBLAS_OP_T : ACLBLAS_OP_C;
     const auto tb = t.transb == 0 ? ACLBLAS_OP_N : t.transb == 1 ? ACLBLAS_OP_T : ACLBLAS_OP_C;
     if (m <= 32 && tb != ACLBLAS_OP_N && k <= 128) {

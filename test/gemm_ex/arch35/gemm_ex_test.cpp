@@ -12,6 +12,7 @@
 #include <cstring>
 #include <vector>
 
+#include "GemmArch35Test.h"
 #include "verify.h"
 #include "blas_test.h"
 #include "csv_loader.h"
@@ -110,16 +111,73 @@ inline void RunAndVerify(const GemmParam& p, aclblasHandle_t testHandle, Prepare
 // Test fixture
 // ═══════════════════════════════════════════════════════════════════════════════
 
-class GemmArch35Test : public BlasTest<GemmParam> {};
-
 // ── TEST_F: null handle ──
 TEST_F(GemmArch35Test, NullHandle)
 {
-    float alpha = 1.0f, beta = 0.0f;
+    float alpha = 1.0f;
+    float beta = 0.0f;
     aclblasStatus_t ret = aclblasGemmEx_npu(
         nullptr, ACLBLAS_OP_N, ACLBLAS_OP_N, 8, 8, 8, &alpha, nullptr, ACL_FLOAT16, 8, nullptr, ACL_FLOAT16, 8, &beta,
         nullptr, ACL_FLOAT16, 8, ACLBLAS_COMPUTE_32F);
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_HANDLE_IS_NULLPTR));
+}
+
+// ── TEST_F: Device 标量指针被位置校验拒绝（issue #1976）──
+TEST_F(GemmArch35Test, DeviceScalarsRejected)
+{
+    // alpha/beta 按 API 契约为 Host 内存指针；Device 指针必须在解引用前被拒绝并返回
+    // INVALID_VALUE（与 gemm_strided_batched_ex DeviceScalarsRejected 口径一致）。
+    // 矩阵指针有效（m=n=k=4、lda=ldb=ldc=4），确保位置校验是唯一拒绝来源：
+    // 旧实现会先解引用 Device 标量再走后续路径，无法返回干净的 INVALID_VALUE。
+    constexpr int DIM = 4;
+    void* dAlpha = nullptr;
+    void* dBeta = nullptr;
+    void* matA = nullptr;
+    void* matB = nullptr;
+    void* matC = nullptr;
+    const size_t matBytes = static_cast<size_t>(DIM) * DIM * sizeof(float);
+    ASSERT_EQ(aclrtMalloc(&dAlpha, sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dBeta, sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&matA, matBytes, ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&matB, matBytes, ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&matC, matBytes, ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    // FP16 dtype combination（host alpha + Device beta 单侧）
+    float alphaHost = 1.0f;
+    EXPECT_EQ(
+        static_cast<int>(aclblasGemmEx_npu(
+            handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, DIM, DIM, DIM, &alphaHost, matA, ACL_FLOAT16, DIM, matB, ACL_FLOAT16,
+            DIM, dBeta, matC, ACL_FLOAT16, DIM, ACLBLAS_COMPUTE_32F)),
+        static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    // FP32 dtype combination，双侧 Device 标量
+    EXPECT_EQ(
+        static_cast<int>(aclblasGemmEx_npu(
+            handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, DIM, DIM, DIM, dAlpha, matA, ACL_FLOAT, DIM, matB, ACL_FLOAT, DIM,
+            dBeta, matC, ACL_FLOAT, DIM, ACLBLAS_COMPUTE_32F)),
+        static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    // BF16 dtype combination，双侧 Device 标量
+    EXPECT_EQ(
+        static_cast<int>(aclblasGemmEx_npu(
+            handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, DIM, DIM, DIM, dAlpha, matA, ACL_BF16, DIM, matB, ACL_BF16, DIM, dBeta,
+            matC, ACL_BF16, DIM, ACLBLAS_COMPUTE_32F)),
+        static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    // k==0 快路径同样先拦截（beta 参与 ScaleCWithBeta 解引用）
+    float betaHost = 0.0f;
+    EXPECT_EQ(
+        static_cast<int>(aclblasGemmEx_npu(
+            handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, DIM, DIM, 0, dAlpha, matA, ACL_FLOAT, DIM, matB, ACL_FLOAT, DIM,
+            &betaHost, matC, ACL_FLOAT, DIM, ACLBLAS_COMPUTE_32F)),
+        static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    // 退化 shape（m==0）同样在快速返回前被拦截
+    EXPECT_EQ(
+        static_cast<int>(aclblasGemmEx_npu(
+            handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, 0, DIM, DIM, dAlpha, matA, ACL_FLOAT, DIM, matB, ACL_FLOAT, DIM,
+            &betaHost, matC, ACL_FLOAT, DIM, ACLBLAS_COMPUTE_32F)),
+        static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    aclrtFree(dAlpha);
+    aclrtFree(dBeta);
+    aclrtFree(matA);
+    aclrtFree(matB);
+    aclrtFree(matC);
 }
 
 INSTANTIATE_TEST_SUITE_P(
