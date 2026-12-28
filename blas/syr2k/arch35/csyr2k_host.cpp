@@ -365,21 +365,28 @@ struct Csyr2kLaunchState {
     bool useMixEpilogue = false;
 };
 
-bool LaunchStrictNarrowIfNeeded(const Csyr2kLaunchArgs& args)
+aclblasStatus_t LaunchStrictNarrowIfNeeded(const Csyr2kLaunchArgs& args, bool& launched)
 {
+    launched = false;
     if (args.n > CSYR2K_ARCH35_STRICT_NARROW_MAX_N || args.k < CSYR2K_ARCH35_STRICT_NARROW_MIN_K ||
         args.normalizedTrans != ACLBLAS_OP_T) {
-        return false;
+        return ACLBLAS_STATUS_SUCCESS;
     }
     Csyr2kStrictNarrowTilingData tiling{args.n, args.k, args.lda, args.ldb, args.ldc, static_cast<uint8_t>(args.uplo)};
     OP_LOGI(OP_TAG, "launching ordered narrow reduction: n=%u k=%u", args.n, args.k);
-    csyr2k_strict_narrow_kernel_do(
+    // issue #1991: 发射状态透传，失败不再静默返回成功（与 ssyr2k_host 已合入口径一致）
+    const aclError launchErr = csyr2k_strict_narrow_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.a)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.b)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.alpha)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.beta)), reinterpret_cast<uint8_t*>(args.c), tiling,
         1, args.handle->stream);
-    return true;
+    launched = true;
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "csyr2k_strict_narrow_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 aclblasStatus_t LaunchExactFastPrepare(const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& state)
@@ -395,7 +402,7 @@ aclblasStatus_t LaunchExactFastPrepare(const Csyr2kLaunchArgs& args, const Csyr2
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
     Csyr2kFastPrepareTilingData tiling{state.matrixRows, state.matrixCols, args.lda, args.ldb};
-    csyr2k_half_prepare_kernel_do(
+    const aclError launchErr = csyr2k_half_prepare_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.a)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.b)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.alpha)), state.workspace.arHalf,
@@ -403,22 +410,31 @@ aclblasStatus_t LaunchExactFastPrepare(const Csyr2kLaunchArgs& args, const Csyr2
         state.workspace.asLow, state.workspace.brHalf, state.workspace.brLow, state.workspace.biHalf,
         state.workspace.biLow, state.workspace.bsHalf, state.workspace.bsLow, state.workspace.fastFlags, tiling,
         state.deinterleaveBlocks, args.handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "csyr2k_half_prepare_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
-void LaunchDeinterleave(const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& state)
+aclblasStatus_t LaunchDeinterleave(const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& state)
 {
     if (state.useMixEpilogue) {
-        return;
+        return ACLBLAS_STATUS_SUCCESS;
     }
     Csyr2kDeinterleaveTilingData tiling{state.matrixRows, state.matrixCols,    args.lda,
                                         args.ldb,         state.fastFlagCount, state.deinterleaveBlocks};
     OP_LOGI(OP_TAG, "launching SIMD deinterleave kernel: blocks=%u", state.deinterleaveBlocks);
-    csyr2k_deinterleave_kernel_do(
+    const aclError launchErr = csyr2k_deinterleave_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.a)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.b)), state.workspace.ar, state.workspace.ai,
         state.workspace.br, state.workspace.bi, state.workspace.fastFlags, tiling, state.deinterleaveBlocks,
         args.handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "csyr2k_deinterleave_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 aclblasStatus_t PrepareCsyr2kLaunch(const Csyr2kLaunchArgs& args, Csyr2kLaunchState& state)
@@ -460,7 +476,7 @@ aclblasStatus_t PrepareCsyr2kLaunch(const Csyr2kLaunchArgs& args, Csyr2kLaunchSt
     }
     status = LaunchExactFastPrepare(args, state);
     if (status == ACLBLAS_STATUS_SUCCESS) {
-        LaunchDeinterleave(args, state);
+        status = LaunchDeinterleave(args, state);
     }
     return status;
 }
@@ -476,7 +492,7 @@ Csyr2kGemmTilingData MakeLaunchGemmTiling(const Csyr2kLaunchArgs& args, const Cs
     return tiling;
 }
 
-void LaunchMixEpilogue(
+aclblasStatus_t LaunchMixEpilogue(
     const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& state, const Csyr2kGemmTilingData& gemmTiling)
 {
     const Csyr2kWorkspace& ws = state.workspace;
@@ -490,7 +506,7 @@ void LaunchMixEpilogue(
     combineTiling.directTriangleTile = state.directTriangleTile;
     combineTiling.uploMode = static_cast<uint8_t>(args.uplo);
     combineTiling.mixOffdiagEnabled = 1;
-    csyr2k_gemm_mix_epilogue_kernel_do(
+    const aclError launchErr = csyr2k_gemm_mix_epilogue_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.a)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.b)), ws.ar, ws.ai, ws.br, ws.bi, ws.arHalf,
         ws.arLow, ws.adHalf, ws.adLow, ws.asHalf, ws.asLow, ws.brHalf, ws.brLow, ws.biHalf, ws.biLow, ws.bsHalf,
@@ -498,14 +514,19 @@ void LaunchMixEpilogue(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.alpha)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.beta)), reinterpret_cast<uint8_t*>(args.c),
         gemmTiling, deinterleaveTiling, combineTiling, state.usedAicCoreNum, args.handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "csyr2k_gemm_mix_epilogue_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
-void LaunchGemmDispatch(
+aclblasStatus_t LaunchGemmDispatch(
     const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& state, const Csyr2kGemmTilingData& tiling,
     uint64_t leftOffset, uint64_t rightOffset, uint8_t* out1, uint8_t* out2, uint8_t* out3, uint8_t* out4)
 {
     const Csyr2kWorkspace& ws = state.workspace;
-    csyr2k_gemm_dispatch_kernel_do(
+    const aclError launchErr = csyr2k_gemm_dispatch_kernel_do(
         OffsetPlane(ws.ar, leftOffset, sizeof(float)), OffsetPlane(ws.ai, leftOffset, sizeof(float)),
         OffsetPlane(ws.br, rightOffset, sizeof(float)), OffsetPlane(ws.bi, rightOffset, sizeof(float)),
         OffsetPlane(ws.arHalf, leftOffset, CSYR2K_ARCH35_FP16_SIZE),
@@ -521,9 +542,14 @@ void LaunchGemmDispatch(
         OffsetPlane(ws.bsHalf, rightOffset, CSYR2K_ARCH35_FP16_SIZE),
         OffsetPlane(ws.bsLow, rightOffset, CSYR2K_ARCH35_FP16_SIZE), out1, out2, out3, out4, ws.fastAggregateFlag,
         tiling, state.usedAicCoreNum, args.handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "csyr2k_gemm_dispatch_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
-void LaunchSegmentedGemm(
+aclblasStatus_t LaunchSegmentedGemm(
     const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& state, const Csyr2kGemmTilingData& gemmTiling)
 {
     const Csyr2kWorkspace& ws = state.workspace;
@@ -541,16 +567,25 @@ void LaunchSegmentedGemm(
         uint8_t* out2 = segment == 0 ? ws.t2 : ws.t6;
         uint8_t* out3 = segment == 0 ? ws.t3 : ws.t7;
         uint8_t* out4 = segment == 0 ? ws.t4 : ws.t8;
-        LaunchGemmDispatch(args, state, tiling, leftOffset, rightOffset, out1, out2, out3, out4);
+        aclblasStatus_t status =
+            LaunchGemmDispatch(args, state, tiling, leftOffset, rightOffset, out1, out2, out3, out4);
+        if (status != ACLBLAS_STATUS_SUCCESS) {
+            return status;
+        }
         if (segment != 0) {
-            csyr2k_partial_accumulate_kernel_do(
+            const aclError launchErr = csyr2k_partial_accumulate_kernel_do(
                 ws.t1, ws.t2, ws.t3, ws.t4, ws.t5, ws.t6, ws.t7, ws.t8, partialTiling, state.vectorCoreCount,
                 args.handle->stream);
+            if (launchErr != ACL_SUCCESS) {
+                OP_LOGE(OP_TAG, "csyr2k_partial_accumulate_kernel_do launch failed: %d", static_cast<int>(launchErr));
+                return ACLBLAS_STATUS_EXECUTION_FAILED;
+            }
         }
     }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
-void LaunchGemm(const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& state)
+aclblasStatus_t LaunchGemm(const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& state)
 {
     Csyr2kGemmTilingData tiling = MakeLaunchGemmTiling(args, state);
     OP_LOGD(
@@ -560,16 +595,16 @@ void LaunchGemm(const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& state)
         args.n, args.k, state.matrixRows, state.tempLdc, state.usedAicCoreNum, tiling.isTransN, tiling.singleCoreM,
         tiling.singleCoreN, tiling.tileM, tiling.tileN, tiling.tileKChunk);
     if (state.useMixEpilogue) {
-        LaunchMixEpilogue(args, state, tiling);
-    } else if (args.k <= CSYR2K_ARCH35_RESIDUAL_3TERM_MAX_K) {
-        const Csyr2kWorkspace& ws = state.workspace;
-        LaunchGemmDispatch(args, state, tiling, 0, 0, ws.t1, ws.t2, ws.t3, ws.t4);
-    } else {
-        LaunchSegmentedGemm(args, state, tiling);
+        return LaunchMixEpilogue(args, state, tiling);
     }
+    if (args.k <= CSYR2K_ARCH35_RESIDUAL_3TERM_MAX_K) {
+        const Csyr2kWorkspace& ws = state.workspace;
+        return LaunchGemmDispatch(args, state, tiling, 0, 0, ws.t1, ws.t2, ws.t3, ws.t4);
+    }
+    return LaunchSegmentedGemm(args, state, tiling);
 }
 
-void LaunchCombine(const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& state)
+aclblasStatus_t LaunchCombine(const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& state)
 {
     Csyr2kCombineTilingData tiling{};
     tiling.n = args.n;
@@ -586,11 +621,16 @@ void LaunchCombine(const Csyr2kLaunchArgs& args, const Csyr2kLaunchState& state)
     OP_LOGI(
         OP_TAG, "launching SIMD combine kernel: blocks=%u kZero=%d workspace=%zu", blocks, args.k == 0,
         state.workspace.totalBytes);
-    csyr2k_combine_kernel_do(
+    const aclError launchErr = csyr2k_combine_kernel_do(
         state.workspace.t1, state.workspace.t2, state.workspace.t3, state.workspace.t4,
         state.workspace.fastAggregateFlag, reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.alpha)),
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(args.beta)), reinterpret_cast<uint8_t*>(args.c), tiling,
         blocks, args.handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "csyr2k_combine_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 aclblasStatus_t LaunchCsyr2kKernel(
@@ -601,19 +641,26 @@ aclblasStatus_t LaunchCsyr2kKernel(
     bool skipTemp = (k == 0);
     aclblasOperation_t normalizedTrans = (trans == ACLBLAS_OP_C) ? ACLBLAS_OP_T : trans;
     Csyr2kLaunchArgs args{handle, uplo, trans, normalizedTrans, n, k, alpha, a, lda, b, ldb, beta, c, ldc};
-    if (LaunchStrictNarrowIfNeeded(args)) {
+    bool launched = false;
+    aclblasStatus_t status = LaunchStrictNarrowIfNeeded(args, launched);
+    if (status != ACLBLAS_STATUS_SUCCESS) {
+        return status;
+    }
+    if (launched) {
         return ACLBLAS_STATUS_SUCCESS;
     }
     Csyr2kLaunchState state{};
-    aclblasStatus_t status = PrepareCsyr2kLaunch(args, state);
+    status = PrepareCsyr2kLaunch(args, state);
     if (status != ACLBLAS_STATUS_SUCCESS) {
         return status;
     }
     if (!skipTemp) {
-        LaunchGemm(args, state);
+        status = LaunchGemm(args, state);
+        if (status != ACLBLAS_STATUS_SUCCESS) {
+            return status;
+        }
     }
-    LaunchCombine(args, state);
-    return ACLBLAS_STATUS_SUCCESS;
+    return LaunchCombine(args, state);
 }
 
 } // namespace

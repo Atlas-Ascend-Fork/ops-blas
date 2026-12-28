@@ -2105,49 +2105,64 @@ extern "C" __global__ __aicore__ __schedmode__(1) void csyr2k_gemm_mix_epilogue_
     }
 }
 
-void csyr2k_half_prepare_kernel_do(
+aclError csyr2k_half_prepare_kernel_do(
     uint8_t* a, uint8_t* b, uint8_t* alpha, uint8_t* arHalf, uint8_t* arLow, uint8_t* adHalf, uint8_t* adLow,
     uint8_t* asHalf, uint8_t* asLow, uint8_t* brHalf, uint8_t* brLow, uint8_t* biHalf, uint8_t* biLow, uint8_t* bsHalf,
     uint8_t* bsLow, uint8_t* fastFlags, const Csyr2kFastPrepareTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyr2k_half_prepare_kernel<<<numBlocks, nullptr, stream>>>(
         a, b, alpha, arHalf, arLow, adHalf, adLow, asHalf, asLow, brHalf, brLow, biHalf, biLow, bsHalf, bsLow,
         fastFlags, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void csyr2k_strict_narrow_kernel_do(
+aclError csyr2k_strict_narrow_kernel_do(
     uint8_t* a, uint8_t* b, uint8_t* alpha, uint8_t* beta, uint8_t* c, const Csyr2kStrictNarrowTilingData& tiling,
     uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyr2k_strict_narrow_kernel<<<numBlocks, nullptr, stream>>>(a, b, alpha, beta, c, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void csyr2k_deinterleave_kernel_do(
+aclError csyr2k_deinterleave_kernel_do(
     uint8_t* a, uint8_t* b, uint8_t* ar, uint8_t* ai, uint8_t* br, uint8_t* bi, uint8_t* fastFlags,
     const Csyr2kDeinterleaveTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyr2k_deinterleave_kernel<<<numBlocks, nullptr, stream>>>(a, b, ar, ai, br, bi, fastFlags, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void csyr2k_gemm_dispatch_kernel_do(
+aclError csyr2k_gemm_dispatch_kernel_do(
     uint8_t* ar, uint8_t* ai, uint8_t* br, uint8_t* bi, uint8_t* arHalf, uint8_t* arLow, uint8_t* adHalf,
     uint8_t* adLow, uint8_t* asHalf, uint8_t* asLow, uint8_t* brHalf, uint8_t* brLow, uint8_t* biHalf, uint8_t* biLow,
     uint8_t* bsHalf, uint8_t* bsLow, uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* fastFlags,
     const Csyr2kGemmTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyr2k_gemm_dispatch_kernel<<<numBlocks, nullptr, stream>>>(
         ar, ai, br, bi, arHalf, arLow, adHalf, adLow, asHalf, asLow, brHalf, brLow, biHalf, biLow, bsHalf, bsLow, t1,
         t2, t3, t4, fastFlags, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void csyr2k_partial_accumulate_kernel_do(
+aclError csyr2k_partial_accumulate_kernel_do(
     uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* t5, uint8_t* t6, uint8_t* t7, uint8_t* t8,
     const Csyr2kPartialAccumulateTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyr2k_partial_accumulate_kernel<<<numBlocks, nullptr, stream>>>(t1, t2, t3, t4, t5, t6, t7, t8, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void csyr2k_gemm_mix_epilogue_kernel_do(
+aclError csyr2k_gemm_mix_epilogue_kernel_do(
     uint8_t* a, uint8_t* b, uint8_t* ar, uint8_t* ai, uint8_t* br, uint8_t* bi, uint8_t* arHalf, uint8_t* arLow,
     uint8_t* adHalf, uint8_t* adLow, uint8_t* asHalf, uint8_t* asLow, uint8_t* brHalf, uint8_t* brLow, uint8_t* biHalf,
     uint8_t* biLow, uint8_t* bsHalf, uint8_t* bsLow, uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4,
@@ -2155,14 +2170,20 @@ void csyr2k_gemm_mix_epilogue_kernel_do(
     const Csyr2kDeinterleaveTilingData& deinterleaveTiling, const Csyr2kCombineTilingData& combineTiling,
     uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyr2k_gemm_mix_epilogue_kernel<<<numBlocks, nullptr, stream>>>(
         a, b, ar, ai, br, bi, arHalf, arLow, adHalf, adLow, asHalf, asLow, brHalf, brLow, biHalf, biLow, bsHalf, bsLow,
         t1, t2, t3, t4, fastFlags, alpha, beta, c, gemmTiling, deinterleaveTiling, combineTiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void csyr2k_combine_kernel_do(
+aclError csyr2k_combine_kernel_do(
     uint8_t* t1, uint8_t* t2, uint8_t* t3, uint8_t* t4, uint8_t* fastFlags, uint8_t* alpha, uint8_t* beta, uint8_t* c,
     const Csyr2kCombineTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     csyr2k_combine_kernel<<<numBlocks, nullptr, stream>>>(t1, t2, t3, t4, fastFlags, alpha, beta, c, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
