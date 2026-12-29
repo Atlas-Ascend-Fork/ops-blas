@@ -625,11 +625,20 @@ aclblasStatus_t aclblasStrttp(
  *                      当 uplo == ACLBLAS_LOWER 时按列存放下三角元素。
  *
  * @return aclblasStatus_t 状态码：
- *         - ACLBLAS_STATUS_SUCCESS            成功；
+ *         - ACLBLAS_STATUS_SUCCESS            成功（n == 0 且参数校验通过时不下发 kernel）；
+ *         - ACLBLAS_STATUS_HANDLE_IS_NULLPTR  handle 为空；
  *         - ACLBLAS_STATUS_NOT_INITIALIZED    handle 未初始化；
- *         - ACLBLAS_STATUS_INVALID_VALUE      参数非法（如 n < 0 或 lda < max(1, n)）；
- *         - ACLBLAS_STATUS_HANDLE_IS_NULLPTR  handle 为空指针；
+ *         - ACLBLAS_STATUS_INVALID_VALUE      n < 0、uplo 非法、lda < max(1, n)，
+ *                                            或 n > 0 时 A/AP 为空；
  *         - ACLBLAS_STATUS_EXECUTION_FAILED   设备端执行失败。
+ *
+ * @note 参数校验语义与顺序在所有架构（arch22/arch35）上一致：
+ *       handle → n → uplo → lda → n == 0 快速返回 → A → AP。
+ *       uplo 仅接受 ACLBLAS_UPPER 或 ACLBLAS_LOWER，非法枚举统一返回
+ *       ACLBLAS_STATUS_INVALID_VALUE（与 cuBLAS cublasCtrttp 一致）。
+ *       lda 始终要求 >= max(1, n)：n == 0 时也要求 lda >= 1，lda == 0 返回
+ *       ACLBLAS_STATUS_INVALID_VALUE。n == 0 且 lda >= 1 时为合法 no-op，
+ *       不再校验 A/AP（二者可为 nullptr），不访问二者也不下发 kernel。
  *
  * @note 复数类型为 aclblasComplex（与库内其他复数例程保持一致，例如 aclblasCgemm）。
  * @note aclblasCtrttp() 为异步下发接口，调用方须在使用结果前同步绑定的 stream。

@@ -21,8 +21,10 @@ namespace {
 
 constexpr uint64_t CTRTTP_UB_RESERVE_BYTES = 4096U;
 
-// Parameter contract (task book 2.5): handle -> n < 0 -> uplo -> lda >= max(1, n) -> n == 0
-// quick return -> A / AP null check. n == 0 with lda == 0 is therefore invalid, not a no-op.
+// Parameter contract shared with arch22 (documented in include/cann_ops_blas.h and
+// blas/trttp/README.md): handle -> n < 0 -> uplo -> lda >= max(1, n) -> n == 0
+// quick return -> A -> AP. Illegal uplo is INVALID_VALUE on every architecture
+// (same as cuBLAS), and n == 0 with lda == 0 is invalid, not a no-op.
 aclblasStatus_t ValidateCtrttpParams(
     aclblasFillMode_t uplo, int n, const aclblasComplex* A, int lda, const aclblasComplex* AP)
 {

@@ -1,8 +1,10 @@
-# Trttp Operator
+# Trttp
 
-## Operator Overview
+[简体中文](README.md)
 
-The Trttp (Triangular matrix, Regular storage To Triangular matrix, Packed format) operator compresses a regular two-dimensional triangular matrix into packed format storage. It is a LAPACK-style format conversion operator.
+## Overview
+
+Trttp (Triangular matrix, Regular storage To Triangular matrix, Packed format) operators compress a regular two-dimensional triangular matrix into packed format. They are LAPACK format conversion operators.
 
 Mathematical expression:
 
@@ -10,49 +12,49 @@ Mathematical expression:
 A(lda x n) -> AP(n*(n+1)/2, packed format)
 ```
 
-The following APIs are included:
+The following interfaces are provided:
 
-| API Name | Brief Description |
+| Interface | Description |
 |--------|---------|
-| aclblasStrttp | Single-precision real-valued regular triangular matrix compressed to packed format |
-| aclblasCtrttp | Single-precision complex (complex64) regular triangular matrix compressed to packed format |
+| aclblasStrttp | Packs a single-precision real regular triangular matrix into packed format |
+| aclblasCtrttp | Packs a single-precision complex (complex64) regular triangular matrix into packed format |
 
-## Operator Execution APIs
+## Interfaces
 
 ### aclblasStrttp
 
-#### Product Support
+#### Supported products
 
 - Ascend 950PR / Ascend 950DT: supported
 - Atlas A3 training products / Atlas A3 inference products: supported
 - Atlas A2 training products / Atlas A2 inference products: supported
 
-#### Function Prototype
+#### Function prototype
 
 ```cpp
 aclblasStatus_t aclblasStrttp(aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const float *A, int lda, float *AP)
 ```
 
-#### Parameter Description
+#### Parameters
 
-| Parameter | Input/Output | Type | Description |
+| Parameter | Direction | Type | Description |
 |--------|----------|---------|------|
-| handle | Input | aclblasHandle_t | Context handle of the ops-blas library, carrying the stream, Host memory |
-| uplo | Input | aclblasFillMode_t | Triangular storage mode: ACLBLAS_UPPER(121), ACLBLAS_LOWER(122), Host memory |
-| n | Input | int | Order of the square matrix, Host memory |
-| A | Input | const float* (FP32) | Regular triangular matrix, with dimensions lda × n, Device memory |
-| lda | Input | int | Leading dimension of A, lda >= max(1, n), Host memory |
-| AP | Output | float* (FP32) | Output packed format, of length n*(n+1)/2, Device memory |
+| handle | Input | aclblasHandle_t | ops-blas library context handle carrying the stream; host memory |
+| uplo | Input | aclblasFillMode_t | Triangle storage mode: ACLBLAS_UPPER(121) or ACLBLAS_LOWER(122); host memory |
+| n | Input | int | Order of the square matrix; host memory |
+| A | Input | const float* (FP32) | Regular triangular matrix of dimensions lda × n; device memory |
+| lda | Input | int | Leading dimension of A, lda >= max(1, n); host memory |
+| AP | Output | float* (FP32) | Output in packed format, length n*(n+1)/2; device memory |
 
-#### Constraint Description
+#### Constraints
 
 - n >= 0
-- lda >= max(1, n) when n > 0; success is returned when n == 0, without accessing A/AP and without validating lda
+- For n > 0, lda >= max(1, n); for n == 0 the call returns success without accessing A/AP and without validating lda
 - uplo must be ACLBLAS_UPPER or ACLBLAS_LOWER; uplo is validated even when n == 0
 
-#### Invocation Example
+#### Example
 
-The sample code is for reference only. For the detailed compilation and execution process, refer to [Compilation and Running Example](../../docs/en/develop/compile_and_run_example.md).
+The following example is for reference only. For compilation and execution details, see the [build and run example](../../docs/zh/develop/compile_and_run_example.md).
 
 ```cpp
 #include <cstdio>
@@ -139,7 +141,7 @@ int aclblasStrttpTest(AclContext& ctx)
     constexpr size_t aSize = lda * n * sizeof(float);
     constexpr size_t apSize = n * (n + 1) / 2 * sizeof(float);
 
-    // A stores the upper triangular part in column-major order: [[1,2,3],[0,5,6],[0,0,9]]
+    // A stores the upper triangle in column-major order: [[1,2,3],[0,5,6],[0,0,9]]
     float hA[lda * n] = {
         1.0f, 0.0f, 0.0f,
         2.0f, 5.0f, 0.0f,
@@ -179,7 +181,7 @@ int aclblasStrttpTest(AclContext& ctx)
     aclRet = aclrtMemcpy(hAP, apSize, dAP.get(), apSize, ACL_MEMCPY_DEVICE_TO_HOST);
     CHECK_RET(aclRet == ACL_SUCCESS, return aclRet);
 
-    // Expected result (packing the upper triangle by column): 1 2 5 3 6 9
+    // Expected result (upper triangle packed by column): 1 2 5 3 6 9
     for (int i = 0; i < n * (n + 1) / 2; i++) {
         printf("AP[%d] = %f\n", i, hAP[i]);
     }
@@ -201,42 +203,46 @@ int main()
 
 ### aclblasCtrttp
 
-#### Product Support
+#### Supported products
 
-- Ascend 950PR / Ascend 950DT: supported
-- Atlas A3 training products / Atlas A3 inference products: not supported
-- Atlas A2 training products / Atlas A2 inference products: not supported
+- Ascend 950PR / Ascend 950DT (arch35): supported
+- Atlas A3 training products / Atlas A3 inference products (arch22): supported
+- Atlas A2 training products / Atlas A2 inference products (arch22): supported
 
-#### Function Prototype
+#### Function prototype
 
 ```cpp
 aclblasStatus_t aclblasCtrttp(aclblasHandle_t handle, aclblasFillMode_t uplo, const int n, const aclblasComplex *A, const int lda, aclblasComplex *AP)
 ```
 
-#### Parameter Description
+#### Parameters
 
-| Parameter | Input/Output | Type | Description |
+| Parameter | Direction | Type | Description |
 |--------|----------|---------|------|
-| handle | Input | aclblasHandle_t | Context handle of the ops-blas library, carrying the stream, Host memory |
-| uplo | Input | aclblasFillMode_t | Triangular storage mode: ACLBLAS_UPPER(121), ACLBLAS_LOWER(122), Host memory |
-| n | Input | int | Order of the square matrix, Host memory |
-| A | Input | const aclblasComplex* (COMPLEX64) | Regular triangular matrix, with dimensions lda × n, column-major, Device memory, referencing only the triangle specified by uplo |
-| lda | Input | int | Leading dimension of A, lda >= max(1, n), Host memory |
-| AP | Output | aclblasComplex* (COMPLEX64) | Output packed format, of length n*(n+1)/2, Device memory, not reusing the memory of A |
+| handle | Input | aclblasHandle_t | ops-blas library context handle carrying the stream; host memory |
+| uplo | Input | aclblasFillMode_t | Triangle storage mode: ACLBLAS_UPPER(121) or ACLBLAS_LOWER(122); host memory |
+| n | Input | int | Order of the square matrix; host memory |
+| A | Input | const aclblasComplex* (COMPLEX64) | Regular triangular matrix of dimensions lda × n, column-major; device memory; only the triangle selected by uplo is referenced |
+| lda | Input | int | Leading dimension of A, lda >= max(1, n); host memory |
+| AP | Output | aclblasComplex* (COMPLEX64) | Output in packed format, length n*(n+1)/2; device memory; must not alias A |
 
-#### Constraint Description
+#### Constraints
 
-- `n >= 0`, with `ACLBLAS_STATUS_INVALID_VALUE` returned when `n < 0`
-- `lda >= max(1, n)`; `lda >= 1` is also required when `n = 0`, that is, `ACLBLAS_STATUS_INVALID_VALUE` is returned when `n = 0` and `lda = 0`
-- `uplo` must be `ACLBLAS_UPPER` or `ACLBLAS_LOWER`, with `ACLBLAS_STATUS_INVALID_VALUE` returned for invalid enumerations (consistent with cuBLAS `cublasCtrttp`, not returning `ACLBLAS_STATUS_INVALID_ENUM`)
-- `n = 0` with `lda >= 1` is a valid no-op, without accessing A / AP; `ACLBLAS_STATUS_INVALID_VALUE` is returned when A and AP are `nullptr` when `n > 0`
-- Only the triangle specified by uplo is read, with the other triangle of A and the lda padding rows not read; AP writes the full n(n+1)/2 elements, with no out-of-bounds writes at the tail
-- A and AP must not overlap; this operator is pure data movement, with the real/imaginary parts of the output bitwise equal to the input (including Inf/NaN payloads)
-- Packed offsets: UPPER is `AP[j*(j+1)/2 + i] = A(i,j)` (i <= j), and LOWER is `AP[j*n - j*(j-1)/2 + (i-j)] = A(i,j)` (j <= i)
+- `n >= 0`; `n < 0` returns `ACLBLAS_STATUS_INVALID_VALUE`
+- Only the triangle of A selected by uplo is read; the other triangle and the lda padding rows are neither read nor written. AP writes all n(n+1)/2 elements and must not write past the end
+- A and AP must not overlap. This operator only moves data; the real and imaginary parts of the output are bitwise identical to the input (including Inf/NaN payloads)
+- Packed offsets: for UPPER, `AP[j*(j+1)/2 + i] = A(i,j)` (i <= j); for LOWER, `AP[j*n - j*(j-1)/2 + (i-j)] = A(i,j)` (j <= i)
+- Parameter validation semantics and error codes are identical on arch22 (Atlas A2/A3) and arch35 (Ascend 950PR/950DT). The order is handle → n → uplo → lda → n == 0 quick return → A → AP:
+  - A null handle returns `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`
+  - `n < 0` returns `ACLBLAS_STATUS_INVALID_VALUE`
+  - `uplo` must be `ACLBLAS_UPPER` or `ACLBLAS_LOWER`; an invalid enum returns `ACLBLAS_STATUS_INVALID_VALUE` on every architecture (matching cuBLAS `cublasCtrttp`)
+  - `lda` must always satisfy `lda >= max(1, n)`: it is validated even when `n = 0` (`n = 0, lda = 0` returns `ACLBLAS_STATUS_INVALID_VALUE`; `lda < 0` is also invalid)
+  - `n = 0` with `lda >= 1` is a valid no-op: the A/AP pointer validation is skipped (A/AP may be `nullptr`), neither is accessed, no kernel is launched, and `ACLBLAS_STATUS_SUCCESS` is returned
+  - For `n > 0`, a `nullptr` A or AP returns `ACLBLAS_STATUS_INVALID_VALUE`
 
-#### Invocation Example
+#### Example
 
-The sample code is for reference only. For the detailed compilation and execution process, refer to [Compilation and Running Example](../../docs/en/develop/compile_and_run_example.md).
+The following example is for reference only. For compilation and execution details, see the [build and run example](../../docs/zh/develop/compile_and_run_example.md).
 
 ```cpp
 #include <cstdio>
@@ -323,7 +329,7 @@ int aclblasCtrttpTest(AclContext& ctx)
     constexpr size_t aSize = static_cast<size_t>(lda) * n * sizeof(aclblasComplex);
     constexpr size_t apSize = static_cast<size_t>(n) * (n + 1) / 2 * sizeof(aclblasComplex);
 
-    // A is stored in column-major order: column 0 is (1+1i, 0, 0), column 1 is (2+2i, 5+5i, 0), column 2 is (3+3i, 6+6i, 9+9i)
+    // A is stored column-major: column 0 (1+1i, 0, 0), column 1 (2+2i, 5+5i, 0), column 2 (3+3i, 6+6i, 9+9i)
     aclblasComplex hA[lda * n] = {
         {1.0f, 1.0f}, {0.0f, 0.0f}, {0.0f, 0.0f},
         {2.0f, 2.0f}, {5.0f, 5.0f}, {0.0f, 0.0f},
@@ -363,7 +369,7 @@ int aclblasCtrttpTest(AclContext& ctx)
     aclRet = aclrtMemcpy(hAP, apSize, dAP.get(), apSize, ACL_MEMCPY_DEVICE_TO_HOST);
     CHECK_RET(aclRet == ACL_SUCCESS, return aclRet);
 
-    // Expected result (packing the upper triangle by column): (1+1i) (2+2i) (5+5i) (3+3i) (6+6i) (9+9i)
+    // Expected result (upper triangle packed by column): (1+1i) (2+2i) (5+5i) (3+3i) (6+6i) (9+9i)
     for (int i = 0; i < n * (n + 1) / 2; i++) {
         printf("AP[%d] = %f + %fi\n", i, hAP[i].real, hAP[i].imag);
     }

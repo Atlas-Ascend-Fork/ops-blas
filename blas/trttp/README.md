@@ -1,12 +1,14 @@
 # Trttp算子
 
+[English](README_en.md)
+
 ## 算子概述
 
 Trttp（Triangular matrix, Regular storage To Triangular matrix, Packed format）算子将常规二维三角矩阵压缩为 packed format 存储。属于 LAPACK 格式转换算子。
 
 数学表达式：
 
-```
+```text
 A(lda x n) -> AP(n*(n+1)/2, packed format)
 ```
 
@@ -203,9 +205,9 @@ int main()
 
 #### 产品支持情况
 
-- Ascend 950PR / Ascend 950DT：支持
-- Atlas A3 训练系列产品 / Atlas A3 推理系列产品：不支持
-- Atlas A2 训练系列产品 / Atlas A2 推理系列产品：不支持
+- Ascend 950PR / Ascend 950DT（arch35）：支持
+- Atlas A3 训练系列产品 / Atlas A3 推理系列产品（arch22）：支持
+- Atlas A2 训练系列产品 / Atlas A2 推理系列产品（arch22）：支持
 
 #### 函数原型
 
@@ -227,12 +229,16 @@ aclblasStatus_t aclblasCtrttp(aclblasHandle_t handle, aclblasFillMode_t uplo, co
 #### 约束说明
 
 - `n >= 0`，`n < 0` 返回 `ACLBLAS_STATUS_INVALID_VALUE`
-- `lda >= max(1, n)`；`n = 0` 时同样要求 `lda >= 1`，即 `n = 0` 且 `lda = 0` 返回 `ACLBLAS_STATUS_INVALID_VALUE`
-- `uplo` 必须为 `ACLBLAS_UPPER` 或 `ACLBLAS_LOWER`，非法枚举返回 `ACLBLAS_STATUS_INVALID_VALUE`（与 cuBLAS `cublasCtrttp` 一致，不返回 `ACLBLAS_STATUS_INVALID_ENUM`）
-- `n = 0` 且 `lda >= 1` 为合法 no-op，不访问 A / AP；`n > 0` 时 A、AP 为 `nullptr` 返回 `ACLBLAS_STATUS_INVALID_VALUE`
-- 仅读取 uplo 指定三角，A 的另一三角与 lda padding 行不读；AP 写满 n(n+1)/2 个元素，尾部不得越界写
+- 仅读取 uplo 指定三角，A 的另一三角与 lda padding 行不读也不写；AP 写满 n(n+1)/2 个元素，尾部不得越界写
 - A 与 AP 不得重叠；本算子是纯数据搬运，输出与输入的实部/虚部逐位相等（含 Inf/NaN 载荷）
 - packed 偏移：UPPER 为 `AP[j*(j+1)/2 + i] = A(i,j)`（i <= j），LOWER 为 `AP[j*n - j*(j-1)/2 + (i-j)] = A(i,j)`（j <= i）
+- 参数校验语义与错误码在 arch22（Atlas A2/A3）和 arch35（Ascend 950PR/950DT）上完全一致，顺序为 handle → n → uplo → lda → n == 0 快速返回 → A → AP：
+  - handle 为空返回 `ACLBLAS_STATUS_HANDLE_IS_NULLPTR`
+  - `n < 0` 返回 `ACLBLAS_STATUS_INVALID_VALUE`
+  - `uplo` 必须为 `ACLBLAS_UPPER` 或 `ACLBLAS_LOWER`，非法枚举在所有架构返回 `ACLBLAS_STATUS_INVALID_VALUE`（与 cuBLAS `cublasCtrttp` 一致）
+  - `lda` 始终要求 `lda >= max(1, n)`：即使 `n = 0` 也校验（`n = 0, lda = 0` 返回 `ACLBLAS_STATUS_INVALID_VALUE`，`lda < 0` 同样非法）
+  - `n = 0` 且 `lda >= 1` 时为合法 no-op：豁免 A/AP 指针校验（A/AP 可为 `nullptr`），不访问二者也不下发 kernel，返回 `ACLBLAS_STATUS_SUCCESS`
+  - `n > 0` 时 A 或 AP 为 `nullptr` 返回 `ACLBLAS_STATUS_INVALID_VALUE`
 
 #### 调用示例
 
