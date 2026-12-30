@@ -31,6 +31,17 @@
 #include "../chpr2_golden.h"
 
 namespace {
+// RAII guard so a failed ASSERT in a negative test cannot leak the Device scalar.
+struct DeviceScalarGuard {
+    void* ptr = nullptr;
+    ~DeviceScalarGuard()
+    {
+        if (ptr != nullptr) {
+            aclrtFree(ptr);
+        }
+    }
+};
+
 std::vector<Case> Cases()
 {
     const char* overridePath = std::getenv("CHPR2_CSV");
@@ -286,6 +297,53 @@ TEST_F(Chpr2BoundaryTest, ByteSpanAndLargeStride)
     EXPECT_EQ(result[0].imag, 0.0f);
     dx.Read(true);
     dy.Read(true);
+}
+
+// issue #1992: arch35 chpr2 alpha 仅支持 Host 指针（见 blas/spr2/README.md）。Device
+// 指针需在解引用前被指针位置校验拒绝并返回明确错误码，而非在 Host 解引设备地址。
+// x/y/ap 传有效 Device 指针，保证位置校验是唯一拒绝来源。
+TEST_F(Chpr2BoundaryTest, DeviceAlphaRejected)
+{
+    constexpr int n = 8;
+    std::vector<Complex> x = Fill(VectorSize(n, 1), "RANDOM_NORM_5_5", 42);
+    std::vector<Complex> y = Fill(VectorSize(n, 1), "RANDOM_NORM_5_5", 44);
+    std::vector<Complex> ap = Fill(static_cast<size_t>(n) * (n + 1) / 2, "RANDOM_NORM_5_5", 43);
+    Chpr2NpuWrapper dx(x);
+    Chpr2NpuWrapper dy(y);
+    Chpr2NpuWrapper da(ap);
+
+    Complex alphaHost{2.5f, -0.25f};
+    DeviceScalarGuard dAlpha;
+    ASSERT_EQ(aclrtMalloc(&dAlpha.ptr, sizeof(Complex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(
+        aclrtMemcpy(dAlpha.ptr, sizeof(Complex), &alphaHost, sizeof(Complex), ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+
+    aclblasStatus_t ret = aclblasChpr2(
+        handle_, ACLBLAS_UPPER, n, static_cast<const aclblasComplex*>(dAlpha.ptr), dx.Data(), 1, dy.Data(), 1,
+        da.Data());
+    EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+
+    // Zero-alpha Device scalar: the location check runs before the zero-alpha
+    // quick return (README check-order section), so a zero Device alpha is
+    // rejected with INVALID_VALUE instead of succeeding — this locks the
+    // documented order. Valid x/y/ap Device pointers keep the location check
+    // the only rejection source.
+    Complex alphaZero{0.0f, 0.0f};
+    DeviceScalarGuard dAlphaZero;
+    ASSERT_EQ(aclrtMalloc(&dAlphaZero.ptr, sizeof(Complex), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(
+        aclrtMemcpy(dAlphaZero.ptr, sizeof(Complex), &alphaZero, sizeof(Complex), ACL_MEMCPY_HOST_TO_DEVICE),
+        ACL_SUCCESS);
+    ret = aclblasChpr2(
+        handle_, ACLBLAS_UPPER, n, static_cast<const aclblasComplex*>(dAlphaZero.ptr), dx.Data(), 1, dy.Data(), 1,
+        da.Data());
+    EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+
+    // Rejected calls are no-ops: x/y/ap contents must stay untouched.
+    ASSERT_EQ(aclrtSynchronizeStream(stream_), ACL_SUCCESS);
+    dx.Read(true);
+    dy.Read(true);
+    da.Read(true);
 }
 
 TEST_P(Chpr2Arch35Test, CsvDriven)

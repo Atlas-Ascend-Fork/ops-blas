@@ -38,6 +38,7 @@ def verify_gtest_xml(xml, expected):
     expected_tests.update({
         ("Chpr2Validation", "NullHandlePrecedesAll"),
         ("Chpr2BoundaryTest", "ByteSpanAndLargeStride"),
+        ("Chpr2BoundaryTest", "DeviceAlphaRejected"),
     })
     actual_tests = Counter((test.get("classname"), test.get("name")) for test in tests)
     if actual_tests != Counter(expected_tests):

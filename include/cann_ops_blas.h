@@ -571,6 +571,15 @@ aclblasStatus_t aclblasChpr(
     aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const float* alpha, const aclblasComplex* x, int incx,
     aclblasComplex* ap);
 
+/**
+ * Chpr2 alpha is a Host-memory pointer on arch35; it is dereferenced directly
+ * on the host side, and on non-empty calls (n > 0) a Device alpha pointer is
+ * rejected with ACLBLAS_STATUS_INVALID_VALUE by the pointer-location check
+ * before any dereference (issue #1992). n == 0 is a legal no-op that returns
+ * success without inspecting alpha. On arch22 the alpha pointer may be Host or
+ * Device memory; a Device scalar is read by the kernel on the handle stream,
+ * and the caller should keep the scalar valid until the computation completes.
+ */
 aclblasStatus_t aclblasChpr2(
     aclblasHandle_t handle, aclblasFillMode_t uplo, int n, const aclblasComplex* alpha, const aclblasComplex* x,
     int incx, const aclblasComplex* y, int incy, aclblasComplex* ap);

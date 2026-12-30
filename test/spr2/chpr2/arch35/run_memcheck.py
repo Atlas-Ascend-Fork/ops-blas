@@ -173,7 +173,7 @@ def main():
     args.output.mkdir(mode=0o750, parents=True, exist_ok=False)
     groups = [(group, ["*/" + case[0]], True) for group, case in SUCCESS_CASES.items()]
     groups.append(("negative", ["*/" + name for name in NEGATIVE_CASES] +
-                   ["Chpr2Validation.NullHandlePrecedesAll"], False))
+                   ["Chpr2Validation.NullHandlePrecedesAll", "Chpr2BoundaryTest.DeviceAlphaRejected"], False))
     checks = [run_group(args, *group) for group in groups]
     summary = dict(passed=all(check["passed"] for check in checks), groups=checks)
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
