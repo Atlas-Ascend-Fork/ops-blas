@@ -544,10 +544,6 @@ static void ReportCtrmmPhaseTiming(
         "[CTRMM-PHASES] m=%u n=%u side=%u A_us=%.1f B_us=%.1f C_us=%.1f total_us=%.1f\n", uM, uN,
         static_cast<unsigned>(side == ACLBLAS_SIDE_LEFT ? 1 : 2), msA * 1000.0f, msB * 1000.0f, msC * 1000.0f,
         (msA + msB + msC) * 1000.0f);
-    aclrtDestroyEvent(t0);
-    aclrtDestroyEvent(t1);
-    aclrtDestroyEvent(t2);
-    aclrtDestroyEvent(t3);
 }
 
 // Phase-C combine tiling fill (complex alpha; AIV row partition over m).
