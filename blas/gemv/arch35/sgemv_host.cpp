@@ -24,7 +24,8 @@
 #include "common/helper/kernel_constant.h"
 #include "common/helper/host_utils.h"
 
-void sgemv_kernel_do(
+// issue #2028: 发射包装返回本次发射状态，调用点校验，失败不再静默成功。
+aclError sgemv_kernel_do(
     uint8_t* A, uint8_t* x, uint8_t* y, uint8_t* workSpace, const SgemvTilingData& tiling, uint32_t numBlocks,
     void* stream);
 
@@ -288,6 +289,19 @@ static aclblasStatus_t ValidateSgemvParams(
     return ACLBLAS_STATUS_SUCCESS;
 }
 
+// issue #2028: 发射+校验收敛为独立小函数（对齐 cgemv LaunchCgemvKernel 先例），失败不再静默成功。
+static aclblasStatus_t LaunchSgemvKernel(
+    uint8_t* a, uint8_t* x, uint8_t* y, uint8_t* workSpace, const SgemvTilingData& tiling, uint32_t numBlocks,
+    aclrtStream stream)
+{
+    const aclError launchErr = sgemv_kernel_do(a, x, y, workSpace, tiling, numBlocks, stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasSgemv", "sgemv_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 aclblasStatus_t aclblasSgemv(
     aclblasHandle_t handle, aclblasOperation_t trans, int m, int n, const float* alpha, const float* a, int lda,
     const float* x, int incx, const float* beta, float* y, int incy)
@@ -345,9 +359,7 @@ aclblasStatus_t aclblasSgemv(
     // The T small-m slab path never reads the workspace; keep the kernel
     // descriptor valid by substituting y.
     uint8_t* wsFinal = (wsArg != nullptr) ? wsArg : reinterpret_cast<uint8_t*>(y);
-    sgemv_kernel_do(
+    return LaunchSgemvKernel(
         reinterpret_cast<uint8_t*>(const_cast<float*>(a)), reinterpret_cast<uint8_t*>(const_cast<float*>(x)),
         reinterpret_cast<uint8_t*>(y), wsFinal, tiling, useNumBlocks, h->stream);
-
-    return ACLBLAS_STATUS_SUCCESS;
 }

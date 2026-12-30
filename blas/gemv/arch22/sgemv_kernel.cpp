@@ -15,6 +15,7 @@
 
 #include <cstdint>
 
+#include "acl/acl.h"
 #include "cann_ops_blas_common.h"
 #include "common/compute/simd.h"
 #include "common/iterator/iterator.h"
@@ -1156,30 +1157,41 @@ extern "C" __global__ __aicore__ void sgemv_split_reduce_kernel(GM_ADDR partialG
     SplitReduceChunks(base, partial, y, outDim, colBase, cols, tiling.cubeSplitK);
 }
 
-void sgemv_kernel_do(
+// issue #2028: 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）。
+aclError sgemv_kernel_do(
     uint8_t* a, uint8_t* x, uint8_t* y, const SgemvTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     sgemv_kernel<<<numBlocks, nullptr, stream>>>(a, x, y, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void sgemv_init_kernel_do(uint8_t* y, const SgemvTilingData& tiling, void* stream)
+aclError sgemv_init_kernel_do(uint8_t* y, const SgemvTilingData& tiling, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     sgemv_init_kernel<<<1, nullptr, stream>>>(y, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void sgemv_small_m_kernel_do(
+aclError sgemv_small_m_kernel_do(
     uint8_t* a, uint8_t* x, uint8_t* y, const SgemvTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     sgemv_small_m_kernel<<<numBlocks, nullptr, stream>>>(a, x, y, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void sgemv_cube_kernel_do(uint8_t* a, uint8_t* x, uint8_t* y, const SgemvTilingData& tiling, void* stream)
+aclError sgemv_cube_kernel_do(uint8_t* a, uint8_t* x, uint8_t* y, const SgemvTilingData& tiling, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     sgemv_cube_kernel<<<tiling.numBlocks, nullptr, stream>>>(a, x, y, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
-void sgemv_split_reduce_kernel_do(
+aclError sgemv_split_reduce_kernel_do(
     uint8_t* partial, uint8_t* y, const SgemvTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     sgemv_split_reduce_kernel<<<numBlocks, nullptr, stream>>>(partial, y, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

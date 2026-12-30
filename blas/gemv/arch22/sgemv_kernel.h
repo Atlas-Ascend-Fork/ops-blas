@@ -12,13 +12,16 @@
 
 #include <cstdint>
 
+#include "acl/acl.h"
 #include "sgemv_tiling_data.h"
 
-void sgemv_kernel_do(
+// issue #2028: The thread-level launch status is returned so a failed launch is not
+// reported as success.
+aclError sgemv_kernel_do(
     uint8_t* a, uint8_t* x, uint8_t* y, const SgemvTilingData& tiling, uint32_t numBlocks, void* stream);
-void sgemv_init_kernel_do(uint8_t* y, const SgemvTilingData& tiling, void* stream);
-void sgemv_small_m_kernel_do(
+aclError sgemv_init_kernel_do(uint8_t* y, const SgemvTilingData& tiling, void* stream);
+aclError sgemv_small_m_kernel_do(
     uint8_t* a, uint8_t* x, uint8_t* y, const SgemvTilingData& tiling, uint32_t numBlocks, void* stream);
-void sgemv_cube_kernel_do(uint8_t* a, uint8_t* x, uint8_t* y, const SgemvTilingData& tiling, void* stream);
-void sgemv_split_reduce_kernel_do(
+aclError sgemv_cube_kernel_do(uint8_t* a, uint8_t* x, uint8_t* y, const SgemvTilingData& tiling, void* stream);
+aclError sgemv_split_reduce_kernel_do(
     uint8_t* partial, uint8_t* y, const SgemvTilingData& tiling, uint32_t numBlocks, void* stream);

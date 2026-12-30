@@ -19,6 +19,7 @@
  */
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "cann_ops_blas_common.h"
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
@@ -206,13 +207,17 @@ __global__ __aicore__ void sgemv_kernel(GM_ADDR a, GM_ADDR x, GM_ADDR y, GM_ADDR
     }
 }
 
-void sgemv_kernel_do(
+// issue #2028: 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）；
+// slab 各路径含多发射（compute + finalize），线程级错误在发射后统一读取上报（ctbmv 口径）。
+aclError sgemv_kernel_do(
     GM_ADDR a, GM_ADDR x, GM_ADDR y, GM_ADDR workSpace, const SgemvTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     // Column-chunked slab fast paths (see sgemv_slab_kernel.cpp).
     if (tiling.useSlab != 0) {
         SgemvLaunchSlab(a, x, y, workSpace, tiling, numBlocks, stream);
-        return;
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
     sgemv_kernel<<<numBlocks, nullptr, stream>>>(a, x, y, workSpace, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

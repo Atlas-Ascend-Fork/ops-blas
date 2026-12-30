@@ -252,7 +252,11 @@ aclblasStatus_t LaunchCube(
     tiling.cubeSplitK = plan.splitK;
     tiling.numBlocks = plan.outBlocks * plan.splitK;
     if (plan.splitK == 1U) {
-        sgemv_cube_kernel_do(aPtr, xPtr, yPtr, tiling, handle->stream);
+        // issue #2028: 发射状态不可丢弃，失败须显式上报，避免静默假成功。
+        const aclError launchErr = sgemv_cube_kernel_do(aPtr, xPtr, yPtr, tiling, handle->stream);
+        CHECK_RET(launchErr == ACL_SUCCESS,
+                  OP_LOGE("aclblasSgemv", "sgemv_cube_kernel_do launch failed: %d", static_cast<int>(launchErr));
+                  return ACLBLAS_STATUS_EXECUTION_FAILED);
         return ACLBLAS_STATUS_SUCCESS;
     }
 
@@ -267,8 +271,16 @@ aclblasStatus_t LaunchCube(
     auto* partialPtr = reinterpret_cast<uint8_t*>(GetEffectiveWorkspace(handle));
     const uint32_t reduceBlocks =
         std::max(1U, std::min(availableCores, CeilDiv(cubeOutDim, SGEMMV_CUBE_SPLIT_REDUCE_TILE)));
-    sgemv_cube_kernel_do(aPtr, xPtr, partialPtr, tiling, handle->stream);
-    sgemv_split_reduce_kernel_do(partialPtr, yPtr, tiling, reduceBlocks, handle->stream);
+    // issue #2028: split-K 级联路径主算子发射失败后不再继续下发 reduce（消费 workspace），
+    // 对照 !2238 csyr2k 级联口径。
+    const aclError cubeErr = sgemv_cube_kernel_do(aPtr, xPtr, partialPtr, tiling, handle->stream);
+    CHECK_RET(cubeErr == ACL_SUCCESS,
+              OP_LOGE("aclblasSgemv", "sgemv_cube_kernel_do launch failed: %d", static_cast<int>(cubeErr));
+              return ACLBLAS_STATUS_EXECUTION_FAILED);
+    const aclError reduceErr = sgemv_split_reduce_kernel_do(partialPtr, yPtr, tiling, reduceBlocks, handle->stream);
+    CHECK_RET(reduceErr == ACL_SUCCESS,
+              OP_LOGE("aclblasSgemv", "sgemv_split_reduce_kernel_do launch failed: %d", static_cast<int>(reduceErr));
+              return ACLBLAS_STATUS_EXECUTION_FAILED);
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -310,10 +322,20 @@ aclblasStatus_t aclblasSgemv(
         return LaunchCube(handle, trans, aPtr, xPtr, yPtr, tiling, availableCores);
     }
     if (tiling.path == static_cast<uint32_t>(SgemvPath::SMALL_M_N)) {
-        sgemv_init_kernel_do(yPtr, tiling, handle->stream);
-        sgemv_small_m_kernel_do(aPtr, xPtr, yPtr, tiling, tiling.numBlocks, handle->stream);
+        // issue #2028: init 失败后 small_m 不再在陈旧 y 上继续累加（级联口径）。
+        const aclError initErr = sgemv_init_kernel_do(yPtr, tiling, handle->stream);
+        CHECK_RET(initErr == ACL_SUCCESS,
+                  OP_LOGE("aclblasSgemv", "sgemv_init_kernel_do launch failed: %d", static_cast<int>(initErr));
+                  return ACLBLAS_STATUS_EXECUTION_FAILED);
+        const aclError smallErr = sgemv_small_m_kernel_do(aPtr, xPtr, yPtr, tiling, tiling.numBlocks, handle->stream);
+        CHECK_RET(smallErr == ACL_SUCCESS,
+                  OP_LOGE("aclblasSgemv", "sgemv_small_m_kernel_do launch failed: %d", static_cast<int>(smallErr));
+                  return ACLBLAS_STATUS_EXECUTION_FAILED);
     } else {
-        sgemv_kernel_do(aPtr, xPtr, yPtr, tiling, tiling.numBlocks, handle->stream);
+        const aclError launchErr = sgemv_kernel_do(aPtr, xPtr, yPtr, tiling, tiling.numBlocks, handle->stream);
+        CHECK_RET(launchErr == ACL_SUCCESS,
+                  OP_LOGE("aclblasSgemv", "sgemv_kernel_do launch failed: %d", static_cast<int>(launchErr));
+                  return ACLBLAS_STATUS_EXECUTION_FAILED);
     }
     return ACLBLAS_STATUS_SUCCESS;
 }
