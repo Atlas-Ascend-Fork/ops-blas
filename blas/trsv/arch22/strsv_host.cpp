@@ -18,7 +18,8 @@
 #include "cann_ops_blas_common.h"
 #include "common/helper/aclblas_handle_internal.h"
 
-void strsv_kernel_do(
+// issue #2030: 发射包装返回本次发射状态，调用点校验，失败不再静默成功。
+aclError strsv_kernel_do(
     uint8_t* A, uint8_t* x, uint8_t* tilingGm, aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag,
     int n, int lda, uint32_t numBlocks, void* stream);
 
@@ -238,6 +239,23 @@ static aclblasStatus_t ScatterStrsvResult(int n, int incx, float* x, StrsvStage&
     return ACLBLAS_STATUS_SUCCESS;
 }
 
+// issue #2030: 发射+校验收敛为独立小函数；发射错误先于 sync 消费——发射失败时流上无任务，
+// 空流 aclrtSynchronizeStream 仍返回 ACL_SUCCESS 会掩盖失败，失败路径释放已装载资源。
+static aclblasStatus_t LaunchStrsvKernel(
+    StrsvStage& st, const float* A, int n, int lda, aclblasFillMode_t uplo, aclblasOperation_t trans,
+    aclblasDiagType_t diag, aclrtStream stream)
+{
+    const aclError launchErr = strsv_kernel_do(
+        reinterpret_cast<uint8_t*>(const_cast<float*>(A)), st.xDevice, st.tilingDevice, uplo, trans, diag, n, lda, 1,
+        stream);
+    if (launchErr == ACL_SUCCESS) {
+        return ACLBLAS_STATUS_SUCCESS;
+    }
+    ReleaseStrsvStage(st);
+    OP_LOGE("aclblasStrsv", "strsv_kernel_do launch failed: %d", static_cast<int>(launchErr));
+    return ACLBLAS_STATUS_EXECUTION_FAILED;
+}
+
 aclblasStatus_t aclblasStrsv(
     aclblasHandle_t handle, aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag, int n,
     const float* A, int lda, float* x, int incx)
@@ -277,9 +295,10 @@ aclblasStatus_t aclblasStrsv(
             return status;
         }
 
-        strsv_kernel_do(
-            reinterpret_cast<uint8_t*>(const_cast<float*>(A)), st.xDevice, st.tilingDevice, uplo, trans, diag, n, lda,
-            1, useStream);
+        const aclblasStatus_t launchStatus = LaunchStrsvKernel(st, A, n, lda, uplo, trans, diag, useStream);
+        if (launchStatus != ACLBLAS_STATUS_SUCCESS) {
+            return launchStatus;
+        }
 
         aclRet = aclrtSynchronizeStream(useStream);
         if (aclRet != ACL_SUCCESS) {

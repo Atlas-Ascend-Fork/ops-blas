@@ -1397,10 +1397,13 @@ CTRSV_PREPARED_TAIL_ENTRY(ctrsv_kernel_prepared_tail_c, true, true, false)
 
 #undef CTRSV_PREPARED_TAIL_ENTRY
 
-void ctrsv_kernel_do(
+// issue #2030: 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）；
+// prepared/generic 各路径发射后统一读取上报（ctbmv 口径）。
+aclError ctrsv_kernel_do(
     uint8_t* matrix, uint8_t* vector, uint8_t* workspace, int32_t trans, int32_t diag, bool prepared, bool tail,
     const CtrsvPreparedArgs& args, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (prepared) {
         const uint32_t blocks = args.blocks;
         if (tail) {
@@ -1434,4 +1437,5 @@ void ctrsv_kernel_do(
         else
             ctrsv_kernel_generic_c<<<1, nullptr, stream>>>(matrix, vector, workspace);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

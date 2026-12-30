@@ -718,9 +718,11 @@ void LaunchCtrsvTiny(uint8_t* matrix, uint8_t* vector, uint32_t n, int32_t uplo,
 }
 
 /** Launch only the paths reachable through the public API. */
-void ctrsv_tiny_do(
+// issue #2030: 发射前清线程级残留错误并返回本次发射状态，host 据此判定发射成败。
+aclError ctrsv_tiny_do(
     uint8_t* matrix, uint8_t* vector, uint32_t n, int32_t uplo, int32_t trans, int32_t diag, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (trans == ACLBLAS_OP_N) {
         if (diag == ACLBLAS_UNIT)
             LaunchCtrsvTiny<false, false, true>(matrix, vector, n, uplo, stream);
@@ -737,4 +739,5 @@ void ctrsv_tiny_do(
         else
             LaunchCtrsvTiny<true, true, false>(matrix, vector, n, uplo, stream);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

@@ -70,9 +70,14 @@ aclblasStatus_t aclblasCtrsv(
     const uint64_t extent = uint64_t(n - 1) * stride + 1;
     CtrsvTilingData tiling{uint32_t(n),    uint32_t(lda),   step,          step < 0 ? extent - 1 : 0,
                            uint32_t(uplo), uint32_t(trans), uint32_t(diag)};
-    ctrsv_kernel_do(
+    // issue #2030: 发射失败不再静默返回 SUCCESS（对齐同目录 strsv_kernel_do 既有 aclError 形态）。
+    const aclError launchErr = ctrsv_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(a)), reinterpret_cast<uint8_t*>(x), tiling,
         handle->stream,
         GetEffectiveWorkspaceSize(handle) >= CTRSV_WORKSPACE_BYTES ? GetEffectiveWorkspace(handle) : nullptr);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCtrsv", "ctrsv_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }

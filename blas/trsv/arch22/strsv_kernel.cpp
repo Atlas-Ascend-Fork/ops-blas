@@ -12,6 +12,7 @@
 #define STRSV_KERNEL_H
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "cann_ops_blas_common.h"
 
@@ -251,10 +252,13 @@ __global__ __aicore__ void strsv_kernel_upper_trans_unit(GM_ADDR A, GM_ADDR x, G
     op.Process();
 }
 
-void strsv_kernel_do(
+// issue #2030: 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）；
+// uplo/trans/diag 八路径发射后统一读取上报（ctbmv 口径）。
+aclError strsv_kernel_do(
     GM_ADDR A, GM_ADDR x, GM_ADDR tilingGm, aclblasFillMode_t uplo, aclblasOperation_t trans, aclblasDiagType_t diag,
     int n, int lda, uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (uplo == ACLBLAS_LOWER) {
         if (trans == ACLBLAS_OP_N) {
             if (diag == ACLBLAS_NON_UNIT) {
@@ -284,6 +288,7 @@ void strsv_kernel_do(
             }
         }
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
 #endif // STRSV_KERNEL_H

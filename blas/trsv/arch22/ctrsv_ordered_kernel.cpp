@@ -506,8 +506,10 @@ __global__ __aicore__ __vector__ void ctrsv_kernel_ordered_unit(
     op.Process();
 }
 
-void ctrsv_ordered_unit_do(uint8_t* matrix, uint8_t* vector, uint32_t n, int32_t uplo, int32_t trans, void* stream)
+// issue #2030: 发射前清线程级残留错误并返回本次发射状态，host 据此判定发射成败。
+aclError ctrsv_ordered_unit_do(uint8_t* matrix, uint8_t* vector, uint32_t n, int32_t uplo, int32_t trans, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (trans == ACLBLAS_OP_N) {
         ctrsv_kernel_ordered_unit<false, false><<<1, nullptr, stream>>>(matrix, vector, n, uplo);
     } else if (trans == ACLBLAS_OP_T) {
@@ -515,4 +517,5 @@ void ctrsv_ordered_unit_do(uint8_t* matrix, uint8_t* vector, uint32_t n, int32_t
     } else {
         ctrsv_kernel_ordered_unit<true, true><<<1, nullptr, stream>>>(matrix, vector, n, uplo);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

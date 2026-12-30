@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
@@ -814,8 +814,11 @@ __global__ __aicore__ void ctrsv_stage(GM_ADDR a, GM_ADDR work, CtrsvTilingData 
     }
 }
 
-void ctrsv_kernel_do(uint8_t* a, uint8_t* x, CtrsvTilingData t, void* stream, void* workspace)
+// issue #2030: 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）；
+// workspace 路径含多发射（prepack/transfer/stage 循环），线程级错误在发射后统一读取上报（ctbmv 口径）。
+aclError ctrsv_kernel_do(uint8_t* a, uint8_t* x, CtrsvTilingData t, void* stream, void* workspace)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     if (workspace != nullptr && t.n >= CTRSV_UPDATE_ROWS && t.n <= CTRSV_CACHE && t.diag != ACLBLAS_UNIT) {
         auto* work = reinterpret_cast<uint8_t*>(workspace);
         ctrsv_prepack<<<(t.n + CTRSV_PANEL_SIZE - 1) / CTRSV_PANEL_SIZE, CTRSV_PACK_UB_BYTES, stream>>>(a, work, t);
@@ -831,11 +834,12 @@ void ctrsv_kernel_do(uint8_t* a, uint8_t* x, CtrsvTilingData t, void* stream, vo
             }
         }
         ctrsv_transfer<<<1, CTRSV_TRANSFER_UB_BYTES, stream>>>(x, work, t, true);
-        return;
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
     if (t.n <= CTRSV_CACHE) {
         ctrsv_kernel<<<1, CTRSV_SOLVE_UB_BYTES, stream>>>(a, x, t);
     } else {
         ctrsv_fallback<<<1, CTRSV_SOLVE_UB_BYTES, stream>>>(a, x, t);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

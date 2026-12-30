@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
@@ -9,10 +9,13 @@
  */
 
 #pragma once
+#include "acl/acl.h"
 #include "ctrsv_tiling_data.h"
 
 // Cached x/scales plus 64 packed 64x64 complex panels and classification flags
 // need at most 2,162,944 bytes. Reserve 3 MiB including alignment headroom.
 constexpr uint64_t CTRSV_WORKSPACE_BYTES = 3ULL * 1024 * 1024;
 
-void ctrsv_kernel_do(uint8_t* a, uint8_t* x, CtrsvTilingData tiling, void* stream, void* workspace);
+// issue #2030: The thread-level launch status is returned so a failed launch is not
+// reported as success.
+aclError ctrsv_kernel_do(uint8_t* a, uint8_t* x, CtrsvTilingData tiling, void* stream, void* workspace);

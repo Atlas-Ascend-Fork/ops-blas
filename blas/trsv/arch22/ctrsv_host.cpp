@@ -111,8 +111,13 @@ static aclblasStatus_t LaunchCtrsvWorkspace(
         OP_LOGE("aclblasCtrsv", "tiling copy failed, n=%d lda=%d trans=%d diag=%d", n, lda, trans, diag);
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
-    ctrsv_kernel_do(
+    // issue #2030: 发射状态不可丢弃，失败须显式上报，避免静默假成功。
+    const aclError launchErr = ctrsv_kernel_do(
         matrix, vector, reinterpret_cast<uint8_t*>(workspace), trans, diag, prepared, tail, args, h->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCtrsv", "ctrsv_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -130,11 +135,20 @@ aclblasStatus_t aclblasCtrsv(
     auto* vector = reinterpret_cast<uint8_t*>(x);
     const bool contiguous = lda == n && incx == 1;
     if (contiguous && n <= 64) {
-        ctrsv_tiny_do(matrix, vector, static_cast<uint32_t>(n), uplo, trans, diag, h->stream);
+        const aclError tinyErr = ctrsv_tiny_do(matrix, vector, static_cast<uint32_t>(n), uplo, trans, diag, h->stream);
+        if (tinyErr != ACL_SUCCESS) {
+            OP_LOGE("aclblasCtrsv", "ctrsv_tiny_do launch failed: %d", static_cast<int>(tinyErr));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
         return ACLBLAS_STATUS_SUCCESS;
     }
     if (contiguous && diag == ACLBLAS_UNIT && n <= 4096) {
-        ctrsv_ordered_unit_do(matrix, vector, static_cast<uint32_t>(n), uplo, trans, h->stream);
+        const aclError orderedErr =
+            ctrsv_ordered_unit_do(matrix, vector, static_cast<uint32_t>(n), uplo, trans, h->stream);
+        if (orderedErr != ACL_SUCCESS) {
+            OP_LOGE("aclblasCtrsv", "ctrsv_ordered_unit_do launch failed: %d", static_cast<int>(orderedErr));
+            return ACLBLAS_STATUS_EXECUTION_FAILED;
+        }
         return ACLBLAS_STATUS_SUCCESS;
     }
 

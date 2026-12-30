@@ -9,6 +9,7 @@
  */
 #pragma once
 #include <cstdint>
+#include "acl/acl.h"
 #include "kernel_operator.h"
 
 constexpr uint32_t CTRSV_TILING_REGION_BYTES = 512U;
@@ -30,8 +31,10 @@ struct CtrsvPreparedArgs {
     uint32_t flags, ping, diagonalReal, diagonalImag;
 };
 
-void ctrsv_tiny_do(uint8_t* a, uint8_t* x, uint32_t n, int32_t uplo, int32_t trans, int32_t diag, void* stream);
-void ctrsv_ordered_unit_do(uint8_t* a, uint8_t* x, uint32_t n, int32_t uplo, int32_t trans, void* stream);
-void ctrsv_kernel_do(
+// issue #2030: The thread-level launch status is returned so a failed launch is not
+// reported as success.
+aclError ctrsv_tiny_do(uint8_t* a, uint8_t* x, uint32_t n, int32_t uplo, int32_t trans, int32_t diag, void* stream);
+aclError ctrsv_ordered_unit_do(uint8_t* a, uint8_t* x, uint32_t n, int32_t uplo, int32_t trans, void* stream);
+aclError ctrsv_kernel_do(
     uint8_t* a, uint8_t* x, uint8_t* workspace, int32_t trans, int32_t diag, bool prepared, bool tail,
     const CtrsvPreparedArgs& args, void* stream);
