@@ -896,7 +896,7 @@ bool IsSsbmvSmallShape(int n, int k, int lda)
            k < static_cast<int>(4U * SSBMV_ALIGN_ELEMS);
 }
 
-void LaunchSsbmvContiguousDiagonal(
+aclblasStatus_t LaunchSsbmvContiguousDiagonal(
     aclblasFillMode_t uplo, int n, int k, int lda, float alpha, float beta, const float* a, const float* x, float* y,
     aclrtStream stream)
 {
@@ -905,10 +905,16 @@ void LaunchSsbmvContiguousDiagonal(
     const uint32_t cores = std::max(1U, std::min(16U, CeilDiv<uint32_t>(rows, ROWS_PER_BLOCK)));
     const uint32_t blockRows = CeilAlign<uint32_t>(CeilDiv<uint32_t>(rows, cores), SSBMV_ALIGN_ELEMS);
     const uint32_t diagonal = uplo == ACLBLAS_UPPER ? static_cast<uint32_t>(k) : 0U;
-    ssbmv_diagonal_do(
+    // issue #2001: 对角快路径与同文件 ssbmv_kernel_do 路径（L945 范式）对齐，发射状态不可丢弃
+    const aclError launchErr = ssbmv_diagonal_do(
         reinterpret_cast<uint8_t*>(const_cast<float*>(a)), reinterpret_cast<uint8_t*>(const_cast<float*>(x)),
         reinterpret_cast<uint8_t*>(y), rows, static_cast<uint32_t>(lda), diagonal, alpha, beta, blockRows,
         CeilDiv<uint32_t>(rows, blockRows), stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasSsbmv", "ssbmv_diagonal_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
 }
 } // namespace
 
@@ -985,8 +991,7 @@ aclblasStatus_t aclblasSsbmv(
     // A diagonal matrix needs no band window or indexed gather when columns
     // are tightly packed. Order one also has a single contiguous coefficient.
     if (SsbmvIsContiguousOutOfPlace(incx, incy, x, y, alpha) && ((k == 0 && lda == 1) || n == 1)) {
-        LaunchSsbmvContiguousDiagonal(uplo, n, k, lda, *alpha, *beta, A, x, y, useStream);
-        return ACLBLAS_STATUS_SUCCESS;
+        return LaunchSsbmvContiguousDiagonal(uplo, n, k, lda, *alpha, *beta, A, x, y, useStream);
     }
 
     const bool singleSmallBlock = SsbmvIsContiguousOutOfPlace(incx, incy, x, y, alpha) && IsSsbmvSmallShape(n, k, lda);

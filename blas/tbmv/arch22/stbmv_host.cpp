@@ -76,6 +76,21 @@ static aclblasStatus_t ValidateStbmvStrideDomain(int64_t n, int64_t incx)
     return ACLBLAS_STATUS_SUCCESS;
 }
 
+// issue #2001: 发射状态透传（发射+校验收敛为独立小函数控复杂度），失败不再静默假成功
+static aclblasStatus_t LaunchStbmvKernel(
+    const float* a, const float* x, const float* y, const TbmvTilingData& tiling, uint32_t numBlocks,
+    aclrtStream useStream)
+{
+    const aclError launchErr = stbmv_kernel_do(
+        reinterpret_cast<uint8_t*>(const_cast<float*>(a)), reinterpret_cast<uint8_t*>(const_cast<float*>(x)),
+        reinterpret_cast<uint8_t*>(const_cast<float*>(y)), nullptr, tiling, numBlocks, useStream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasStbmv", "stbmv_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 aclblasStatus_t aclblasStbmv_legacy(
     aclblasHandle_t handle, aclblasFillMode uplo, aclblasOperation trans, aclblasDiagType diag, const float* a,
     const int64_t lda, const float* x, float* y, const int64_t n, const int64_t k, const int64_t incx)
@@ -129,9 +144,5 @@ aclblasStatus_t aclblasStbmv_legacy(
         static_cast<uint32_t>(n), static_cast<uint32_t>(k), static_cast<uint32_t>(lda), numBlocks, incx, uploVal,
         transVal, diagVal);
 
-    stbmv_kernel_do(
-        reinterpret_cast<uint8_t*>(const_cast<float*>(a)), reinterpret_cast<uint8_t*>(const_cast<float*>(x)),
-        reinterpret_cast<uint8_t*>(const_cast<float*>(y)), nullptr, tiling, numBlocks, useStream);
-
-    return ACLBLAS_STATUS_SUCCESS;
+    return LaunchStbmvKernel(a, x, y, tiling, numBlocks, useStream);
 }

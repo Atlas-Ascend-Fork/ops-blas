@@ -35,6 +35,8 @@ aclError ssbmv_kernel_do(
     uint8_t* a, uint8_t* x, uint8_t* y, uint8_t* workSpace, uint32_t numBlocks, const SsbmvTilingData& tiling,
     void* stream);
 
-void ssbmv_diagonal_do(
+// Launches the diagonal fast-path kernel of aclblasSsbmv. The thread-level launch status
+// is returned so a failed launch is not reported as success (issue #2001).
+aclError ssbmv_diagonal_do(
     uint8_t* a, uint8_t* x, uint8_t* y, uint32_t n, uint32_t lda, uint32_t diagonal, float alpha, float beta,
     uint32_t blockRows, uint32_t numBlocks, void* stream);

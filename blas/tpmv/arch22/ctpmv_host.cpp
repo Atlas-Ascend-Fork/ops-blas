@@ -214,8 +214,13 @@ aclblasStatus_t aclblasCtpmv(
             "aclblasCtpmv", "Launch preparation failed: n=%d incx=%d path=%u status=%d", n, incx, tiling.path, status);
         return status;
     }
-    ctpmv_kernel_do(
+    // issue #2001: 发射状态不可丢弃，失败须显式上报，避免静默假成功
+    const aclError launchErr = ctpmv_kernel_do(
         reinterpret_cast<GM_ADDR>(const_cast<aclblasComplex*>(AP)), reinterpret_cast<GM_ADDR>(x), workspace, tiling,
         tiling.coreNum, handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCtpmv", "ctpmv_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }

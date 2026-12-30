@@ -518,9 +518,14 @@ aclblasStatus_t LaunchCtbmv(
     if (status != ACLBLAS_STATUS_SUCCESS) {
         return status;
     }
-    ctbmv_kernel_do(
+    // issue #2001: 发射状态不可丢弃，失败须显式上报，避免静默假成功
+    const aclError launchErr = ctbmv_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(a)), reinterpret_cast<uint8_t*>(x), workspace, tiling,
         tiling.useCoreNum, h->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCtbmv", "ctbmv_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 

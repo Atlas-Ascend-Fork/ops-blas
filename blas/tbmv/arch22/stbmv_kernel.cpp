@@ -9,6 +9,7 @@
  */
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "cann_ops_blas_common.h"
 #include "stbmv_tiling_data.h"
@@ -391,9 +392,12 @@ __global__ __aicore__ void stbmv_kernel(GM_ADDR aBanded, GM_ADDR x, GM_ADDR y, G
     op.Process();
 }
 
-void stbmv_kernel_do(
+aclError stbmv_kernel_do(
     GM_ADDR aBanded, GM_ADDR x, GM_ADDR y, GM_ADDR workSpace, const TbmvTilingData& tiling, uint32_t numBlocks,
     void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     stbmv_kernel<<<numBlocks, nullptr, stream>>>(aBanded, x, y, workSpace, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

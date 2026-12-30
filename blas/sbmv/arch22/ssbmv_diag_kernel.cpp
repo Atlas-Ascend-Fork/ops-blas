@@ -1005,11 +1005,14 @@ extern "C" __global__ __aicore__ void ssbmv_kernel_diagonal(
     }
 }
 
-void ssbmv_diagonal_do(
+aclError ssbmv_diagonal_do(
     uint8_t* a, uint8_t* x, uint8_t* y, uint32_t n, uint32_t lda, uint32_t diagonal, float alpha, float beta,
     uint32_t blockRows, uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     ssbmv_kernel_diagonal<<<numBlocks, nullptr, stream>>>(a, x, y, n, lda, diagonal, alpha, beta, blockRows);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
 
 aclError ssbmv_diag_kernel_do(

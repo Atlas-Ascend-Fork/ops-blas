@@ -11,7 +11,10 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "ctbmv_tiling_data.h"
 
-void ctbmv_kernel_do(
+// Launches the aclblasCtbmv kernel. The thread-level launch status is returned so a
+// failed launch is not reported as success (issue #2001).
+aclError ctbmv_kernel_do(
     uint8_t* a, uint8_t* x, uint8_t* workspace, const CtbmvTilingData& tiling, uint32_t numBlocks, void* stream);

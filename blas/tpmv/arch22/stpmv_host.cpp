@@ -75,6 +75,21 @@ static TpmvTilingData CalTilingData(
     return tilingData;
 }
 
+// issue #2001: 发射状态透传（发射+校验收敛为独立小函数控复杂度），失败不再静默假成功
+static aclblasStatus_t LaunchStpmvKernel(
+    const float* aPacked, const float* x, const float* y, const TpmvTilingData& tiling, uint32_t numBlocks,
+    aclrtStream useStream)
+{
+    const aclError launchErr = stpmv_kernel_do(
+        reinterpret_cast<uint8_t*>(const_cast<float*>(aPacked)), reinterpret_cast<uint8_t*>(const_cast<float*>(x)),
+        reinterpret_cast<uint8_t*>(const_cast<float*>(y)), nullptr, tiling, numBlocks, useStream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE(OP_TAG, "stpmv_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 aclblasStatus_t aclblasStpmv_legacy(
     aclblasHandle_t handle, aclblasFillMode uplo, aclblasOperation trans, aclblasDiagType diag, int64_t n,
     const float* aPacked, const float* x, float* y, int64_t incx)
@@ -123,9 +138,5 @@ aclblasStatus_t aclblasStpmv_legacy(
     TpmvTilingData tiling =
         CalTilingData(static_cast<uint32_t>(n), numBlocks, incx, uploVal, transVal, static_cast<uint32_t>(diag));
 
-    stpmv_kernel_do(
-        reinterpret_cast<uint8_t*>(const_cast<float*>(aPacked)), reinterpret_cast<uint8_t*>(const_cast<float*>(x)),
-        reinterpret_cast<uint8_t*>(const_cast<float*>(y)), nullptr, tiling, numBlocks, useStream);
-
-    return ACLBLAS_STATUS_SUCCESS;
+    return LaunchStpmvKernel(aPacked, x, y, tiling, numBlocks, useStream);
 }

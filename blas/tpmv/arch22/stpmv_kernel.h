@@ -11,8 +11,11 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "stpmv_tiling_data.h"
 
-void stpmv_kernel_do(
+// Launches the aclblasStpmv kernel. The thread-level launch status is returned so a
+// failed launch is not reported as success (issue #2001).
+aclError stpmv_kernel_do(
     uint8_t* aPacked, uint8_t* x, uint8_t* y, uint8_t* workSpace, const TpmvTilingData& tiling, uint32_t numBlocks,
     void* stream);

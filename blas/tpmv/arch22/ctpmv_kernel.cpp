@@ -862,9 +862,11 @@ __global__ __aicore__ void ctpmv_compute_kernel(
     }
 }
 
-void ctpmv_kernel_do(
+aclError ctpmv_kernel_do(
     GM_ADDR ap, GM_ADDR x, GM_ADDR workspace, const CtpmvTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     switch (static_cast<CtpmvPath>(tiling.path)) {
         case CTPMV_PATH_COLUMN_PARTIALS:
             if (tiling.uplo == ACLBLAS_UPPER) {
@@ -874,16 +876,17 @@ void ctpmv_kernel_do(
                 ctpmv_compute_kernel<CTPMV_PATH_COLUMN_PARTIALS, false>
                     <<<numBlocks, nullptr, stream>>>(ap, x, workspace, tiling);
             }
-            return;
+            break;
         case CTPMV_PATH_STRICT_SCALAR:
             ctpmv_compute_kernel<CTPMV_PATH_STRICT_SCALAR><<<numBlocks, nullptr, stream>>>(ap, x, workspace, tiling);
-            return;
+            break;
         case CTPMV_PATH_UPPER_TRANSPOSE_PANEL:
             ctpmv_compute_kernel<CTPMV_PATH_UPPER_TRANSPOSE_PANEL>
                 <<<numBlocks, nullptr, stream>>>(ap, x, workspace, tiling);
-            return;
+            break;
         case CTPMV_PATH_BATCHED_REFERENCE:
             ctpmv_batched_reference_kernel_do(ap, x, tiling, numBlocks, stream);
-            return;
+            break;
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

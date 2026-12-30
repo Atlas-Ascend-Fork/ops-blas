@@ -175,9 +175,12 @@ __global__ __aicore__ void ctbmv_wide_reduce_kernel(GM_ADDR x, GM_ADDR partial, 
 #endif
 }
 
-void ctbmv_kernel_do(
+aclError ctbmv_kernel_do(
     GM_ADDR a, GM_ADDR x, GM_ADDR workspace, const CtbmvTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）；
+    // 各路径含双发射（主算子 + reduce/copy），线程级错误在发射后统一读取上报
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     switch (tiling.path) {
         case CtbmvPath::Transpose:
             ctbmv_kernel_transpose<<<numBlocks, nullptr, stream>>>(a, x, workspace, tiling);
@@ -214,4 +217,5 @@ void ctbmv_kernel_do(
             ctbmv_copy_kernel<<<1U, nullptr, stream>>>(a, x, workspace, tiling);
             break;
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
