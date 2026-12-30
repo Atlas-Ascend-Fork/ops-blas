@@ -25,8 +25,6 @@
 #include "common/helper/kernel_constant.h"
 #include "sscal_tiling_data.h"
 
-void sscal_kernel_do(uint8_t* x, uint8_t* workSpace, const SscalTilingData& tiling, uint32_t numBlocks, void* stream);
-
 static aclblasStatus_t ValidateSscalParams(aclblasHandle_t handle, const float* x, int incx)
 {
     if (handle == nullptr) {
@@ -106,7 +104,19 @@ static SscalTilingData CalSscalTilingDataStrided(int64_t n, int64_t incx, uint32
     return tiling;
 }
 
-// issue #1111: tiling 路径选择抽出为独立函数，控制入口函数规模
+// issue #1975: 发射状态透传（对齐 GEMM 族 #1914 已合入口径），发射+校验收敛为独立小函数
+static aclblasStatus_t SscalLaunchKernel(
+    _aclblas_handle* h, uint8_t* x, const SscalTilingData& tiling, uint32_t numBlocks)
+{
+    const aclError launchErr = sscal_kernel_do(reinterpret_cast<uint8_t*>(x), nullptr, tiling, numBlocks, h->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasSscal", "sscal_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+// issue #1111: tiling 路径选择逻辑集中一个函数，避免跨 kernel 重复分支
 static SscalTilingData CalcSscalTiling(int n, int incx, uint32_t aivCoreNum, float alphaVal, uint32_t& numBlocks)
 {
     uint32_t totalN = static_cast<uint32_t>(n);
@@ -194,7 +204,5 @@ aclblasStatus_t aclblasSscal(aclblasHandle_t handle, int n, const float* alpha, 
         "aclblasSscal", "tiling: n=%d incx=%d numBlocks=%u alpha=%.6f", n, incx, numBlocks,
         static_cast<double>(alphaVal));
 
-    sscal_kernel_do(reinterpret_cast<uint8_t*>(x), nullptr, tiling, numBlocks, h->stream);
-
-    return ACLBLAS_STATUS_SUCCESS;
+    return SscalLaunchKernel(h, reinterpret_cast<uint8_t*>(x), tiling, numBlocks);
 }

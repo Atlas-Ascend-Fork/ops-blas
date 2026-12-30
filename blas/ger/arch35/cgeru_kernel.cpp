@@ -10,6 +10,7 @@
 
 #include <cstdint>
 
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
 #include "cgeru_tiling_data.h"
@@ -132,10 +133,8 @@ __simt_callee__ __aicore__ __inline__ void CgeruComplexMultiply(
 __simt_callee__ __aicore__ __inline__ void CgeruAccumulate(
     float xReal, float xImag, float pReal, float pImag, uint64_t aFloat, __gm__ float* aGm)
 {
-    if (CgeruProductNeedsSeparateEvaluation(xReal, pReal) ||
-        CgeruProductNeedsSeparateEvaluation(xImag, pImag) ||
-        CgeruProductNeedsSeparateEvaluation(xReal, pImag) ||
-        CgeruProductNeedsSeparateEvaluation(xImag, pReal)) {
+    if (CgeruProductNeedsSeparateEvaluation(xReal, pReal) || CgeruProductNeedsSeparateEvaluation(xImag, pImag) ||
+        CgeruProductNeedsSeparateEvaluation(xReal, pImag) || CgeruProductNeedsSeparateEvaluation(xImag, pReal)) {
         // Materialize the four FP32 products whenever a product can overflow or
         // contains a non-finite operand. This preserves BLAS Inf/NaN semantics
         // without disabling contraction for the normal path.
@@ -158,8 +157,7 @@ __simt_callee__ __aicore__ __inline__ void CgeruAccumulate(
 
 __simd_callee__ inline void CgeruContiguousRegColumn(
     __ubuf__ float* xAddr, __ubuf__ float* aColAddr, uint32_t rowCount, AscendC::Reg::RegTensor<float>& pReal,
-    AscendC::Reg::RegTensor<float>& pImag, AscendC::Reg::MaskReg& yNonzeroMask,
-    AscendC::Reg::MaskReg& fullMask)
+    AscendC::Reg::RegTensor<float>& pImag, AscendC::Reg::MaskReg& yNonzeroMask, AscendC::Reg::MaskReg& fullMask)
 {
     constexpr uint32_t vectorLength = AscendC::VECTOR_REG_WIDTH / sizeof(float);
     AscendC::Reg::RegTensor<float> xReal;
@@ -240,8 +238,7 @@ __simd_vf__ inline void CgeruContiguousRegVf(
         AscendC::Reg::Compares<float, AscendC::CMPMODE::NE>(yRealNonzero, yReal, 0.0f, fullMask);
         AscendC::Reg::Compares<float, AscendC::CMPMODE::NE>(yImagNonzero, yImag, 0.0f, fullMask);
         AscendC::Reg::Or(yNonzero, yRealNonzero, yImagNonzero, fullMask);
-        CgeruContiguousRegColumn(
-            xAddr, aAddr + localCol * aColStride, rowCount, pReal, pImag, yNonzero, fullMask);
+        CgeruContiguousRegColumn(xAddr, aAddr + localCol * aColStride, rowCount, pReal, pImag, yNonzero, fullMask);
     }
 }
 
@@ -508,14 +505,18 @@ __global__ __aicore__ void cgeru_kernel(GM_ADDR x, GM_ADDR y, GM_ADDR A, const C
     CgeruRunDirectGm(x, y, A, tiling, tile);
 }
 
-void cgeru_arch35_kernel_do(
+aclError cgeru_arch35_kernel_do(
     const uint8_t* x, const uint8_t* y, uint8_t* A, const CgeruTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch check only reports
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     GM_ADDR kernelX = const_cast<uint8_t*>(x);
     GM_ADDR kernelY = const_cast<uint8_t*>(y);
     if (tiling.tilingKey == CGERU_TILING_CONTIGUOUS_REG) {
         cgeru_contiguous_reg_kernel<<<numBlocks, nullptr, stream>>>(kernelX, kernelY, A, tiling);
-        return;
+        return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     }
     cgeru_kernel<<<numBlocks, nullptr, stream>>>(kernelX, kernelY, A, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

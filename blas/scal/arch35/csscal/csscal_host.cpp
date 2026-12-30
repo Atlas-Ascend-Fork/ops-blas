@@ -23,8 +23,6 @@
 #include "common/helper/host_utils.h"
 #include "csscal_tiling.h"
 
-void csscal_kernel_do(uint8_t* x, uint8_t* workSpace, const CsscalTilingData& tiling, uint32_t numBlocks, void* stream);
-
 static uint32_t GetCachedAivCoreCount()
 {
     // A single entry per thread avoids the platform singleton's mutex on the
@@ -116,6 +114,34 @@ static CsscalTilingData CalCsscalTilingDataStrided(int64_t n, int64_t incx, uint
     return tiling;
 }
 
+// issue #1975: 发射状态透传（对齐 GEMM 族 #1914 已合入口径），发射+校验收敛为独立小函数
+static aclblasStatus_t CsscalLaunchKernel(
+    aclblasHandle_t handle, uint8_t* x, const CsscalTilingData& tiling, uint32_t numBlocks)
+{
+    const aclError launchErr =
+        csscal_kernel_do(reinterpret_cast<uint8_t*>(x), nullptr, tiling, numBlocks, handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCsscal", "csscal_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
+// n<=0 为合法 no-op（issue #1092 口径）：incx<0 显式 NOT_SUPPORTED，incx==0 返回
+// INVALID_VALUE。抽出为独立小函数，与 sscal 同形校验段在此侧保持独立实现。
+static aclblasStatus_t ValidateCsscalIncx(int incx)
+{
+    if (incx < 0) {
+        OP_LOGE("aclblasCsscal", "negative incx is not supported, got incx=%d", incx);
+        return ACLBLAS_STATUS_NOT_SUPPORTED;
+    }
+    if (incx == 0) {
+        OP_LOGE("aclblasCsscal", "incx must not be zero");
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 aclblasStatus_t aclblasCsscal(aclblasHandle_t handle, int n, const float* alpha, aclblasComplex* x, int incx)
 {
     // 1. 参数合法性检查
@@ -129,13 +155,9 @@ aclblasStatus_t aclblasCsscal(aclblasHandle_t handle, int n, const float* alpha,
     if (n <= 0) {
         return ACLBLAS_STATUS_SUCCESS;
     }
-    if (incx < 0) {
-        OP_LOGE("aclblasCsscal", "negative incx is not supported, got incx=%d", incx);
-        return ACLBLAS_STATUS_NOT_SUPPORTED;
-    }
-    if (incx == 0) {
-        OP_LOGE("aclblasCsscal", "incx must not be zero");
-        return ACLBLAS_STATUS_INVALID_VALUE;
+    const aclblasStatus_t incxStatus = ValidateCsscalIncx(incx);
+    if (incxStatus != ACLBLAS_STATUS_SUCCESS) {
+        return incxStatus;
     }
 
     // n > 0 时检查 alpha 和 x
@@ -192,7 +214,5 @@ aclblasStatus_t aclblasCsscal(aclblasHandle_t handle, int n, const float* alpha,
         "aclblasCsscal", "tiling: n=%d incx=%d numBlocks=%u alpha=%.6f", n, incx, numBlocks,
         static_cast<double>(alphaVal));
 
-    csscal_kernel_do(reinterpret_cast<uint8_t*>(x), nullptr, tiling, numBlocks, handle->stream);
-
-    return ACLBLAS_STATUS_SUCCESS;
+    return CsscalLaunchKernel(handle, reinterpret_cast<uint8_t*>(x), tiling, numBlocks);
 }

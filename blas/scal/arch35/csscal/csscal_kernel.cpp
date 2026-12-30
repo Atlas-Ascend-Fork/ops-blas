@@ -23,8 +23,8 @@
 using namespace AscendC;
 
 // AIV kernel for incx == 1
-__global__ __aicore__ void csscal_aiv_kernel(GM_ADDR x, uint32_t perCoreN,
-    uint32_t remainder, uint32_t tileSize, float alpha)
+__global__ __aicore__ void csscal_aiv_kernel(
+    GM_ADDR x, uint32_t perCoreN, uint32_t remainder, uint32_t tileSize, float alpha)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     CsscalContiguous(x, perCoreN, remainder, tileSize, alpha);
@@ -40,23 +40,22 @@ __global__ __aicore__ void csscal_simt_kernel(GM_ADDR x, CsscalTilingData tdata)
     // 由 blockIdx 推导本核分片（等价于原先 host 预填的 calCount/startOffset 数组）：
     // 前 remain 个核各多分 1 个元素
     uint32_t calNum = tdata.baseCount + (blockIdx < tdata.remain ? 1u : 0u);
-    uint32_t startOffset =
-        blockIdx * tdata.baseCount + (blockIdx < tdata.remain ? blockIdx : tdata.remain);
+    uint32_t startOffset = blockIdx * tdata.baseCount + (blockIdx < tdata.remain ? blockIdx : tdata.remain);
 
     if (calNum > 0) {
         uint32_t stride = static_cast<uint32_t>(tdata.incx);
+        const dim3 threadCount(tdata.nthreads, 1, 1);
         asc_vf_call<CsscalSimtCompute>(
-            dim3{tdata.nthreads, 1, 1},
-            calNum, startOffset,
-            stride,
-            tdata.alpha,
-            reinterpret_cast<__gm__ float*>(x));
+            threadCount, calNum, startOffset, stride, tdata.alpha, reinterpret_cast<__gm__ float*>(x));
     }
 }
 
-void csscal_kernel_do(GM_ADDR x, GM_ADDR workSpace, const CsscalTilingData& tiling,
-                      uint32_t numBlocks, void* stream)
+aclError csscal_kernel_do(
+    GM_ADDR x, GM_ADDR workSpace, const CsscalTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch check only reports
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     auto aclStream = static_cast<aclrtStream>(stream);
 
     if (tiling.incx == 1) {
@@ -65,4 +64,5 @@ void csscal_kernel_do(GM_ADDR x, GM_ADDR workSpace, const CsscalTilingData& tili
     } else {
         csscal_simt_kernel<<<numBlocks, nullptr, aclStream>>>(x, tiling);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

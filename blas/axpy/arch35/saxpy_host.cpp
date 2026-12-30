@@ -94,13 +94,15 @@ static SaxpyTilingData CalSaxpyTilingDataStrided(
     }
     tiling.useCoreNum = useCoreNum;
 
-    uint32_t baseCount = static_cast<uint32_t>(n) / useCoreNum;
-    uint32_t remain = static_cast<uint32_t>(n) % useCoreNum;
-    uint32_t offset = 0;
+    // 分片计算与 sscal 同构，但这里保留显式游标推进写法（cursor 语义与下面
+    // SAXPY_MAX_CORE_NUM 尾槽清零循环衔接），命名与 sscal 的 baseCount/remain 区分
+    uint32_t perCoreCount = static_cast<uint32_t>(n) / useCoreNum;
+    uint32_t remCount = static_cast<uint32_t>(n) % useCoreNum;
+    uint32_t cursorOffset = 0;
     for (uint32_t i = 0; i < useCoreNum; i++) {
-        tiling.startOffset[i] = offset;
-        tiling.calCount[i] = baseCount + (i < remain ? 1 : 0);
-        offset += tiling.calCount[i];
+        tiling.startOffset[i] = cursorOffset;
+        tiling.calCount[i] = perCoreCount + (i < remCount ? 1 : 0);
+        cursorOffset += tiling.calCount[i];
     }
     for (uint32_t i = useCoreNum; i < SAXPY_MAX_CORE_NUM; i++) {
         tiling.startOffset[i] = 0;
@@ -147,8 +149,13 @@ static aclblasStatus_t LaunchSaxpyKernel(
     OP_LOGI("aclblasSaxpy", "launching kernel: blocks=%u, cores=%u", numBlocks, coreNum);
 
     auto* h = handle;
-    saxpy_kernel_do(
+    // issue #1975: 对齐 arch22 saxpy 口径，发射失败不再静默返回 SUCCESS
+    const aclError launchErr = saxpy_kernel_do(
         reinterpret_cast<uint8_t*>(x), reinterpret_cast<uint8_t*>(y), nullptr, tiling, numBlocks, h->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasSaxpy", "saxpy_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }

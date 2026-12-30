@@ -163,14 +163,17 @@ __global__ __aicore__ void sscal_simt_kernel(GM_ADDR x, SscalTilingData tdata)
         // issue #806: tdata.incx 为 int64 域，经 uint32 窄化会在步长超出 uint32 时符号/量值
         // 双重失真；直接以 uint64 传入 SIMT 计算核。
         const uint64_t stride = static_cast<uint64_t>(tdata.incx);
+        const dim3 threadCount(tdata.nthreads, 1, 1);
         asc_vf_call<SscalSimtCompute>(
-            dim3{tdata.nthreads, 1, 1}, calNum, tdata.startOffset[blockIdx], stride, tdata.alpha,
-            reinterpret_cast<__gm__ float*>(x));
+            threadCount, calNum, tdata.startOffset[blockIdx], stride, tdata.alpha, reinterpret_cast<__gm__ float*>(x));
     }
 }
 
-void sscal_kernel_do(GM_ADDR x, GM_ADDR workSpace, const SscalTilingData& tiling, uint32_t numBlocks, void* stream)
+aclError sscal_kernel_do(GM_ADDR x, GM_ADDR workSpace, const SscalTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch check only reports
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     auto aclStream = static_cast<aclrtStream>(stream);
 
     if (tiling.incx == 1) {
@@ -178,4 +181,5 @@ void sscal_kernel_do(GM_ADDR x, GM_ADDR workSpace, const SscalTilingData& tiling
     } else {
         sscal_simt_kernel<<<numBlocks, nullptr, aclStream>>>(x, tiling);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

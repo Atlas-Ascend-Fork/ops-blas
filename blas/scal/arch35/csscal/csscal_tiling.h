@@ -14,10 +14,11 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 
 constexpr uint32_t CSSCAL_MAX_CORE_NUM = 64;
-constexpr uint32_t CSSCAL_ALIGN_UNIT = 32 / sizeof(float);  // Partition granularity: 8 complex values (64 bytes)
-constexpr uint32_t CSSCAL_UB_SIZE = 248 * 1024;  // UB size in bytes (arch35: 248KB)
+constexpr uint32_t CSSCAL_ALIGN_UNIT = 32 / sizeof(float); // Partition granularity: 8 complex values (64 bytes)
+constexpr uint32_t CSSCAL_UB_SIZE = 248 * 1024;            // UB size in bytes (arch35: 248KB)
 
 // One in-place UB region. Changing the buffer count alone does not add pipelining.
 constexpr uint32_t CSSCAL_UB_BUF_COUNT = 1;
@@ -36,26 +37,26 @@ constexpr uint32_t CSSCAL_MAX_TILE = 25008;
 constexpr uint32_t CSSCAL_UB_TILE_CAPACITY =
     CSSCAL_UB_SIZE / (CSSCAL_UB_BUF_COUNT * 2 * sizeof(float)) / CSSCAL_ALIGN_UNIT * CSSCAL_ALIGN_UNIT;
 constexpr uint32_t CSSCAL_TILE_CAPACITY =
-    CSSCAL_MAX_TILE > 0 && CSSCAL_MAX_TILE < CSSCAL_UB_TILE_CAPACITY ?
-    CSSCAL_MAX_TILE : CSSCAL_UB_TILE_CAPACITY;
-static_assert(CSSCAL_TILE_CAPACITY > 0 && CSSCAL_TILE_CAPACITY % CSSCAL_ALIGN_UNIT == 0,
-              "Full tiles must be nonempty and transfer aligned");
+    CSSCAL_MAX_TILE > 0 && CSSCAL_MAX_TILE < CSSCAL_UB_TILE_CAPACITY ? CSSCAL_MAX_TILE : CSSCAL_UB_TILE_CAPACITY;
+static_assert(
+    CSSCAL_TILE_CAPACITY > 0 && CSSCAL_TILE_CAPACITY % CSSCAL_ALIGN_UNIT == 0,
+    "Full tiles must be nonempty and transfer aligned");
 
 struct CsscalTilingData {
-    uint32_t totalN;       // 总复数元素个数
-    uint32_t perCoreN;     // 每核处理的复数元素数
-    uint32_t remainder;     // 最后一个核的余数
-    uint32_t tileSize;     // UB 切分大小（复数元素数）
-    float alpha;           // 缩放因子
+    uint32_t totalN;    // 总复数元素个数
+    uint32_t perCoreN;  // 每核处理的复数元素数
+    uint32_t remainder; // 最后一个核的余数
+    uint32_t tileSize;  // UB 切分大小（复数元素数）
+    float alpha;        // 缩放因子
 
-    int64_t incx;          // 步长
-    uint32_t useCoreNum;   // 实际使用的核数
+    int64_t incx;        // 步长
+    uint32_t useCoreNum; // 实际使用的核数
     // SIMT 路径的每核分片：由 blockIdx 在 kernel 内推导，避免传 64 元素数组。
-    uint32_t baseCount;    // 每核基础元素数 = n / useCoreNum
-    uint32_t remain;       // 前 remain 个核各多分 1 个 = n % useCoreNum
-    uint32_t nthreads;     // SIMT 线程数
+    uint32_t baseCount; // 每核基础元素数 = n / useCoreNum
+    uint32_t remain;    // 前 remain 个核各多分 1 个 = n % useCoreNum
+    uint32_t nthreads;  // SIMT 线程数
 };
 
 // Kernel launch function - implemented in csscal_kernel.cpp
-void csscal_kernel_do(uint8_t* x, uint8_t* workSpace, const CsscalTilingData& tiling,
-                      uint32_t numBlocks, void* stream);
+aclError csscal_kernel_do(
+    uint8_t* x, uint8_t* workSpace, const CsscalTilingData& tiling, uint32_t numBlocks, void* stream);

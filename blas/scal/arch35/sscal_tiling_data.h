@@ -11,6 +11,7 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "common/helper/kernel_constant.h"
 
 constexpr uint32_t ELEMENTS_PER_BLOCK = 32 / sizeof(float);
@@ -30,6 +31,5 @@ struct SscalTilingData {
     uint32_t nthreads;
 };
 
-void sscal_kernel_do(uint8_t* x, uint8_t* workSpace, const SscalTilingData& tiling,
-                     uint32_t numBlocks, void *stream);
-
+aclError sscal_kernel_do(
+    uint8_t* x, uint8_t* workSpace, const SscalTilingData& tiling, uint32_t numBlocks, void* stream);

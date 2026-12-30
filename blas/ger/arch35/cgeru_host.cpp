@@ -19,7 +19,7 @@
 #include "common/helper/aclblas_handle_internal.h"
 #include "common/helper/host_utils.h"
 
-void cgeru_arch35_kernel_do(
+aclError cgeru_arch35_kernel_do(
     const uint8_t* x, const uint8_t* y, uint8_t* A, const CgeruTilingData& tiling, uint32_t numBlocks, void* stream);
 
 namespace {
@@ -250,8 +250,13 @@ extern "C" aclblasStatus_t aclblasCgeru(
             (tiling.tilingKey == CGERU_TILING_CONTIGUOUS_REG ? "CONTIGUOUS_REG" : "DIRECT_GM"));
 
     // All three paths use per-core UB/register scratch only; extra GM workspace is 0 bytes.
-    cgeru_arch35_kernel_do(
+    // issue #1975: 发射失败不再静默返回 SUCCESS（对齐 GEMM 族 #1914 已合入口径）
+    const aclError launchErr = cgeru_arch35_kernel_do(
         reinterpret_cast<const uint8_t*>(x), reinterpret_cast<const uint8_t*>(y), reinterpret_cast<uint8_t*>(A), tiling,
         numBlocks, handle->stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCgeru", "cgeru_arch35_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }

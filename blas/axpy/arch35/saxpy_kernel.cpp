@@ -162,16 +162,20 @@ __global__ __aicore__ void saxpy_simt_kernel(GM_ADDR x, GM_ADDR y, SaxpyTilingDa
     uint32_t calNum = tiling.calCount[blockIdx];
 
     if (calNum > 0) {
+        const dim3 threadCount(tiling.nthreads, 1, 1);
         asc_vf_call<saxpy_simt_compute>(
-            dim3{tiling.nthreads, 1, 1}, calNum, tiling.startOffset[blockIdx], tiling.totalN,
-            static_cast<int32_t>(tiling.incx), static_cast<int32_t>(tiling.incy), tiling.alpha,
-            reinterpret_cast<__gm__ float*>(x), reinterpret_cast<__gm__ float*>(y));
+            threadCount, calNum, tiling.startOffset[blockIdx], tiling.totalN, static_cast<int32_t>(tiling.incx),
+            static_cast<int32_t>(tiling.incy), tiling.alpha, reinterpret_cast<__gm__ float*>(x),
+            reinterpret_cast<__gm__ float*>(y));
     }
 }
 
-void saxpy_kernel_do(
+aclError saxpy_kernel_do(
     GM_ADDR x, GM_ADDR y, GM_ADDR workSpace, const SaxpyTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch check only reports
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     auto aclStream = static_cast<aclrtStream>(stream);
 
     if (tiling.incx == 1 && tiling.incy == 1) {
@@ -179,4 +183,5 @@ void saxpy_kernel_do(
     } else {
         saxpy_simt_kernel<<<numBlocks, nullptr, aclStream>>>(x, y, tiling);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

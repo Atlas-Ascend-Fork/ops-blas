@@ -12,6 +12,7 @@
 
 #include <cstdint>
 
+#include "acl/acl.h"
 #include "cdgmm_tiling_data.h"
 
-void cdgmm_kernel_do(const uint8_t* a, const uint8_t* x, uint8_t* c, const CdgmmTilingData& tiling, void* stream);
+aclError cdgmm_kernel_do(const uint8_t* a, const uint8_t* x, uint8_t* c, const CdgmmTilingData& tiling, void* stream);

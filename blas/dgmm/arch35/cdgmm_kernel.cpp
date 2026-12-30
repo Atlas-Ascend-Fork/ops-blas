@@ -8,6 +8,8 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "acl/acl.h"
+#include "cdgmm_kernel.h"
 #include "cdgmm_simt.h"
 #include "cdgmm_tiled.h"
 
@@ -30,11 +32,15 @@ extern "C" __global__ __aicore__ void cdgmm_aiv_kernel(GM_ADDR a, GM_ADDR x, GM_
     }
 }
 
-void cdgmm_kernel_do(const uint8_t* a, const uint8_t* x, uint8_t* c, const CdgmmTilingData& tiling, void* stream)
+aclError cdgmm_kernel_do(const uint8_t* a, const uint8_t* x, uint8_t* c, const CdgmmTilingData& tiling, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch check only reports
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     const uint32_t dynamicUbBytes = tiling.compact != 0U && tiling.wideIndex == 0U && tiling.totalElements >= 65536U ?
                                         2U * CDGMM_TILE_COMPLEX * sizeof(float) :
                                         0U;
     cdgmm_aiv_kernel<<<tiling.blockCount, dynamicUbBytes, stream>>>(
         const_cast<uint8_t*>(a), const_cast<uint8_t*>(x), c, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

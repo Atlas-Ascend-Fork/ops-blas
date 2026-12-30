@@ -10,7 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
-
+#include "log/log.h"
 #include "cann_ops_blas.h"
 #include "cdgmm_kernel.h"
 #include "common/helper/host_utils.h"
@@ -57,8 +57,13 @@ extern "C" aclblasStatus_t aclblasCdgmm(
     const CdgmmTilingData tiling = MakeCdgmmTiling(
         mode == ACLBLAS_SIDE_LEFT, static_cast<uint32_t>(m), static_cast<uint32_t>(n), static_cast<uint32_t>(lda),
         static_cast<uint32_t>(ldc), incx, coreCount);
-    cdgmm_kernel_do(
+    // issue #1975: 发射失败不再静默返回 SUCCESS（对齐 GEMM 族 #1914 已合入口径）
+    const aclError launchErr = cdgmm_kernel_do(
         reinterpret_cast<const uint8_t*>(A), reinterpret_cast<const uint8_t*>(x), reinterpret_cast<uint8_t*>(C), tiling,
         stream);
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasCdgmm", "cdgmm_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
