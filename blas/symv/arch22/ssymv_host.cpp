@@ -128,14 +128,24 @@ aclblasStatus_t aclblasSsymv(
     SymvTilingData tilingBeta = CalSymvTilingData(
         static_cast<uint32_t>(n), static_cast<uint32_t>(lda), 1U, 1.0f, betaHost, incx, incy,
         static_cast<uint32_t>(uplo), 0U);
-    ssymv_kernel_do(const_cast<uint8_t*>(aPtr), const_cast<uint8_t*>(xPtr), yPtr, nullptr, tilingBeta, 1U, useStream);
+    // issue #2029: 发射状态不可丢弃；phase0 失败后 phase1 不再在陈旧 y 上原子累加（级联口径）。
+    const aclError phase0Err = ssymv_kernel_do(
+        const_cast<uint8_t*>(aPtr), const_cast<uint8_t*>(xPtr), yPtr, nullptr, tilingBeta, 1U, useStream);
+    if (phase0Err != ACL_SUCCESS) {
+        OP_LOGE("aclblasSsymv", "ssymv_kernel_do phase0 launch failed: %d", static_cast<int>(phase0Err));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     SymvTilingData tilingAxpy = CalSymvTilingData(
         static_cast<uint32_t>(n), static_cast<uint32_t>(lda), SSYMV_PHASE1_BLOCKS, alphaHost, 1.0f, incx, incy,
         static_cast<uint32_t>(uplo), 1U);
-    ssymv_kernel_do(
+    const aclError phase1Err = ssymv_kernel_do(
         const_cast<uint8_t*>(aPtr), const_cast<uint8_t*>(xPtr), yPtr, nullptr, tilingAxpy, SSYMV_PHASE1_BLOCKS,
         useStream);
+    if (phase1Err != ACL_SUCCESS) {
+        OP_LOGE("aclblasSsymv", "ssymv_kernel_do phase1 launch failed: %d", static_cast<int>(phase1Err));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }

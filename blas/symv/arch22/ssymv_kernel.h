@@ -11,8 +11,11 @@
 #pragma once
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "ssymv_tiling_data.h"
 
-void ssymv_kernel_do(
+// issue #2029: The thread-level launch status is returned so a failed launch is not
+// reported as success.
+aclError ssymv_kernel_do(
     uint8_t* a, uint8_t* x, uint8_t* y, uint8_t* workSpace, const SymvTilingData& tiling, uint32_t numBlocks,
     void* stream);

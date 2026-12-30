@@ -9,6 +9,7 @@
  */
 
 #include <cstdint>
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "cann_ops_blas_common.h"
 #include "ssymv_tiling_data.h"
@@ -408,8 +409,11 @@ __global__ __aicore__ void ssymv_kernel(GM_ADDR a, GM_ADDR x, GM_ADDR y, GM_ADDR
     op.Process();
 }
 
-void ssymv_kernel_do(
+// issue #2029: 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）。
+aclError ssymv_kernel_do(
     GM_ADDR a, GM_ADDR x, GM_ADDR y, GM_ADDR workSpace, const SymvTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     ssymv_kernel<<<numBlocks, nullptr, stream>>>(a, x, y, workSpace, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
