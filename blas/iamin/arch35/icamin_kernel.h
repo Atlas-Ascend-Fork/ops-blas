@@ -11,7 +11,11 @@
 #pragma once
 
 #include <cstdint>
+
+#include "acl/acl.h"
 #include "icamin_tiling_data.h"
 
-void icamin_kernel_do(
+// Launches the aclblasIcamin kernel pipeline. The thread-level launch status is
+// returned so a failed launch is not reported as success (issue #2000).
+aclError icamin_kernel_do(
     uint8_t* x, uint8_t* result, uint8_t* workSpace, const IcaminTilingData& tiling, uint32_t numBlocks, void* stream);

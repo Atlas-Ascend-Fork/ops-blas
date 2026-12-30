@@ -146,9 +146,14 @@ static aclblasStatus_t LaunchIcaminKernel(aclblasHandle_t handle, int n, const a
         "aclblasIcamin", "launching kernel: blocks=%u, useCoreNum=%u, nthreads=%u, incx=%d", numBlocks,
         tiling.useCoreNum, tiling.nthreads, incx);
 
-    icamin_kernel_do(
+    // issue #2000: 发射状态不可丢弃，失败须显式上报，避免静默假成功
+    const aclError launchErr = icamin_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(result),
         reinterpret_cast<uint8_t*>(workSpace), tiling, numBlocks, reinterpret_cast<void*>(handle->stream));
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasIcamin", "icamin_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
 
     return ACLBLAS_STATUS_SUCCESS;
 }

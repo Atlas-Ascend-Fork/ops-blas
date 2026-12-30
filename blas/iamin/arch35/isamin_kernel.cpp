@@ -410,9 +410,12 @@ extern "C" __global__ __aicore__ void isamin_reduce_kernel(GM_ADDR workSpace, GM
     DataCopyPad(outGM, outLocal, writeParams);
 }
 
-void isamin_kernel_do(
+aclError isamin_kernel_do(
     uint8_t* x, uint8_t* result, uint8_t* workSpace, const IsaminTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch checks only report
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     auto aclStream = static_cast<aclrtStream>(stream);
 
     if (tiling.incx == 1) {
@@ -420,10 +423,20 @@ void isamin_kernel_do(
             isamin_small_kernel<<<1, nullptr, aclStream>>>(x, result, tiling);
         } else {
             isamin_aiv_kernel<<<numBlocks, nullptr, aclStream>>>(x, workSpace, tiling);
+            // issue #2000: reduce 阶段消费 workspace，主算子发射失败后不再继续下发
+            const aclError mainLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+            if (mainLaunch != ACL_SUCCESS) {
+                return mainLaunch;
+            }
             isamin_reduce_kernel<<<1, nullptr, aclStream>>>(workSpace, result, tiling);
         }
     } else {
         isamin_simt_kernel<<<numBlocks, nullptr, aclStream>>>(x, workSpace, tiling);
+        const aclError mainLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+        if (mainLaunch != ACL_SUCCESS) {
+            return mainLaunch;
+        }
         isamin_reduce_kernel<<<1, nullptr, aclStream>>>(workSpace, result, tiling);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

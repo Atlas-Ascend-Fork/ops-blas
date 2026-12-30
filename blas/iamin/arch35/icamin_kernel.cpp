@@ -585,9 +585,12 @@ extern "C" __global__ __aicore__ void icamin_reduce_kernel(GM_ADDR workSpace, GM
     asc_vf_call<IcaminReduceSimtCompute>(dim3{REDUCE_NTHREADS, 1, 1}, wsUb, useCoreNum, resGm);
 }
 
-void icamin_kernel_do(
+aclError icamin_kernel_do(
     uint8_t* x, uint8_t* result, uint8_t* workSpace, const IcaminTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch checks only report
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     auto aclStream = static_cast<aclrtStream>(stream);
     // The unit-stride host may pack slices 4-complex-aligned and end up using
     // fewer cores than numBlocks; launching the idle ones only costs time.
@@ -598,10 +601,20 @@ void icamin_kernel_do(
             icamin_small_kernel<<<1, nullptr, aclStream>>>(x, result, tiling);
         } else {
             icamin_aiv_kernel<<<blocks, nullptr, aclStream>>>(x, workSpace, tiling);
+            // issue #2000: reduce 阶段消费 workspace，主算子发射失败后不再继续下发
+            const aclError mainLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+            if (mainLaunch != ACL_SUCCESS) {
+                return mainLaunch;
+            }
             icamin_reduce_kernel<<<1, nullptr, aclStream>>>(workSpace, result, tiling);
         }
     } else {
         icamin_simt_kernel<<<blocks, nullptr, aclStream>>>(x, workSpace, tiling);
+        const aclError mainLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+        if (mainLaunch != ACL_SUCCESS) {
+            return mainLaunch;
+        }
         icamin_reduce_kernel<<<1, nullptr, aclStream>>>(workSpace, result, tiling);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

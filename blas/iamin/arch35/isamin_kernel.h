@@ -11,7 +11,11 @@
 #pragma once
 
 #include <cstdint>
+
+#include "acl/acl.h"
 #include "isamin_tiling_data.h"
 
-void isamin_kernel_do(
+// Launches the aclblasIsamin kernel pipeline. The thread-level launch status is
+// returned so a failed launch is not reported as success (issue #2000).
+aclError isamin_kernel_do(
     uint8_t* x, uint8_t* result, uint8_t* workSpace, const IsaminTilingData& tiling, uint32_t numBlocks, void* stream);
