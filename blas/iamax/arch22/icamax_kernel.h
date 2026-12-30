@@ -24,6 +24,7 @@
 
 #include <cstdint>
 
+#include "acl/acl.h"
 #include "kernel_operator.h"
 #include "icamax_tiling_data.h"
 
@@ -101,5 +102,7 @@ private:
 #define GM_ADDR uint8_t*
 #endif
 
-void icamax_kernel_do(
+// Launches the aclblasIcamax kernel. The thread-level launch status is returned
+// so a failed launch is not reported as success (issue #2002).
+aclError icamax_kernel_do(
     GM_ADDR x, GM_ADDR result, GM_ADDR workspace, const IcamaxTilingData& tiling, uint32_t numBlocks, void* stream);

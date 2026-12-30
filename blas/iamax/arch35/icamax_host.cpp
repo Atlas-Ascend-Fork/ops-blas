@@ -16,6 +16,7 @@
 #include "cann_ops_blas.h"
 #include "common/helper/aclblas_handle_internal.h"
 #include "common/helper/host_utils.h"
+#include "common/helper/iamax_host_common.h"
 #include "common/helper/kernel_constant.h"
 #include "icamax_kernel.h"
 #include "log/log.h"
@@ -26,28 +27,13 @@ constexpr uint32_t WORKSPACE_WORDS_PER_CORE = 2U;
 constexpr uint32_t WORKSPACE_ALIGN_WORDS = 64U;
 
 static aclblasStatus_t ValidateIcamaxParams(
-    aclblasHandle_t handle, int n, const aclblasComplex* x, int incx, int* result, bool& quickReturn)
+    aclblasHandle_t handle, int n, const aclblasComplex* x, int incx, const int* result, bool& quickReturn)
 {
-    quickReturn = false;
-    if (handle == nullptr) {
-        OP_LOGE("aclblasIcamax", "handle is nullptr");
-        return ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
-    }
-    if (n < 0) {
-        OP_LOGE("aclblasIcamax", "n must be non-negative, got %d", n);
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
-    if (result == nullptr) {
-        OP_LOGE("aclblasIcamax", "result must not be nullptr");
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
-    if (n == 0 || incx < 1) {
-        quickReturn = true;
-        return ACLBLAS_STATUS_SUCCESS;
-    }
-    if (x == nullptr) {
-        OP_LOGE("aclblasIcamax", "x must not be nullptr");
-        return ACLBLAS_STATUS_INVALID_VALUE;
+    // Shared checks live in common/helper/iamax_host_common.h; the strided-span guard stays
+    // arch-local because the SIMT kernel addressing contract differs from the AIV kernels.
+    const aclblasStatus_t status = IcamaxValidateCommon(handle, n, x, incx, result, quickReturn);
+    if (status != ACLBLAS_STATUS_SUCCESS || quickReturn) {
+        return status;
     }
     // issue #745: 与 icamin 对齐的步长跨度守卫——kernel 按 int32 寻址复数元素，
     // (n-1)*incx 超界时地址回绕产生越界读写
@@ -131,10 +117,15 @@ static aclblasStatus_t LaunchIcamaxKernel(aclblasHandle_t handle, int n, const a
         tiling.incx, tiling.vectorAligned, tiling.scalarTail);
     OP_LOGI("aclblasIcamax", "launching kernel: blocks=%u, nthreads=%u, incx=%d", numBlocks, tiling.nthreads, incx);
 
-    icamax_kernel_do(
+    // issue #2002: 发射状态不可丢弃，失败须显式上报，避免静默假成功
+    const aclError launchErr = icamax_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(result),
         reinterpret_cast<uint8_t*>(GetEffectiveWorkspace(handle)), tiling, numBlocks,
         reinterpret_cast<void*>(handle->stream));
+    if (launchErr != ACL_SUCCESS) {
+        OP_LOGE("aclblasIcamax", "icamax_kernel_do launch failed: %d", static_cast<int>(launchErr));
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -142,13 +133,9 @@ static aclblasStatus_t LaunchIcamaxKernel(aclblasHandle_t handle, int n, const a
 
 aclblasStatus_t aclblasIcamax(aclblasHandle_t handle, int n, const aclblasComplex* x, int incx, int* result)
 {
-    bool quickReturn = false;
-    const aclblasStatus_t status = ValidateIcamaxParams(handle, n, x, incx, result, quickReturn);
-    if (status != ACLBLAS_STATUS_SUCCESS) {
+    aclblasStatus_t status = ACLBLAS_STATUS_SUCCESS;
+    if (!IcamaxEntryProceed(handle, n, x, incx, result, ValidateIcamaxParams, WriteIcamaxQuickReturn, &status)) {
         return status;
-    }
-    if (quickReturn) {
-        return WriteIcamaxQuickReturn(handle, result);
     }
     return LaunchIcamaxKernel(handle, n, x, incx, result);
 }

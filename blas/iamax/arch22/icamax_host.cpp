@@ -23,38 +23,24 @@
 #include "cann_ops_blas.h"
 #include "common/helper/aclblas_handle_internal.h"
 #include "common/helper/host_utils.h"
+#include "common/helper/iamax_host_common.h"
 #include "icamax_tiling_data.h"
 
-void icamax_kernel_do(
+aclError icamax_kernel_do(
     uint8_t* x, uint8_t* result, uint8_t* workspace, const IcamaxTilingData& tiling, uint32_t numBlocks, void* stream);
 
 namespace {
 
+// Shared checks live in common/helper/iamax_host_common.h; the strided-span guard stays
+// arch-local because the arch22 kernel addressing contract differs from the SIMT kernels.
 // Validation order is part of the contract: `result` is rejected before the quick return so a
 // null output is reported for every n, and the quick return precedes the `x` check.
 aclblasStatus_t ValidateIcamaxParams(
     aclblasHandle_t handle, int n, const aclblasComplex* x, int incx, const int* result, bool& quickReturn)
 {
-    quickReturn = false;
-    if (handle == nullptr) {
-        OP_LOGE("aclblasIcamax", "handle is nullptr");
-        return ACLBLAS_STATUS_HANDLE_IS_NULLPTR;
-    }
-    if (n < 0) {
-        OP_LOGE("aclblasIcamax", "n must be non-negative, got %d", n);
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
-    if (result == nullptr) {
-        OP_LOGE("aclblasIcamax", "result must not be nullptr");
-        return ACLBLAS_STATUS_INVALID_VALUE;
-    }
-    if (n == 0 || incx < 1) {
-        quickReturn = true;
-        return ACLBLAS_STATUS_SUCCESS;
-    }
-    if (x == nullptr) {
-        OP_LOGE("aclblasIcamax", "x must not be nullptr when n > 0");
-        return ACLBLAS_STATUS_INVALID_VALUE;
+    const aclblasStatus_t status = IcamaxValidateCommon(handle, n, x, incx, result, quickReturn);
+    if (status != ACLBLAS_STATUS_SUCCESS || quickReturn) {
+        return status;
     }
     // issue #745: the kernel addresses complex elements with 32-bit offsets, so the last element
     // reached by the strided vector must stay inside the int32 element range.
@@ -82,6 +68,11 @@ aclblasStatus_t WriteIcamaxQuickReturn(aclblasHandle_t handle, int* result)
 IcamaxTilingData CalcIcamaxTiling(uint32_t n, uint32_t incx, uint32_t numBlocks)
 {
     IcamaxTilingData tiling{};
+    // aclblasIcamax quick-returns for incx < 1 before any launch path, so incx is always
+    // positive here; keep the stride-divisor contract explicit and degrade to the zero tiling.
+    if (incx == 0U) {
+        return tiling;
+    }
     tiling.n = n;
     tiling.incx = incx;
 
@@ -134,10 +125,14 @@ aclblasStatus_t LaunchIcamax(
         return ACLBLAS_STATUS_EXECUTION_FAILED;
     }
 
-    icamax_kernel_do(
+    // issue #2002: 发射状态不可丢弃，失败须显式上报，避免静默假成功
+    const aclError launchErr = icamax_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(result),
         static_cast<uint8_t*>(GetEffectiveWorkspace(handle)), tiling, tiling.usedCoreNum,
         reinterpret_cast<void*>(handle->stream));
+    CHECK_RET(launchErr == ACL_SUCCESS,
+              OP_LOGE("aclblasIcamax", "icamax_kernel_do launch failed: %d", static_cast<int>(launchErr));
+              return ACLBLAS_STATUS_EXECUTION_FAILED);
     return ACLBLAS_STATUS_SUCCESS;
 }
 
@@ -145,13 +140,9 @@ aclblasStatus_t LaunchIcamax(
 
 aclblasStatus_t aclblasIcamax(aclblasHandle_t handle, int n, const aclblasComplex* x, int incx, int* result)
 {
-    bool quickReturn = false;
-    const aclblasStatus_t status = ValidateIcamaxParams(handle, n, x, incx, result, quickReturn);
-    if (status != ACLBLAS_STATUS_SUCCESS) {
+    aclblasStatus_t status = ACLBLAS_STATUS_SUCCESS;
+    if (!IcamaxEntryProceed(handle, n, x, incx, result, ValidateIcamaxParams, WriteIcamaxQuickReturn, &status)) {
         return status;
-    }
-    if (quickReturn) {
-        return WriteIcamaxQuickReturn(handle, result);
     }
 
     const uint32_t aivCoreNum = GetAivCoreCount();

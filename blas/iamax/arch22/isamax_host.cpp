@@ -24,7 +24,8 @@
 #include "common/helper/aclblas_handle_internal.h"
 #include "common/helper/host_utils.h"
 
-void isamax_kernel_do(uint8_t* x, uint8_t* y, uint8_t* workspace, uint8_t* tiling, uint32_t numBlocks, void* stream);
+aclError isamax_kernel_do(
+    uint8_t* x, uint8_t* y, uint8_t* workspace, uint8_t* tiling, uint32_t numBlocks, void* stream);
 
 constexpr int32_t MAXNUMF32ELEEACHCORE = 23040;
 constexpr int32_t BYTESPERREPEAT = 256;
@@ -266,9 +267,14 @@ static aclblasStatus_t LaunchIsamax(aclrtStream useStream, const float* x, int* 
     CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtMemcpy failed. ERROR: %d\n", aclRet); aclrtFree(tilingDevice);
               aclrtFree(workspaceDevice); return ACLBLAS_STATUS_INTERNAL_ERROR);
 
-    isamax_kernel_do(
+    // issue #2002: 发射状态不可丢弃，失败须显式上报，避免静默假成功；
+    // 失败路径沿用既有清理口径释放 tiling/workspace 设备缓冲后返回
+    aclError launchErr = isamax_kernel_do(
         reinterpret_cast<uint8_t*>(const_cast<float*>(x)), reinterpret_cast<uint8_t*>(result), workspaceDevice,
         tilingDevice, numBlocks, useStream);
+    CHECK_RET(launchErr == ACL_SUCCESS,
+              LOG_PRINT("isamax_kernel_do launch failed. ERROR: %d\n", static_cast<int>(launchErr));
+              aclrtFree(tilingDevice); aclrtFree(workspaceDevice); return ACLBLAS_STATUS_EXECUTION_FAILED);
     aclRet = aclrtSynchronizeStream(useStream);
     CHECK_RET(aclRet == ACL_SUCCESS, LOG_PRINT("aclrtSynchronizeStream failed. ERROR: %d\n", aclRet);
               aclrtFree(tilingDevice); aclrtFree(workspaceDevice); return ACLBLAS_STATUS_INTERNAL_ERROR);

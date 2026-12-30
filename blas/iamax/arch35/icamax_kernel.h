@@ -12,7 +12,10 @@
 
 #include <cstdint>
 
+#include "acl/acl.h"
 #include "icamax_tiling_data.h"
 
-void icamax_kernel_do(
+// Launches the aclblasIcamax kernel pipeline. The thread-level launch status is
+// returned so a failed launch is not reported as success (issue #2002).
+aclError icamax_kernel_do(
     uint8_t* x, uint8_t* result, uint8_t* workspace, const IcamaxTilingData& tiling, uint32_t numBlocks, void* stream);

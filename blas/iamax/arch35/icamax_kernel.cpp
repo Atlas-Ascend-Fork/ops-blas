@@ -689,14 +689,23 @@ extern "C" __global__ __aicore__ void icamax_reduce_kernel(
         tiling.incx);
 }
 
-void icamax_kernel_do(
+aclError icamax_kernel_do(
     uint8_t* x, uint8_t* result, uint8_t* workspace, const IcamaxTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // Drain any stale thread-level error so the post-launch checks only report
+    // this pipeline's own launch failures (issue #1181 precedent).
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     auto aclStream = static_cast<aclrtStream>(stream);
     if (tiling.incx == 1U) {
         icamax_aiv_kernel<<<numBlocks, nullptr, aclStream>>>(x, workspace, result, tiling);
     } else {
         icamax_simt_kernel<<<numBlocks, nullptr, aclStream>>>(x, workspace, tiling);
+        // issue #2002: reduce 阶段消费 workspace，主算子发射失败后不再继续下发
+        const aclError mainLaunch = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+        if (mainLaunch != ACL_SUCCESS) {
+            return mainLaunch;
+        }
         icamax_reduce_kernel<<<1, nullptr, aclStream>>>(x, workspace, result, tiling);
     }
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }

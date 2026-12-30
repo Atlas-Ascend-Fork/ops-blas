@@ -404,8 +404,11 @@ __global__ __aicore__ void icamax_kernel(GM_ADDR x, GM_ADDR result, GM_ADDR work
     op.Process();
 }
 
-void icamax_kernel_do(
+aclError icamax_kernel_do(
     GM_ADDR x, GM_ADDR result, GM_ADDR workspace, const IcamaxTilingData& tiling, uint32_t numBlocks, void* stream)
 {
+    // 发射前清线程级残留错误，保证返回值只上报本次发射自身的失败（issue #1181 先例）
+    (void)aclrtGetLastError(ACL_RT_THREAD_LEVEL);
     icamax_kernel<<<numBlocks, nullptr, stream>>>(x, result, workspace, tiling);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
 }
