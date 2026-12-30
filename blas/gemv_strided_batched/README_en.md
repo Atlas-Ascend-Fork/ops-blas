@@ -59,7 +59,7 @@ The five prototypes and complete examples below share the following parameter se
 | handle | Input, host | ops-blas context handle carrying the stream. |
 | trans | Input, host | Matrix operation, N, T or C. |
 | m, n | Input, host | Number of rows and columns of A. Both must be nonnegative. |
-| alpha, beta | Input, host | Pointers to FP32 scaling factors. Both must be non-null. |
+| alpha, beta | Input, host | Pointers to FP32 scaling factors. On non-empty calls (m > 0 and n > 0 and batchCount > 0), both must be non-null, and on arch35 Host pointers only: a Device pointer is rejected before dereference and returns `ACLBLAS_STATUS_INVALID_VALUE`. Empty calls (m == 0 or n == 0 or batchCount == 0) do not inspect alpha/beta and return success. |
 | A | Input, device | Column-major matrices, with logical storage shape `[batchCount, lda, n]`. |
 | lda | Input, host | Leading dimension, at least `max(1, m)`. |
 | strideA | Input, host | Positive distance between successive matrix starts. |

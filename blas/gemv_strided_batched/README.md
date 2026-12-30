@@ -92,14 +92,14 @@ aclblasStatus_t aclblasSgemvStridedBatched(aclblasHandle_t handle, aclblasOperat
 | trans | 输入 | aclblasOperation_t | 矩阵运算类型：ACLBLAS_OP_N / ACLBLAS_OP_T / ACLBLAS_OP_C，Host 内存 |
 | m | 输入 | int | 矩阵 A 的行数，m >= 0，Host 内存 |
 | n | 输入 | int | 矩阵 A 的列数，n >= 0，Host 内存 |
-| alpha | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
+| alpha | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存；非空调用时 arch35 上传入 Device 指针在解引用前被拒绝并返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | A | 输入 | const float*（FP32） | 一组列主序矩阵，第 b 个矩阵起始于 A + b * strideA，Device 内存 |
 | lda | 输入 | int | 矩阵 A 的前导维度，lda >= max(1, m)，Host 内存 |
 | strideA | 输入 | int64_t | batch 间 A 的步长（元素数），strideA > 0，Host 内存 |
 | x | 输入 | const float*（FP32） | 一组向量，第 b 个向量起始于 x + b * stridex，Device 内存 |
 | incx | 输入 | int | x 向量内元素步长，incx != 0 且 incx != INT_MIN，可正可负，Host 内存 |
 | stridex | 输入 | int64_t | batch 间 x 的步长（元素数），stridex > 0，Host 内存 |
-| beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
+| beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存；非空调用时 arch35 上传入 Device 指针在解引用前被拒绝并返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | y | 输入/输出 | float*（FP32） | 一组向量，第 b 个向量起始于 y + b * stridey，被结果覆盖，Device 内存 |
 | incy | 输入 | int | y 向量内元素步长，incy != 0 且 incy != INT_MIN，可正可负，Host 内存 |
 | stridey | 输入 | int64_t | batch 间 y 的起始偏移（元素数），stridey > 0；批输出向量不得重叠，见输出批次约束，Host 内存 |
@@ -113,7 +113,7 @@ aclblasStatus_t aclblasSgemvStridedBatched(aclblasHandle_t handle, aclblasOperat
 - incx != 0 且 incx != INT_MIN
 - incy != 0 且 incy != INT_MIN
 - stridex > 0，stridey > 0；非空调用且 batchCount > 1 时还须满足输出批次约束
-- alpha、beta 不能为 nullptr
+- 非空调用（m > 0 且 n > 0 且 batchCount > 0）时 alpha、beta 不能为 nullptr，且 arch35 上仅支持 Host 指针，传入 Device 指针返回 `ACLBLAS_STATUS_INVALID_VALUE`；空调用（m == 0 或 n == 0 或 batchCount == 0）不检查 alpha/beta，直接返回成功
 - 若 m > 0 且 n > 0，A、x、y 不能为 nullptr
 - Atlas A2/A3 的 arch22 实现在 AIV 上分别处理非转置和转置，支持正负向量步长。arch35 使用独立实现。
 - 矩阵 A 按列主序存储。在 arch22 上，矩阵非空且 batchCount > 1 时，strideA 至少为 lda × n，stridex 和 stridey 至少覆盖相应逻辑向量的跨度。
@@ -319,14 +319,14 @@ aclblasStatus_t aclblasHSHgemvStridedBatched(aclblasHandle_t handle, aclblasOper
 | trans | 输入 | aclblasOperation_t | 矩阵运算类型：ACLBLAS_OP_N / ACLBLAS_OP_T / ACLBLAS_OP_C，Host 内存 |
 | m | 输入 | int | 矩阵 A 的行数，m >= 0，Host 内存 |
 | n | 输入 | int | 矩阵 A 的列数，n >= 0，Host 内存 |
-| alpha | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
+| alpha | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存；非空调用时 arch35 上传入 Device 指针在解引用前被拒绝并返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | A | 输入 | const uint16_t*（FP16） | 一组列主序矩阵，第 b 个矩阵起始于 A + b * strideA，Device 内存 |
 | lda | 输入 | int | 矩阵 A 的前导维度，lda >= max(1, m)，Host 内存 |
 | strideA | 输入 | int64_t | batch 间 A 的步长（元素数），strideA > 0，Host 内存 |
 | x | 输入 | const uint16_t*（FP16） | 一组向量，第 b 个向量起始于 x + b * stridex，Device 内存 |
 | incx | 输入 | int | x 向量内元素步长，incx != 0 且 incx != INT_MIN，Host 内存 |
 | stridex | 输入 | int64_t | batch 间 x 的步长（元素数），stridex > 0，Host 内存 |
-| beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
+| beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存；非空调用时 arch35 上传入 Device 指针在解引用前被拒绝并返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | y | 输入/输出 | uint16_t*（FP16） | 一组向量，第 b 个向量起始于 y + b * stridey，被结果覆盖，Device 内存 |
 | incy | 输入 | int | y 向量内元素步长，incy != 0 且 incy != INT_MIN，Host 内存 |
 | stridey | 输入 | int64_t | batch 间 y 的起始偏移（元素数），stridey > 0；批输出向量不得重叠，见输出批次约束，Host 内存 |
@@ -530,14 +530,14 @@ aclblasStatus_t aclblasHSSgemvStridedBatched(aclblasHandle_t handle, aclblasOper
 | trans | 输入 | aclblasOperation_t | 矩阵运算类型：ACLBLAS_OP_N / ACLBLAS_OP_T / ACLBLAS_OP_C，Host 内存 |
 | m | 输入 | int | 矩阵 A 的行数，m >= 0，Host 内存 |
 | n | 输入 | int | 矩阵 A 的列数，n >= 0，Host 内存 |
-| alpha | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
+| alpha | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存；非空调用时 arch35 上传入 Device 指针在解引用前被拒绝并返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | A | 输入 | const uint16_t*（FP16） | 一组列主序矩阵，第 b 个矩阵起始于 A + b * strideA，Device 内存 |
 | lda | 输入 | int | 矩阵 A 的前导维度，lda >= max(1, m)，Host 内存 |
 | strideA | 输入 | int64_t | batch 间 A 的步长（元素数），strideA > 0，Host 内存 |
 | x | 输入 | const uint16_t*（FP16） | 一组向量，第 b 个向量起始于 x + b * stridex，Device 内存 |
 | incx | 输入 | int | x 向量内元素步长，incx != 0 且 incx != INT_MIN，Host 内存 |
 | stridex | 输入 | int64_t | batch 间 x 的步长（元素数），stridex > 0，Host 内存 |
-| beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
+| beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存；非空调用时 arch35 上传入 Device 指针在解引用前被拒绝并返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | y | 输入/输出 | float*（FP32） | 一组向量，第 b 个向量起始于 y + b * stridey，被结果覆盖，Device 内存 |
 | incy | 输入 | int | y 向量内元素步长，incy != 0 且 incy != INT_MIN，Host 内存 |
 | stridey | 输入 | int64_t | batch 间 y 的起始偏移（元素数），stridey > 0；批输出向量不得重叠，见输出批次约束，Host 内存 |
@@ -721,14 +721,14 @@ aclblasStatus_t aclblasTSTgemvStridedBatched(aclblasHandle_t handle, aclblasOper
 | trans | 输入 | aclblasOperation_t | 矩阵运算类型：ACLBLAS_OP_N / ACLBLAS_OP_T / ACLBLAS_OP_C，Host 内存 |
 | m | 输入 | int | 矩阵 A 的行数，m >= 0，Host 内存 |
 | n | 输入 | int | 矩阵 A 的列数，n >= 0，Host 内存 |
-| alpha | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
+| alpha | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存；非空调用时 arch35 上传入 Device 指针在解引用前被拒绝并返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | A | 输入 | const uint16_t*（BF16） | 一组列主序矩阵，第 b 个矩阵起始于 A + b * strideA，Device 内存 |
 | lda | 输入 | int | 矩阵 A 的前导维度，lda >= max(1, m)，Host 内存 |
 | strideA | 输入 | int64_t | batch 间 A 的步长（元素数），strideA > 0，Host 内存 |
 | x | 输入 | const uint16_t*（BF16） | 一组向量，第 b 个向量起始于 x + b * stridex，Device 内存 |
 | incx | 输入 | int | x 向量内元素步长，incx != 0 且 incx != INT_MIN，Host 内存 |
 | stridex | 输入 | int64_t | batch 间 x 的步长（元素数），stridex > 0，Host 内存 |
-| beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
+| beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存；非空调用时 arch35 上传入 Device 指针在解引用前被拒绝并返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | y | 输入/输出 | uint16_t*（BF16） | 一组向量，第 b 个向量起始于 y + b * stridey，被结果覆盖，Device 内存 |
 | incy | 输入 | int | y 向量内元素步长，incy != 0 且 incy != INT_MIN，Host 内存 |
 | stridey | 输入 | int64_t | batch 间 y 的起始偏移（元素数），stridey > 0；批输出向量不得重叠，见输出批次约束，Host 内存 |
@@ -922,14 +922,14 @@ aclblasStatus_t aclblasTSSgemvStridedBatched(aclblasHandle_t handle, aclblasOper
 | trans | 输入 | aclblasOperation_t | 矩阵运算类型：ACLBLAS_OP_N / ACLBLAS_OP_T / ACLBLAS_OP_C，Host 内存 |
 | m | 输入 | int | 矩阵 A 的行数，m >= 0，Host 内存 |
 | n | 输入 | int | 矩阵 A 的列数，n >= 0，Host 内存 |
-| alpha | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
+| alpha | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存；非空调用时 arch35 上传入 Device 指针在解引用前被拒绝并返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | A | 输入 | const uint16_t*（BF16） | 一组列主序矩阵，第 b 个矩阵起始于 A + b * strideA，Device 内存 |
 | lda | 输入 | int | 矩阵 A 的前导维度，lda >= max(1, m)，Host 内存 |
 | strideA | 输入 | int64_t | batch 间 A 的步长（元素数），strideA > 0，Host 内存 |
 | x | 输入 | const uint16_t*（BF16） | 一组向量，第 b 个向量起始于 x + b * stridex，Device 内存 |
 | incx | 输入 | int | x 向量内元素步长，incx != 0 且 incx != INT_MIN，Host 内存 |
 | stridex | 输入 | int64_t | batch 间 x 的步长（元素数），stridex > 0，Host 内存 |
-| beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存 |
+| beta | 输入 | const float*（FP32） | 标量缩放因子指针，Host 内存；非空调用时 arch35 上传入 Device 指针在解引用前被拒绝并返回 `ACLBLAS_STATUS_INVALID_VALUE` |
 | y | 输入/输出 | float*（FP32） | 一组向量，第 b 个向量起始于 y + b * stridey，被结果覆盖，Device 内存 |
 | incy | 输入 | int | y 向量内元素步长，incy != 0 且 incy != INT_MIN，Host 内存 |
 | stridey | 输入 | int64_t | batch 间 y 的起始偏移（元素数），stridey > 0；批输出向量不得重叠，见输出批次约束，Host 内存 |

@@ -345,6 +345,15 @@ aclblasStatus_t aclblasTSSgemvBatched(
     int lda, const uint16_t* const xarray[], int incx, const float* beta, float* const yarray[], int incy,
     int batchCount);
 
+/**
+ * Strided-batched GEMV alpha and beta are Host-memory pointers on arch35; they
+ * are dereferenced on the host side for tiling computation, and a Device
+ * scalar pointer is rejected with ACLBLAS_STATUS_INVALID_VALUE by the
+ * pointer-location check before any dereference (issue #1993). The FP32,
+ * FP16 and BF16 entries below share this contract; m == 0, n == 0 or
+ * batchCount == 0 calls are legal no-ops that return success without
+ * inspecting the remaining arguments.
+ */
 aclblasStatus_t aclblasSgemvStridedBatched(
     aclblasHandle_t handle, aclblasOperation_t trans, int m, int n, const float* alpha, const float* A, int lda,
     int64_t strideA, const float* x, int incx, int64_t stridex, const float* beta, float* y, int incy, int64_t stridey,

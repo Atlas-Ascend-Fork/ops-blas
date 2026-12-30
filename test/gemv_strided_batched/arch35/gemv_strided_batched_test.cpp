@@ -26,7 +26,8 @@
 // ============================================================
 static uint16_t FloatToHalf(float val)
 {
-    uint32_t f; memcpy_s(&f, sizeof(f), &val, sizeof(f));
+    uint32_t f;
+    memcpy_s(&f, sizeof(f), &val, sizeof(f));
     uint32_t sign = (f >> 16) & 0x8000;
     int32_t exp = ((f >> 23) & 0xFF) - 127 + 15;
     uint32_t mant = (f >> 13) & 0x3FF;
@@ -61,7 +62,8 @@ static float HalfToFloat(uint16_t h)
             f = sign << 31;
         } else {
             float val = std::ldexp(static_cast<float>(mant), -24);
-            uint32_t bits; memcpy_s(&bits, sizeof(bits), &val, sizeof(bits));
+            uint32_t bits;
+            memcpy_s(&bits, sizeof(bits), &val, sizeof(bits));
             f = (sign << 31) | (bits & 0x7FFFFFFFu);
         }
     } else if (exp == 31) {
@@ -69,7 +71,8 @@ static float HalfToFloat(uint16_t h)
     } else {
         f = (sign << 31) | ((exp + 127 - 15) << 23) | (mant << 13);
     }
-    float result; memcpy_s(&result, sizeof(result), &f, sizeof(result));
+    float result;
+    memcpy_s(&result, sizeof(result), &f, sizeof(result));
     return result;
 }
 
@@ -78,7 +81,8 @@ static float HalfToFloat(uint16_t h)
 // ============================================================
 static uint16_t FloatToBfloat(float val)
 {
-    uint32_t f; memcpy_s(&f, sizeof(f), &val, sizeof(f));
+    uint32_t f;
+    memcpy_s(&f, sizeof(f), &val, sizeof(f));
     uint32_t lsb = (f >> 16) & 1;
     uint32_t roundingBias = 0x7FFFu + lsb;
     return static_cast<uint16_t>((f + roundingBias) >> 16);
@@ -87,7 +91,8 @@ static uint16_t FloatToBfloat(float val)
 static float BfloatToFloat(uint16_t b)
 {
     uint32_t f = static_cast<uint32_t>(b) << 16;
-    float r; memcpy_s(&r, sizeof(r), &f, sizeof(r));
+    float r;
+    memcpy_s(&r, sizeof(r), &f, sizeof(r));
     return r;
 }
 
@@ -147,113 +152,132 @@ struct DtypeRunResult {
     std::vector<float> xGolden;
     aclblasStatus_t ret = ACLBLAS_STATUS_SUCCESS;
 };
-}  // namespace
+} // namespace
 
-static DtypeRunResult RunDtypeS(aclblasHandle_t handle, const GemvStridedBatchedParam& p,
-    const std::vector<float>& aFloat, const std::vector<float>& xFloat,
-    const std::vector<float>& yFloat)
+static DtypeRunResult RunDtypeS(
+    aclblasHandle_t handle, const GemvStridedBatchedParam& p, const std::vector<float>& aFloat,
+    const std::vector<float>& xFloat, const std::vector<float>& yFloat)
 {
     DtypeRunResult r;
-    r.aGolden = aFloat; r.xGolden = xFloat;
-    r.npuFloat = yFloat; r.goldenFloat = yFloat;
+    r.aGolden = aFloat;
+    r.xGolden = xFloat;
+    r.npuFloat = yFloat;
+    r.goldenFloat = yFloat;
     r.ret = aclblasSgemvStridedBatched_npu(
-        handle, p.trans, p.m, p.n, &p.alpha,
-        aFloat.data(), p.lda, p.strideA, xFloat.data(), p.incx, p.stridex,
-        &p.beta, r.npuFloat.data(), p.incy, p.stridey, p.batchCount);
+        handle, p.trans, p.m, p.n, &p.alpha, aFloat.data(), p.lda, p.strideA, xFloat.data(), p.incx, p.stridex, &p.beta,
+        r.npuFloat.data(), p.incy, p.stridey, p.batchCount);
     return r;
 }
 
-static DtypeRunResult RunDtypeHSH(aclblasHandle_t handle, const GemvStridedBatchedParam& p,
-    const std::vector<float>& aFloat, const std::vector<float>& xFloat,
-    const std::vector<float>& yFloat)
+static DtypeRunResult RunDtypeHSH(
+    aclblasHandle_t handle, const GemvStridedBatchedParam& p, const std::vector<float>& aFloat,
+    const std::vector<float>& xFloat, const std::vector<float>& yFloat)
 {
     DtypeRunResult r;
     std::vector<uint16_t> aHalf, xHalf, yHalf;
-    QuantizeToHalf(aFloat, aHalf); QuantizeToHalf(xFloat, xHalf); QuantizeToHalf(yFloat, yHalf);
-    QuantizeRoundTripWithHalf(aFloat, r.aGolden); QuantizeRoundTripWithHalf(xFloat, r.xGolden);
+    QuantizeToHalf(aFloat, aHalf);
+    QuantizeToHalf(xFloat, xHalf);
+    QuantizeToHalf(yFloat, yHalf);
+    QuantizeRoundTripWithHalf(aFloat, r.aGolden);
+    QuantizeRoundTripWithHalf(xFloat, r.xGolden);
     QuantizeRoundTripWithHalf(yFloat, r.goldenFloat);
     std::vector<uint16_t> yNpu = yHalf;
     r.ret = aclblasHSHgemvStridedBatched_npu(
-        handle, p.trans, p.m, p.n, &p.alpha,
-        aHalf.data(), p.lda, p.strideA, xHalf.data(), p.incx, p.stridex,
-        &p.beta, yNpu.data(), p.incy, p.stridey, p.batchCount);
+        handle, p.trans, p.m, p.n, &p.alpha, aHalf.data(), p.lda, p.strideA, xHalf.data(), p.incx, p.stridex, &p.beta,
+        yNpu.data(), p.incy, p.stridey, p.batchCount);
     ConvertHalfToFloat(yNpu, r.npuFloat);
     return r;
 }
 
-static DtypeRunResult RunDtypeHSS(aclblasHandle_t handle, const GemvStridedBatchedParam& p,
-    const std::vector<float>& aFloat, const std::vector<float>& xFloat,
-    const std::vector<float>& yFloat)
+static DtypeRunResult RunDtypeHSS(
+    aclblasHandle_t handle, const GemvStridedBatchedParam& p, const std::vector<float>& aFloat,
+    const std::vector<float>& xFloat, const std::vector<float>& yFloat)
 {
     DtypeRunResult r;
     std::vector<uint16_t> aHalf, xHalf;
-    QuantizeToHalf(aFloat, aHalf); QuantizeToHalf(xFloat, xHalf);
-    QuantizeRoundTripWithHalf(aFloat, r.aGolden); QuantizeRoundTripWithHalf(xFloat, r.xGolden);
-    r.goldenFloat = yFloat; r.npuFloat = yFloat;
+    QuantizeToHalf(aFloat, aHalf);
+    QuantizeToHalf(xFloat, xHalf);
+    QuantizeRoundTripWithHalf(aFloat, r.aGolden);
+    QuantizeRoundTripWithHalf(xFloat, r.xGolden);
+    r.goldenFloat = yFloat;
+    r.npuFloat = yFloat;
     r.ret = aclblasHSSgemvStridedBatched_npu(
-        handle, p.trans, p.m, p.n, &p.alpha,
-        aHalf.data(), p.lda, p.strideA, xHalf.data(), p.incx, p.stridex,
-        &p.beta, r.npuFloat.data(), p.incy, p.stridey, p.batchCount);
+        handle, p.trans, p.m, p.n, &p.alpha, aHalf.data(), p.lda, p.strideA, xHalf.data(), p.incx, p.stridex, &p.beta,
+        r.npuFloat.data(), p.incy, p.stridey, p.batchCount);
     return r;
 }
 
-static DtypeRunResult RunDtypeTST(aclblasHandle_t handle, const GemvStridedBatchedParam& p,
-    const std::vector<float>& aFloat, const std::vector<float>& xFloat,
-    const std::vector<float>& yFloat)
+static DtypeRunResult RunDtypeTST(
+    aclblasHandle_t handle, const GemvStridedBatchedParam& p, const std::vector<float>& aFloat,
+    const std::vector<float>& xFloat, const std::vector<float>& yFloat)
 {
     DtypeRunResult r;
     std::vector<uint16_t> aBf16, xBf16, yBf16;
-    QuantizeToBf16(aFloat, aBf16); QuantizeToBf16(xFloat, xBf16); QuantizeToBf16(yFloat, yBf16);
-    QuantizeRoundTripWithBf16(aFloat, r.aGolden); QuantizeRoundTripWithBf16(xFloat, r.xGolden);
+    QuantizeToBf16(aFloat, aBf16);
+    QuantizeToBf16(xFloat, xBf16);
+    QuantizeToBf16(yFloat, yBf16);
+    QuantizeRoundTripWithBf16(aFloat, r.aGolden);
+    QuantizeRoundTripWithBf16(xFloat, r.xGolden);
     QuantizeRoundTripWithBf16(yFloat, r.goldenFloat);
     std::vector<uint16_t> yNpu = yBf16;
     r.ret = aclblasTSTgemvStridedBatched_npu(
-        handle, p.trans, p.m, p.n, &p.alpha,
-        aBf16.data(), p.lda, p.strideA, xBf16.data(), p.incx, p.stridex,
-        &p.beta, yNpu.data(), p.incy, p.stridey, p.batchCount);
+        handle, p.trans, p.m, p.n, &p.alpha, aBf16.data(), p.lda, p.strideA, xBf16.data(), p.incx, p.stridex, &p.beta,
+        yNpu.data(), p.incy, p.stridey, p.batchCount);
     ConvertBf16ToFloat(yNpu, r.npuFloat);
     return r;
 }
 
-static DtypeRunResult RunDtypeTSS(aclblasHandle_t handle, const GemvStridedBatchedParam& p,
-    const std::vector<float>& aFloat, const std::vector<float>& xFloat,
-    const std::vector<float>& yFloat)
+static DtypeRunResult RunDtypeTSS(
+    aclblasHandle_t handle, const GemvStridedBatchedParam& p, const std::vector<float>& aFloat,
+    const std::vector<float>& xFloat, const std::vector<float>& yFloat)
 {
     DtypeRunResult r;
     std::vector<uint16_t> aBf16, xBf16;
-    QuantizeToBf16(aFloat, aBf16); QuantizeToBf16(xFloat, xBf16);
-    QuantizeRoundTripWithBf16(aFloat, r.aGolden); QuantizeRoundTripWithBf16(xFloat, r.xGolden);
-    r.goldenFloat = yFloat; r.npuFloat = yFloat;
+    QuantizeToBf16(aFloat, aBf16);
+    QuantizeToBf16(xFloat, xBf16);
+    QuantizeRoundTripWithBf16(aFloat, r.aGolden);
+    QuantizeRoundTripWithBf16(xFloat, r.xGolden);
+    r.goldenFloat = yFloat;
+    r.npuFloat = yFloat;
     r.ret = aclblasTSSgemvStridedBatched_npu(
-        handle, p.trans, p.m, p.n, &p.alpha,
-        aBf16.data(), p.lda, p.strideA, xBf16.data(), p.incx, p.stridex,
-        &p.beta, r.npuFloat.data(), p.incy, p.stridey, p.batchCount);
+        handle, p.trans, p.m, p.n, &p.alpha, aBf16.data(), p.lda, p.strideA, xBf16.data(), p.incx, p.stridex, &p.beta,
+        r.npuFloat.data(), p.incy, p.stridey, p.batchCount);
     return r;
 }
 
-static DtypeRunResult DispatchDtype(aclblasHandle_t handle, const GemvStridedBatchedParam& p,
-    const std::vector<float>& aFloat, const std::vector<float>& xFloat,
-    const std::vector<float>& yFloat)
+static DtypeRunResult DispatchDtype(
+    aclblasHandle_t handle, const GemvStridedBatchedParam& p, const std::vector<float>& aFloat,
+    const std::vector<float>& xFloat, const std::vector<float>& yFloat)
 {
     switch (p.dtype) {
-    case 0: return RunDtypeHSH(handle, p, aFloat, xFloat, yFloat);
-    case 1: return RunDtypeS(handle, p, aFloat, xFloat, yFloat);
-    case 2: return RunDtypeHSS(handle, p, aFloat, xFloat, yFloat);
-    case 3: return RunDtypeTST(handle, p, aFloat, xFloat, yFloat);
-    case 4: return RunDtypeTSS(handle, p, aFloat, xFloat, yFloat);
-    default: ADD_FAILURE() << "Unknown dtype: " << p.dtype; return {};
+        case 0:
+            return RunDtypeHSH(handle, p, aFloat, xFloat, yFloat);
+        case 1:
+            return RunDtypeS(handle, p, aFloat, xFloat, yFloat);
+        case 2:
+            return RunDtypeHSS(handle, p, aFloat, xFloat, yFloat);
+        case 3:
+            return RunDtypeTST(handle, p, aFloat, xFloat, yFloat);
+        case 4:
+            return RunDtypeTSS(handle, p, aFloat, xFloat, yFloat);
+        default:
+            ADD_FAILURE() << "Unknown dtype: " << p.dtype;
+            return {};
     }
 }
 
-static void FillBatchedVec(std::vector<float>& out, int batchCount, int vecCount, int inc,
-    BlasFillMode fill, std::int64_t vecStride, int seed, int seedOff)
+static void FillBatchedVec(
+    std::vector<float>& out, int batchCount, int vecCount, int inc, BlasFillMode fill, std::int64_t vecStride, int seed,
+    int seedOff)
 {
-    if (fill.method == BlasFillMode::M_NULLPTR) return;
+    if (fill.method == BlasFillMode::M_NULLPTR)
+        return;
     for (int b = 0; b < batchCount; b++) {
         auto batch = makeBlasStrided(vecCount, inc, fill, seed + seedOff + b);
         size_t off = static_cast<size_t>(b) * vecStride;
         size_t len = std::min(out.size() - off, batch.size());
-        for (size_t i = 0; i < len; i++) out[off + i] = batch[i];
+        for (size_t i = 0; i < len; i++)
+            out[off + i] = batch[i];
     }
 }
 
@@ -279,7 +303,18 @@ struct DeviceBuffersGuard {
     void *dA = nullptr, *dX = nullptr, *dY = nullptr;
     ~DeviceBuffersGuard() { CleanupDeviceBuffers(dA, dX, dY); }
 };
-}  // namespace
+
+// RAII guard so a failed ASSERT in a negative test cannot leak the Device scalar.
+struct DeviceScalarGuard {
+    void* ptr = nullptr;
+    ~DeviceScalarGuard()
+    {
+        if (ptr != nullptr) {
+            aclrtFree(ptr);
+        }
+    }
+};
+} // namespace
 
 TEST_F(GemvStridedBatchedTest, NullAlpha)
 {
@@ -291,9 +326,8 @@ TEST_F(GemvStridedBatchedTest, NullAlpha)
     ASSERT_EQ(CopyToDevice(&bufs.dX, x.data(), x.size() * sizeof(float)), ACL_SUCCESS);
     ASSERT_EQ(CopyToDevice(&bufs.dY, y.data(), y.size() * sizeof(float)), ACL_SUCCESS);
     aclblasStatus_t ret = aclblasSgemvStridedBatched(
-        GemvStridedBatchedTest::handle_, ACLBLAS_OP_N, 4, 4, nullptr,
-        static_cast<const float*>(bufs.dA), 4, 16, static_cast<const float*>(bufs.dX), 1, 4,
-        nullptr, static_cast<float*>(bufs.dY), 1, 4, 1);
+        GemvStridedBatchedTest::handle_, ACLBLAS_OP_N, 4, 4, nullptr, static_cast<const float*>(bufs.dA), 4, 16,
+        static_cast<const float*>(bufs.dX), 1, 4, nullptr, static_cast<float*>(bufs.dY), 1, 4, 1);
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
 }
 
@@ -308,9 +342,50 @@ TEST_F(GemvStridedBatchedTest, NullBeta)
     ASSERT_EQ(CopyToDevice(&bufs.dX, x.data(), x.size() * sizeof(float)), ACL_SUCCESS);
     ASSERT_EQ(CopyToDevice(&bufs.dY, y.data(), y.size() * sizeof(float)), ACL_SUCCESS);
     aclblasStatus_t ret = aclblasSgemvStridedBatched(
-        GemvStridedBatchedTest::handle_, ACLBLAS_OP_N, 4, 4, &alpha,
-        static_cast<const float*>(bufs.dA), 4, 16, static_cast<const float*>(bufs.dX), 1, 4,
-        nullptr, static_cast<float*>(bufs.dY), 1, 4, 1);
+        GemvStridedBatchedTest::handle_, ACLBLAS_OP_N, 4, 4, &alpha, static_cast<const float*>(bufs.dA), 4, 16,
+        static_cast<const float*>(bufs.dX), 1, 4, nullptr, static_cast<float*>(bufs.dY), 1, 4, 1);
+    EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+}
+
+// issue #1993: arch35 批量 GEMV alpha/beta 仅支持 Host 指针（README "Host 内存"契约）。
+// Device 指针需在解引用前被指针位置校验拒绝并返回明确错误码。矩阵/向量指针均传有效
+// Device 地址，保证位置校验是唯一拒绝来源。
+TEST_F(GemvStridedBatchedTest, DeviceScalarsRejected)
+{
+    float alphaHost = 1.5f;
+    float betaHost = 0.5f;
+    std::vector<float> a(16, 1.0f);
+    std::vector<float> x(4, 1.0f);
+    std::vector<float> y(4, 0.0f);
+    DeviceBuffersGuard bufs;
+    ASSERT_EQ(CopyToDevice(&bufs.dA, a.data(), a.size() * sizeof(float)), ACL_SUCCESS);
+    ASSERT_EQ(CopyToDevice(&bufs.dX, x.data(), x.size() * sizeof(float)), ACL_SUCCESS);
+    ASSERT_EQ(CopyToDevice(&bufs.dY, y.data(), y.size() * sizeof(float)), ACL_SUCCESS);
+    DeviceScalarGuard alphaGuard;
+    DeviceScalarGuard betaGuard;
+    ASSERT_EQ(aclrtMalloc(&alphaGuard.ptr, sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&betaGuard.ptr, sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(
+        aclrtMemcpy(alphaGuard.ptr, sizeof(float), &alphaHost, sizeof(float), ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+    ASSERT_EQ(
+        aclrtMemcpy(betaGuard.ptr, sizeof(float), &betaHost, sizeof(float), ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+    // FP32 入口：双侧 Device 标量被拒绝。
+    aclblasStatus_t ret = aclblasSgemvStridedBatched(
+        handle_, ACLBLAS_OP_N, 4, 4, static_cast<const float*>(alphaGuard.ptr), static_cast<const float*>(bufs.dA), 4,
+        16, static_cast<const float*>(bufs.dX), 1, 4, static_cast<const float*>(betaGuard.ptr),
+        static_cast<float*>(bufs.dY), 1, 4, 1);
+    EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    // FP32 入口：beta 单侧 Device 标量被拒绝。
+    ret = aclblasSgemvStridedBatched(
+        handle_, ACLBLAS_OP_N, 4, 4, &alphaHost, static_cast<const float*>(bufs.dA), 4, 16,
+        static_cast<const float*>(bufs.dX), 1, 4, static_cast<const float*>(betaGuard.ptr),
+        static_cast<float*>(bufs.dY), 1, 4, 1);
+    EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
+    // FP16 入口（HSH）代表非 FP32 组合：双侧 Device 标量同样被拒绝。
+    ret = aclblasHSHgemvStridedBatched(
+        handle_, ACLBLAS_OP_N, 4, 4, static_cast<const float*>(alphaGuard.ptr), static_cast<const uint16_t*>(bufs.dA),
+        4, 16, static_cast<const uint16_t*>(bufs.dX), 1, 4, static_cast<const float*>(betaGuard.ptr),
+        static_cast<uint16_t*>(bufs.dY), 1, 4, 1);
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_INVALID_VALUE));
 }
 
@@ -323,8 +398,8 @@ INSTANTIATE_TEST_SUITE_P(
 // Verification: de-stride y and compare using MIXED_TOLERANCE
 // ============================================================
 static void VerifyGemvStridedBatchedOutput(
-    const GemvStridedBatchedParam& p, int yCount,
-    const std::vector<float>& npuFloat, const std::vector<float>& goldenFloat)
+    const GemvStridedBatchedParam& p, int yCount, const std::vector<float>& npuFloat,
+    const std::vector<float>& goldenFloat)
 {
     if (yCount == 0 || p.batchCount == 0)
         return;
@@ -343,9 +418,15 @@ static void VerifyGemvStridedBatchedOutput(
 
     aclDataType dtype = ACL_FLOAT;
     switch (p.dtype) {
-    case 0: dtype = ACL_FLOAT16; break;
-    case 3: dtype = ACL_BF16;  break;
-    default: dtype = ACL_FLOAT; break;
+        case 0:
+            dtype = ACL_FLOAT16;
+            break;
+        case 3:
+            dtype = ACL_BF16;
+            break;
+        default:
+            dtype = ACL_FLOAT;
+            break;
     }
     VerifyConfig cfg;
     applyMixedTolerance(cfg, dtype, cpuLogical.data(), cpuLogical.size());
@@ -380,11 +461,10 @@ static SafeGemvParams MakeSafeParams(const GemvStridedBatchedParam& p)
 }
 
 static void GenGemvStridedData(
-    const GemvStridedBatchedParam& p, const SafeGemvParams& s,
-    std::vector<float>& aFloat, std::vector<float>& xFloat, std::vector<float>& yFloat)
+    const GemvStridedBatchedParam& p, const SafeGemvParams& s, std::vector<float>& aFloat, std::vector<float>& xFloat,
+    std::vector<float>& yFloat)
 {
-    aFloat = makeBlasArray(
-        static_cast<int64_t>(s.batchCount) * s.strideA, p.a, p.randomSeed);
+    aFloat = makeBlasArray(static_cast<int64_t>(s.batchCount) * s.strideA, p.a, p.randomSeed);
     xFloat.assign(static_cast<size_t>(s.batchCount) * s.stridex, 0.0f);
     yFloat.assign(static_cast<size_t>(s.batchCount) * s.stridey, 0.0f);
     FillBatchedVec(xFloat, s.batchCount, s.xCount, s.incx, p.x, s.stridex, p.randomSeed, 1);
@@ -403,16 +483,15 @@ TEST_P(GemvStridedBatchedTest, CsvDriven)
         std::vector<float> yNpu(yFloat);
         float* yPtr = (p.y.method == BlasFillMode::M_NULLPTR) ? nullptr : yNpu.data();
         aclblasStatus_t ret = aclblasSgemvStridedBatched_npu(
-            handle_, p.trans, p.m, p.n, &p.alpha, aPtr, p.lda, p.strideA,
-            xPtr, p.incx, p.stridex, &p.beta, yPtr, p.incy, p.stridey, p.batchCount);
+            handle_, p.trans, p.m, p.n, &p.alpha, aPtr, p.lda, p.strideA, xPtr, p.incx, p.stridex, &p.beta, yPtr,
+            p.incy, p.stridey, p.batchCount);
         EXPECT_EQ(static_cast<int>(ret), static_cast<int>(p.expectResult));
         return;
     }
     auto r = DispatchDtype(handle_, p, aFloat, xFloat, yFloat);
     ASSERT_EQ(r.ret, ACLBLAS_STATUS_SUCCESS);
     aclblasGemvStridedBatched_cpu(
-        p.trans, p.m, p.n, p.alpha, r.aGolden.data(), p.lda, p.strideA,
-        r.xGolden.data(), p.incx, p.stridex, p.beta,
+        p.trans, p.m, p.n, p.alpha, r.aGolden.data(), p.lda, p.strideA, r.xGolden.data(), p.incx, p.stridex, p.beta,
         r.goldenFloat.data(), p.incy, p.stridey, p.batchCount);
     VerifyGemvStridedBatchedOutput(p, s.yCount, r.npuFloat, r.goldenFloat);
 }

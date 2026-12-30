@@ -243,6 +243,30 @@ static aclblasStatus_t LaunchKernel(
 // ============================================================
 // Template implementation
 // ============================================================
+// issue #1993: arch35 批量 GEMV alpha/beta 仅支持 Host 指针（README "Host 内存"契约）。
+// Device 指针不能在 Host 直接解引用（CalTilingData 读取标量），先经指针位置校验，
+// Device 指针返回明确错误码（与 gemm_strided_batched_ex 已合入口径一致）。
+static aclblasStatus_t CheckGemvScalarLocations(const float* alpha, const float* beta)
+{
+    bool alphaIsDevice = false;
+    bool betaIsDevice = false;
+    const aclblasStatus_t alphaLocSt = CheckPtrLocation(alpha, &alphaIsDevice);
+    if (alphaLocSt != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(K_OP_NAME, "alpha/beta pointer location query failed, st=%d", static_cast<int>(alphaLocSt));
+        return alphaLocSt;
+    }
+    const aclblasStatus_t betaLocSt = CheckPtrLocation(beta, &betaIsDevice);
+    if (betaLocSt != ACLBLAS_STATUS_SUCCESS) {
+        OP_LOGE(K_OP_NAME, "alpha/beta pointer location query failed, st=%d", static_cast<int>(betaLocSt));
+        return betaLocSt;
+    }
+    if (alphaIsDevice || betaIsDevice) {
+        OP_LOGE(K_OP_NAME, "arch35 alpha/beta support host pointer only");
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 template <typename T_IN, typename T_OUT>
 static aclblasStatus_t GemvStridedBatchedImpl(
     aclblasHandle_t handle, aclblasOperation_t trans, int m, int n, const float* alpha, const T_IN* A, int lda,
@@ -265,6 +289,12 @@ static aclblasStatus_t GemvStridedBatchedImpl(
         ValidateGemvStridedBatchedParams(trans, m, n, lda, strideA, incx, incy, stridex, stridey, alpha, beta, A, x, y);
     if (st != ACLBLAS_STATUS_SUCCESS) {
         return st;
+    }
+
+    // issue #1993: alpha/beta 为 Device 指针时在位置校验处拒绝，错误码语义见 helper 注释。
+    const aclblasStatus_t scalarLocSt = CheckGemvScalarLocations(alpha, beta);
+    if (scalarLocSt != ACLBLAS_STATUS_SUCCESS) {
+        return scalarLocSt;
     }
 
     uint32_t coreNum = GetAivCoreCount();
