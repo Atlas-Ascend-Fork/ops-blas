@@ -113,22 +113,37 @@ def validate_kernel_samples(folder, expected, samples, samples_per_case):
             raise ValueError(f"Incomplete kernel samples for {key} in {folder}")
 
 
+def gpu_timing(baseline, case_name):
+    try:
+        gpu_us = float(baseline["gpu_ms"]) * 1000
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("Invalid GPU duration for " + case_name) from error
+    if isinstance(baseline["gpu_ms"], bool) or gpu_us <= 0 or not math.isfinite(gpu_us):
+        raise ValueError("Invalid GPU duration for " + case_name)
+    limit_us = 2.5 * gpu_us
+    if not math.isfinite(limit_us):
+        raise ValueError("GPU duration limit overflow for " + case_name)
+    return gpu_us, limit_us
+
+
 def build_case_result(row, baseline, keys, samples, consumed, device, samples_per_case):
     sample_range = range(samples_per_case - 10, samples_per_case)
     times = {key: [samples[key][consumed[key] + i] for i in sample_range] for key in keys}
     measured = [sum(values) for values in zip(*times.values())]
     average = statistics.mean(measured)
-    gpu = float(baseline["gpu_ms"]) * 1000
+    if not math.isfinite(average) or average <= 0:
+        raise ValueError("Invalid NPU duration for " + row["case_name"])
+    gpu, limit = gpu_timing(baseline, row["case_name"])
     return dict(
         case=row["case_name"],
         n=int(row["n"]),
         k=int(row["k"]),
         device=device,
         gpu_us=gpu,
-        limit_us=2.5 * gpu,
+        limit_us=limit,
         mean_npu_us=average,
         gpu_over_npu=gpu / average,
-        passed=average <= 2.5 * gpu,
+        passed=average <= limit,
         samples_us=measured,
         kernels_us=times,
     )
@@ -265,6 +280,7 @@ def load_case_pairs(args):
             raise ValueError("Duplicate performance case " + row["case_name"])
         if is_baseline_mismatch(row, base):
             raise ValueError("Mismatched baseline " + row["case_name"])
+        gpu_timing(base, row["case_name"])
         pairs[row["case_name"]] = (row, base)
     return pairs
 
