@@ -61,8 +61,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void SgemvNGm(
 
         // y access with stride
         int64_t yIdx = (incy >= 0) ? (row64 * incy) : ((static_cast<int64_t>(m) - 1 - row64) * (-incy));
-        float yVal = yGm[yIdx];
-        yGm[yIdx] = alpha * acc + beta * yVal;
+        yGm[yIdx] = (beta == 0.0f) ? alpha * acc : (alpha * acc + beta * yGm[yIdx]);
     }
 }
 
@@ -94,8 +93,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void SgemvTGm(
 
         // y access with stride (y has n elements for trans=T)
         int64_t yIdx = (incy >= 0) ? (col64 * incy) : ((static_cast<int64_t>(n) - 1 - col64) * (-incy));
-        float yVal = yGm[yIdx];
-        yGm[yIdx] = alpha * acc + beta * yVal;
+        yGm[yIdx] = (beta == 0.0f) ? alpha * acc : (alpha * acc + beta * yGm[yIdx]);
     }
 }
 
@@ -126,8 +124,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void SgemvNUb(
         }
 
         int64_t yIdx = (incy >= 0) ? (row64 * incy) : ((static_cast<int64_t>(m) - 1 - row64) * (-incy));
-        float yVal = yGm[yIdx];
-        yGm[yIdx] = alpha * acc + beta * yVal;
+        yGm[yIdx] = (beta == 0.0f) ? alpha * acc : (alpha * acc + beta * yGm[yIdx]);
     }
 }
 
@@ -158,8 +155,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void SgemvTUb(
         }
 
         int64_t yIdx = (incy >= 0) ? (col64 * incy) : ((static_cast<int64_t>(n) - 1 - col64) * (-incy));
-        float yVal = yGm[yIdx];
-        yGm[yIdx] = alpha * acc + beta * yVal;
+        yGm[yIdx] = (beta == 0.0f) ? alpha * acc : (alpha * acc + beta * yGm[yIdx]);
     }
 }
 
