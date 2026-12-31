@@ -19,6 +19,31 @@ import strict_compare
 import verify_performance as verifier
 
 
+class OutputPathTest(unittest.TestCase):
+    def test_offline_comparison_preserves_inputs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "timing.log"
+            baseline = Path(folder) / "gpu.csv"
+            log.write_text("[STRICT_PERF] case=TC_PF_1001 n=8 incx=1 samples=100 average_us=10\n", encoding="utf-8")
+            baseline.write_text("gpu_ms\n0.1\n", encoding="utf-8")
+            alias = Path(folder) / "alias.csv"
+            os.link(baseline, alias)
+            for output in (log, baseline, alias):
+                with self.subTest(output=output), self.assertRaisesRegex(ValueError, "distinct"):
+                    strict_compare.compare_timings(log, baseline, output)
+
+    def test_online_comparison_protects_baseline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            baseline = Path(folder) / "gpu.csv"
+            baseline.touch()
+            args = mock.Mock(repo=Path(folder), baseline=baseline, output=baseline)
+            parser = mock.Mock()
+            parser.error.side_effect = ValueError
+            with self.assertRaises(ValueError):
+                verifier.validate_paths(parser, args)
+            parser.error.assert_called_once_with("--output must be distinct from --baseline")
+
+
 class DeviceSelectionTest(unittest.TestCase):
     def run_device_check(self, device, inherited, expected):
         with tempfile.TemporaryDirectory() as workspace:

@@ -42,6 +42,8 @@ def parse_timings(log_path):
 
 
 def compare_timings(log_path, baseline_path, out_path):
+    if out_path.exists() and (out_path.samefile(log_path) or out_path.samefile(baseline_path)):
+        raise ValueError("Output must be distinct from the timing log and GPU baseline")
     timed = parse_timings(log_path)
     rows = []
     seen = set()

@@ -182,6 +182,8 @@ def validate_paths(parser, args):
         parser.error(f"repository does not exist: {repo}")
     if not baseline_path.is_file():
         parser.error(f"baseline does not exist: {baseline_path}")
+    if args.output is not None and args.output.exists() and args.output.samefile(baseline_path):
+        parser.error("--output must be distinct from --baseline")
     return repo, baseline_path
 
 
