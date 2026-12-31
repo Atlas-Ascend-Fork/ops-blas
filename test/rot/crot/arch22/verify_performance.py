@@ -80,7 +80,7 @@ def parse_arguments():
     parser.add_argument("--timeout", type=int, default=600, help="Seconds per case")
     args = parser.parse_args()
     baselines = load_baselines()
-    if args.case:
+    if args.case is not None:
         baselines = [row for row in baselines if row["case_name"] == args.case]
         if not baselines:
             parser.error("Unknown performance case")

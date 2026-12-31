@@ -30,6 +30,22 @@ run_self_test = load_runner("run_self_test")
 
 
 class RunnerDeviceTest(unittest.TestCase):
+    def test_explicit_empty_performance_case_is_rejected(self):
+        path = Path(__file__).parent / "arch22/verify_performance.py"
+        spec = importlib.util.spec_from_file_location("crot_performance", path)
+        perf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(perf)
+        argv = [str(path), "--binary", "unused", "--output", "unused"]
+        with mock.patch.object(sys, "argv", argv):
+            _, rows = perf.parse_arguments()
+            self.assertTrue(rows)
+            self.assertEqual(rows, perf.load_baselines())
+        result = subprocess.run(
+            [sys.executable, *argv, "--case", ""], capture_output=True, text=True, check=False
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Unknown performance case", result.stderr)
+
     def child_environment(self, runner, arguments, inherited):
         result = subprocess.CompletedProcess([], 0, stdout="")
         checked = (0, []) if runner is run_self_test else []
