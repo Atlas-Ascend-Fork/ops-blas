@@ -47,7 +47,7 @@ def compare_timings(log_path, baseline_path, out_path):
     timed = parse_timings(log_path)
     rows = []
     seen = set()
-    with baseline_path.open(encoding="utf-8", newline="") as src:
+    with baseline_path.open(encoding="utf-8-sig", newline="") as src:
         for row_number, baseline in enumerate(csv.DictReader(src), 2):
             name = baseline.get("case_name", f"TC_PF_{1001 + len(rows)}")
             if not name or not name.strip():

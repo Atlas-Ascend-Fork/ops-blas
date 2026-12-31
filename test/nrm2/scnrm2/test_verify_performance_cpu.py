@@ -109,11 +109,12 @@ class BaselineValidationTest(unittest.TestCase):
         path = self.write_baseline({0: "0.01", 1: "1.0"})
         lines = path.read_text(encoding="utf-8").splitlines()
         lines[1], lines[2] = lines[2], lines[1]
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        rows = verifier.load_baseline(path)
-        self.assertEqual([row["gpu_ms"] for row in rows[:2]], ["0.01", "1.0"])
+        for encoding in ("utf-8", "utf-8-sig"):
+            path.write_text("\n".join(lines) + "\n", encoding=encoding)
+            rows = verifier.load_baseline(path)
+            self.assertEqual([row["gpu_ms"] for row in rows[:2]], ["0.01", "1.0"])
 
-        path.write_text("\n".join(lines[:3]) + "\n", encoding="utf-8")
+        path.write_text("\n".join(lines[:3]) + "\n", encoding="utf-8-sig")
         log = path.with_name("timings.log")
         log.write_text(
             "[STRICT_PERF] case=TC_PF_1001 n=4 incx=1 samples=100 average_us=1000\n"

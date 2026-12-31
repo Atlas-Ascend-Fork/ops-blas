@@ -61,7 +61,7 @@ def find_binary(repo):
 def parse_perf_params(repo, soc):
     arch = ARCH_BY_SOC.get(soc, "arch35")
     path = repo / "test" / FAMILY / OP / arch / f"{OP}_test.csv"
-    with path.open(newline="") as stream:
+    with path.open(encoding="utf-8-sig", newline="") as stream:
         rows = [row for row in csv.DictReader(stream) if row["case_name"].startswith("TC_PF_")]
     if len(rows) != EXPECTED_CASES:
         raise ValueError(f"expected {EXPECTED_CASES} TC_PF cases in {path}, got {len(rows)}")
@@ -69,7 +69,7 @@ def parse_perf_params(repo, soc):
 
 
 def load_baseline(path):
-    with path.open(newline="") as stream:
+    with path.open(encoding="utf-8-sig", newline="") as stream:
         rows = list(csv.DictReader(stream))
     if len(rows) != EXPECTED_CASES:
         raise ValueError(f"expected {EXPECTED_CASES} baseline rows in {path}, got {len(rows)}")
