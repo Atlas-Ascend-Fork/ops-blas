@@ -87,6 +87,24 @@ static aclblasStatus_t ValidateLeadingDims(bool isTransA, bool isTransB, int m, 
     return ACLBLAS_STATUS_SUCCESS;
 }
 
+static aclblasStatus_t ValidateScalarPtrs(const void* alpha, const void* beta)
+{
+    struct ScalarPtrArg {
+        const void* ptr;
+        const char* name;
+    };
+    const ScalarPtrArg args[] = {{alpha, "alpha"}, {beta, "beta"}};
+    for (const auto& arg : args) {
+        bool isDevice = false;
+        const aclblasStatus_t locSt = CheckPtrLocation(arg.ptr, &isDevice);
+        if (locSt != ACLBLAS_STATUS_SUCCESS || isDevice) {
+            OP_LOGE("aclblasSgemmStridedBatched", "arch35 %s must be in Host memory", arg.name);
+            return ACLBLAS_STATUS_INVALID_VALUE;
+        }
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 static aclblasStatus_t ValidatePointers(
     const void* alpha, const void* beta, int m, int n, int k, int batchCount, const void* A, const void* B,
     const void* C)
@@ -98,6 +116,10 @@ static aclblasStatus_t ValidatePointers(
     if (!(beta != nullptr)) {
         OP_LOGE("aclblasSgemmStridedBatched", "beta must not be nullptr");
         return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    const aclblasStatus_t scalarSt = ValidateScalarPtrs(alpha, beta);
+    if (scalarSt != ACLBLAS_STATUS_SUCCESS) {
+        return scalarSt;
     }
     if (m == 0 || n == 0 || batchCount == 0) {
         return ACLBLAS_STATUS_SUCCESS;

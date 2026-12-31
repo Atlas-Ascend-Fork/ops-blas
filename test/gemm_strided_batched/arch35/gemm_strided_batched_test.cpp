@@ -67,6 +67,58 @@ TEST_F(GemmStridedBatchedArch35Test, NullHandle)
     EXPECT_EQ(static_cast<int>(ret), static_cast<int>(ACLBLAS_STATUS_HANDLE_IS_NULLPTR));
 }
 
+TEST_F(GemmStridedBatchedArch35Test, DeviceScalarPtrRejected)
+{
+    struct ScopedDevBuf {
+        void* ptr = nullptr;
+        ~ScopedDevBuf()
+        {
+            if (ptr != nullptr) {
+                aclrtFree(ptr);
+            }
+        }
+    };
+    constexpr size_t matBytes = 16U * sizeof(float);
+    ScopedDevBuf dA;
+    ScopedDevBuf dB;
+    ScopedDevBuf dC;
+    ScopedDevBuf dScalar;
+    ASSERT_EQ(aclrtMalloc(&dA.ptr, matBytes, ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dB.ptr, matBytes, ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dC.ptr, matBytes, ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    ASSERT_EQ(aclrtMalloc(&dScalar.ptr, sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ACL_SUCCESS);
+    float hostScalar = 1.0f;
+    ASSERT_EQ(
+        aclrtMemcpy(dScalar.ptr, sizeof(float), &hostScalar, sizeof(float), ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+
+    const float* devScalar = static_cast<const float*>(dScalar.ptr);
+    const float* devA = static_cast<const float*>(dA.ptr);
+    const float* devB = static_cast<const float*>(dB.ptr);
+    float* devC = static_cast<float*>(dC.ptr);
+
+    EXPECT_EQ(
+        aclblasSgemmStridedBatched(
+            GemmStridedBatchedArch35Test::handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, 4, 4, 4, devScalar, devA, 4, 16, devB, 4,
+            16, &hostScalar, devC, 4, 16, 1),
+        ACLBLAS_STATUS_INVALID_VALUE);
+    EXPECT_EQ(
+        aclblasSgemmStridedBatched(
+            GemmStridedBatchedArch35Test::handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, 4, 4, 4, &hostScalar, devA, 4, 16, devB,
+            4, 16, devScalar, devC, 4, 16, 1),
+        ACLBLAS_STATUS_INVALID_VALUE);
+    // Zero-size call must also reject device alpha/beta consistently.
+    EXPECT_EQ(
+        aclblasSgemmStridedBatched(
+            GemmStridedBatchedArch35Test::handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, 0, 4, 4, devScalar, nullptr, 1, 0,
+            nullptr, 4, 0, &hostScalar, nullptr, 1, 0, 1),
+        ACLBLAS_STATUS_INVALID_VALUE);
+    EXPECT_EQ(
+        aclblasSgemmStridedBatched(
+            GemmStridedBatchedArch35Test::handle_, ACLBLAS_OP_N, ACLBLAS_OP_N, 4, 0, 4, &hostScalar, nullptr, 4, 0,
+            nullptr, 4, 0, devScalar, nullptr, 4, 0, 1),
+        ACLBLAS_STATUS_INVALID_VALUE);
+}
+
 INSTANTIATE_TEST_SUITE_P(
     GemmStridedBatched, GemmStridedBatchedArch35Test,
     ::testing::ValuesIn(GetCasesFromCsv<GemmStridedBatchedParam>(ReplaceFileExtension2Csv(__FILE__))),
