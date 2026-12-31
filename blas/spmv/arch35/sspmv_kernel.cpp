@@ -53,8 +53,14 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MAX_THREAD_NUM) inline void SspmvSimtCo
         }
 
         int64_t yIdx = (incy >= 0) ? (row * incy) : ((n - 1 - row) * (-incy));
-        float yVal = yGm[yIdx];
-        yGm[yIdx] = alpha * acc + beta * yVal;
+        if (beta == 0.0f) {
+            // Avoid reading an irrelevant y value when beta is zero. In particular,
+            // 0 * NaN must not contaminate an otherwise finite result.
+            yGm[yIdx] = alpha * acc;
+        } else {
+            float yVal = yGm[yIdx];
+            yGm[yIdx] = alpha * acc + beta * yVal;
+        }
     }
 }
 
