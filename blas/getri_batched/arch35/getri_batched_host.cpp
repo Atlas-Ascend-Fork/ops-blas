@@ -59,6 +59,15 @@ static aclblasStatus_t ValidateGetriBatchedParams(
         OP_LOGE("aclblasSgetriBatched", "infoArray must not be nullptr");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
+    const uint64_t aExtent = static_cast<uint64_t>(n) * static_cast<uint64_t>(lda);
+    const uint64_t cExtent = static_cast<uint64_t>(n) * static_cast<uint64_t>(ldc);
+    const uint64_t pivotExtent = static_cast<uint64_t>(batchSize) * static_cast<uint64_t>(n);
+    if (aExtent > UINT32_MAX || cExtent > UINT32_MAX || pivotExtent > UINT32_MAX) {
+        OP_LOGE(
+            "aclblasSgetriBatched", "n*lda, n*ldc, or batchSize*n exceeds uint32 range: n=%d lda=%d ldc=%d batch=%d", n,
+            lda, ldc, batchSize);
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
     // PivotArray == nullptr is legal (no-pivot mode, P = I).
     return ACLBLAS_STATUS_SUCCESS;
 }
