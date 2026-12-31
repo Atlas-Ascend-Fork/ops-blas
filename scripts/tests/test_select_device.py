@@ -14,6 +14,7 @@
 import contextlib
 import importlib.util
 import io
+import math
 import os
 import subprocess
 import sys
@@ -100,6 +101,15 @@ class DeviceThresholdTests(unittest.TestCase):
         for threshold, expected in (("0", 20), ("5.5", 20), ("100", 0)):
             with self.subTest(threshold=threshold):
                 self.check_valid_threshold(threshold, expected)
+
+    def test_nonfinite_utilization_is_treated_as_busy(self):
+        for value in (math.nan, math.inf, -math.inf):
+            with self.subTest(value=value):
+                self.assertTrue(SELECTOR.is_busy(value, 5.0))
+        code, dev = SELECTOR.decide(2, lambda idx: math.nan if idx == 0 else 0.0, 0, 5.0)
+        self.assertEqual((code, dev), (SELECTOR.EXIT_OK, 1))
+        code, dev = SELECTOR.decide(1, lambda _idx: math.nan, 0, 5.0)
+        self.assertEqual((code, dev), (SELECTOR.EXIT_ALL_BUSY, None))
 
 
 if __name__ == "__main__":

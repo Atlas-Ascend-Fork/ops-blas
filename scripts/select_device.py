@@ -117,7 +117,7 @@ def get_device_utilization(lib, device_id):
 
 
 def is_busy(utilization, threshold):
-    return utilization > threshold
+    return not math.isfinite(utilization) or utilization > threshold
 
 
 def decide(device_count, get_util, prefer, threshold):
