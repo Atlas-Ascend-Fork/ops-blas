@@ -114,5 +114,20 @@ class Cher2MemcheckTest(unittest.TestCase):
         self.assertEqual(env["KEEP_ME"], "1")
 
 
+    def test_main_removes_stale_summary_before_running_groups(self):
+        summary = self.output / "summary.json"
+        summary.write_text('{"passed": true}\n', encoding="utf-8")
+        args = SimpleNamespace(binary=self.output / "cher2_test", output=self.output, tool="mssanitizer")
+        with (
+            patch.object(MEMCHECK, "parse_args", return_value=args),
+            patch.object(MEMCHECK.shutil, "which", return_value="/usr/bin/mssanitizer"),
+            patch.object(MEMCHECK, "test_groups", return_value=[("g", ["F"], 1, [])]),
+            patch.object(MEMCHECK, "run_group", side_effect=RuntimeError("boom")),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "boom"):
+                MEMCHECK.main()
+        self.assertFalse(summary.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

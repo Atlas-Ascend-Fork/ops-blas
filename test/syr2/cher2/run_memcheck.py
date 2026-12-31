@@ -121,6 +121,7 @@ def main():
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     args.output.chmod(0o750)
+    (args.output / "summary.json").unlink(missing_ok=True)
     # Each process contains only one ACL fixture, avoiding tool state reuse
     # across the framework's aclFinalize/aclInit lifecycle.
     env = dict(os.environ)
