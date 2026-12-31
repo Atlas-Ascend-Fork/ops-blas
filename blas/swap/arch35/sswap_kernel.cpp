@@ -11,9 +11,29 @@
 #include <cstdint>
 #include "acl/acl.h"
 #include "kernel_operator.h"
+#include "simt_api/asc_simt.h"
+#include "common/helper/kernel_constant.h"
 #include "sswap_tiling_data.h"
 
 using namespace AscendC;
+
+namespace {
+// Scalar SetValue can write back a whole cache line shared by adjacent cores.
+// Use SIMT word stores for strided vectors, preserving the FP32 bit patterns.
+__simt_vf__ __aicore__ LAUNCH_BOUND(SIMT_MIN_THREAD_NUM) inline void SswapStridedSimt(
+    uint32_t n, int32_t incx, int32_t incy, int64_t kx, int64_t ky, __gm__ uint32_t* x, __gm__ uint32_t* y)
+{
+    const uint32_t gridStride = gridDim.x * blockDim.x;
+    for (uint32_t i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridStride) {
+        const int64_t ix = kx + static_cast<int64_t>(i) * incx;
+        const int64_t iy = ky + static_cast<int64_t>(i) * incy;
+        const uint32_t xValue = x[ix];
+        const uint32_t yValue = y[iy];
+        x[ix] = yValue;
+        y[iy] = xValue;
+    }
+}
+} // namespace
 
 class SswapAIV {
 public:
@@ -102,19 +122,6 @@ __aicore__ inline void SswapAIV::Process()
         return;
     }
 
-    if (tiling_.incx != 1 || tiling_.incy != 1) {
-        for (uint32_t i = 0; i < myCount_; ++i) {
-            int64_t logicalIndex = static_cast<int64_t>(myOffset_) + i;
-            int64_t xIndex = tiling_.kx + logicalIndex * tiling_.incx;
-            int64_t yIndex = tiling_.ky + logicalIndex * tiling_.incy;
-            float xValue = xGM_.GetValue(static_cast<uint64_t>(xIndex));
-            float yValue = yGM_.GetValue(static_cast<uint64_t>(yIndex));
-            xGM_.SetValue(static_cast<uint64_t>(xIndex), yValue);
-            yGM_.SetValue(static_cast<uint64_t>(yIndex), xValue);
-        }
-        return;
-    }
-
     uint32_t tileLoop = myCount_ / tiling_.tileSize;
     uint32_t tileTail = myCount_ % tiling_.tileSize;
     uint32_t curOffset = myOffset_;
@@ -132,6 +139,12 @@ __aicore__ inline void SswapAIV::Process()
 extern "C" __global__ __aicore__ void sswap_kernel(GM_ADDR x, GM_ADDR y, GM_ADDR workSpace, SswapTilingData tiling)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
+    if (tiling.incx != 1 || tiling.incy != 1) {
+        asc_vf_call<SswapStridedSimt>(
+            dim3{SIMT_MIN_THREAD_NUM, 1, 1}, tiling.totalN, tiling.incx, tiling.incy, tiling.kx, tiling.ky,
+            reinterpret_cast<__gm__ uint32_t*>(x), reinterpret_cast<__gm__ uint32_t*>(y));
+        return;
+    }
     TPipe pipe;
     SswapAIV op;
     op.Init(x, y, tiling, &pipe);

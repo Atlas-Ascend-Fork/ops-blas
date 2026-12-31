@@ -8,12 +8,14 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <algorithm>
 #include <cstdint>
 #include "acl/acl.h"
 #include "log/log.h"
 #include "cann_ops_blas.h"
 #include "common/helper/aclblas_handle_internal.h"
 #include "common/helper/host_utils.h"
+#include "common/helper/kernel_constant.h"
 #include "sswap_tiling_data.h"
 
 aclError sswap_kernel_do(
@@ -96,7 +98,8 @@ aclblasStatus_t aclblasSswap(aclblasHandle_t handle, int n, float* x, int incx, 
     aclrtStream useStream = h->stream;
 
     uint32_t totalN = static_cast<uint32_t>(n);
-    uint32_t numBlocks = (totalN < aivCoreNum) ? totalN : aivCoreNum;
+    const uint32_t workItems = (incx == 1 && incy == 1) ? totalN : CeilDiv<uint32_t>(totalN, SIMT_MIN_THREAD_NUM);
+    const uint32_t numBlocks = std::min(workItems, aivCoreNum);
 
     SswapTilingData tiling = CalSswapTilingData(totalN, numBlocks, incx, incy);
 
