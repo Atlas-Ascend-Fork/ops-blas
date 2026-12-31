@@ -30,11 +30,13 @@ constexpr uint64_t BYTENUM_PER_FLOAT32_TILING = 4;
 constexpr uint64_t UB_BYTENUM_PER_BLOCK_TILING = 32;
 constexpr uint64_t ELEMENTS_PER_BLOCK_TILING = UB_BYTENUM_PER_BLOCK_TILING / BYTENUM_PER_FLOAT32_TILING;
 
+constexpr uint32_t NRM2_MAX_CORE_NUM = 64;
+
 struct Nrm2TilingData {
     uint32_t n;
     uint32_t useCoreNum;
-    uint32_t startOffset[40];
-    uint32_t calNum[40];
+    uint32_t startOffset[NRM2_MAX_CORE_NUM];
+    uint32_t calNum[NRM2_MAX_CORE_NUM];
 };
 
 static Nrm2TilingData CalTilingData(uint32_t totalEleNum, uint32_t vecCoreNum)
@@ -45,6 +47,8 @@ static Nrm2TilingData CalTilingData(uint32_t totalEleNum, uint32_t vecCoreNum)
 
     if (vecCoreNum == 0) {
         vecCoreNum = 1;
+    } else if (vecCoreNum > NRM2_MAX_CORE_NUM) {
+        vecCoreNum = NRM2_MAX_CORE_NUM;
     }
 
     // Set zero for startOffset and calNum
@@ -155,9 +159,14 @@ aclblasStatus_t aclblasSnrm2(aclblasHandle_t handle, int n, const float* x, int 
     auto* h = handle;
     aclrtStream useStream = h->stream;
 
-    uint32_t numBlocks = 8;
-
-    Nrm2TilingData tiling = CalTilingData(static_cast<uint32_t>(n), numBlocks);
+    uint32_t aivCoreNum = GetAivCoreCount();
+    if (aivCoreNum == 0) {
+        OP_LOGE("aclblasSnrm2", "GetAivCoreCount failed");
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    uint32_t maxBlocks = std::min(aivCoreNum, NRM2_MAX_CORE_NUM);
+    Nrm2TilingData tiling = CalTilingData(static_cast<uint32_t>(n), maxBlocks);
+    uint32_t numBlocks = tiling.useCoreNum;
 
     return Nrm2LaunchKernel(
         tiling, reinterpret_cast<uint8_t*>(const_cast<float*>(x)), reinterpret_cast<uint8_t*>(result), numBlocks,
@@ -199,9 +208,14 @@ aclblasStatus_t aclblasScnrm2(aclblasHandle_t handle, int n, const aclblasComple
     auto* h = handle;
     aclrtStream useStream = h->stream;
 
-    uint32_t numBlocks = 8;
-
-    Nrm2TilingData tiling = CalTilingData(static_cast<uint32_t>(n) * 2, numBlocks);
+    uint32_t aivCoreNum = GetAivCoreCount();
+    if (aivCoreNum == 0) {
+        OP_LOGE("aclblasScnrm2", "GetAivCoreCount failed");
+        return ACLBLAS_STATUS_EXECUTION_FAILED;
+    }
+    uint32_t maxBlocks = std::min(aivCoreNum, NRM2_MAX_CORE_NUM);
+    Nrm2TilingData tiling = CalTilingData(static_cast<uint32_t>(n) * 2, maxBlocks);
+    uint32_t numBlocks = tiling.useCoreNum;
 
     return Nrm2LaunchKernel(
         tiling, reinterpret_cast<uint8_t*>(const_cast<aclblasComplex*>(x)), reinterpret_cast<uint8_t*>(result),

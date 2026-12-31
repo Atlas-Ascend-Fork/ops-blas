@@ -48,8 +48,8 @@ aclblasStatus_t ValidateSnrm2ExParams(
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     const uint64_t absInc = static_cast<uint64_t>((incx > 0) ? incx : -incx);
-    if (static_cast<uint64_t>(n - 1) > UINT64_MAX / absInc) {
-        OP_LOGE(OP_TAG, "(n-1)*abs(incx) exceeds UINT64_MAX");
+    if (static_cast<uint64_t>(n - 1) > static_cast<uint64_t>(INT64_MAX) / absInc) {
+        OP_LOGE(OP_TAG, "(n-1)*abs(incx) exceeds INT64_MAX");
         return ACLBLAS_STATUS_INVALID_VALUE;
     }
     if (xtype != ACL_FLOAT && xtype != ACL_FLOAT16) {
@@ -69,7 +69,8 @@ Snrm2ExTilingData CalcSnrm2ExTilingData(int64_t n, int64_t incx, aclDataType xty
     tiling.totalN = static_cast<uint32_t>(n);
     tiling.numBlocks = numBlocks;
     tiling.incx = incx;
-    tiling.startOffset = (incx >= 0) ? 0LL : (1LL - n) * incx;
+    tiling.startOffset =
+        (incx >= 0) ? 0LL : static_cast<int64_t>(static_cast<uint64_t>(n - 1) * static_cast<uint64_t>(-incx));
     tiling.xType = static_cast<uint32_t>(xtype);
     if (numBlocks == 0U) {
         return tiling;

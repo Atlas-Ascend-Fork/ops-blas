@@ -54,7 +54,8 @@ private:
     uint32_t calNum = 0;
     uint32_t startOffset = 0;
     uint32_t maxDataCount = 0;
-    uint32_t totalVecCoreNum = 40;
+    uint32_t workBufSize = 0;
+    uint32_t totalVecCoreNum = 64;
     float scaleLocal = 0.0f;
     float ssqLocal = 0.0f;
     int32_t vecIdx;
@@ -62,6 +63,10 @@ private:
 
     int elementsPerBlock = UB_BYTENUM_PER_BLOCK / BYTENUM_PER_FLOAT32;
     int elementsPerRepeat = UB_BYTENUM_PER_REPEAT / BYTENUM_PER_FLOAT32;
+
+    event_t eventIDMTE2ToV_ = EVENT_ID0;
+    event_t eventIDVToS_ = EVENT_ID0;
+    event_t eventIDSToV_ = EVENT_ID0;
 };
 
 template <typename T>
@@ -84,11 +89,16 @@ __aicore__ inline void Nrm2AIV<T>::Init(GM_ADDR x, GM_ADDR result, GM_ADDR workS
     int iter1OutputCount = firstMaxRepeat;
     int iter1AlignEnd = (iter1OutputCount + elementsPerBlock - 1) / elementsPerBlock * elementsPerBlock;
     int finalWorkLocalNeedSize = iter1AlignEnd;
+    this->workBufSize = static_cast<uint32_t>(finalWorkLocalNeedSize);
 
     pipe.InitBuffer(workBuf, finalWorkLocalNeedSize * sizeof(T)); // 1504bytes
     pipe.InitBuffer(inQueue, BUFFER_NUM, maxDataCount * sizeof(T));
     pipe.InitBuffer(zeroBuf, UB_BYTENUM_PER_BLOCK);               // 32bytes
     pipe.InitBuffer(summaryBuf, UB_BYTENUM_PER_BLOCK);
+
+    this->eventIDMTE2ToV_ = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE2_V));
+    this->eventIDVToS_ = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::V_S));
+    this->eventIDSToV_ = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::S_V));
 
     // Set zero for ubuf
     SetZeroBuf();
@@ -103,11 +113,19 @@ template <typename T>
 __aicore__ inline void Nrm2AIV<T>::SetZeroBuf()
 {
     LocalTensor<T> zeroLocal = zeroBuf.Get<T>();
+    LocalTensor<T> summaryLocal = summaryBuf.Get<T>();
+    LocalTensor<T> workLocal = workBuf.Get<T>();
     Duplicate<T>(zeroLocal, 0, this->elementsPerBlock);
+    Duplicate<T>(summaryLocal, 0, this->elementsPerBlock);
+    Duplicate<T>(workLocal, 0, static_cast<int32_t>(this->workBufSize));
+    AscendC::PipeBarrier<PIPE_V>();
 
     event_t eventIDVToMTE3 = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::V_MTE3));
     SetFlag<HardEvent::V_MTE3>(eventIDVToMTE3);
     WaitFlag<HardEvent::V_MTE3>(eventIDVToMTE3);
+
+    SetFlag<HardEvent::V_S>(this->eventIDVToS_);
+    WaitFlag<HardEvent::V_S>(this->eventIDVToS_);
 }
 
 template <typename T>
@@ -127,6 +145,11 @@ __aicore__ inline void Nrm2AIV<T>::ParseTilingData(GM_ADDR tilingGm)
 
     this->n = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tilingBuf));
     this->useCoreNum = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tilingBuf + sizeof(uint32_t)));
+    if (this->vecIdx < 0 || static_cast<uint32_t>(this->vecIdx) >= this->totalVecCoreNum) {
+        this->startOffset = 0;
+        this->calNum = 0;
+        return;
+    }
     this->startOffset =
         (*(__gm__ uint32_t*)((__gm__ uint8_t*)tilingBuf + 2 * sizeof(uint32_t) + sizeof(uint32_t) * this->vecIdx));
     this->calNum = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tilingBuf + 2 * sizeof(uint32_t) +
@@ -202,6 +225,7 @@ __aicore__ inline void Nrm2AIV<T>::WriteResult(float globalScale, float globalSs
         WaitFlag<HardEvent::S_V>(eventIDSToV);
 
         Sqrt(outLocal, outLocal, this->elementsPerBlock);
+        AscendC::PipeBarrier<PIPE_V>();
         Muls(outLocal, outLocal, globalScale, this->elementsPerBlock);
         event_t eventIDVToMTE3 = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::V_MTE3));
         SetFlag<HardEvent::V_MTE3>(eventIDVToMTE3);
@@ -289,7 +313,7 @@ __aicore__ inline void Nrm2AIV<T>::CopyIn(GlobalTensor<T> srcGM, uint32_t offset
 template <typename T>
 __aicore__ inline void Nrm2AIV<T>::CopyInPad(GlobalTensor<T> srcGM, uint32_t offset, uint32_t dataCount)
 {
-    uint8_t paddingNum = elementsPerBlock - dataCount % elementsPerBlock;
+    uint8_t paddingNum = (elementsPerBlock - dataCount % elementsPerBlock) % elementsPerBlock;
 
     DataCopyExtParams copyParams{1, dataCount * BYTENUM_PER_FLOAT32, 0, 0, 0};
     DataCopyPadExtParams<T> padParams{true, 0, paddingNum, 0};
@@ -307,17 +331,15 @@ __aicore__ inline float Nrm2AIV<T>::ComputeMax(uint32_t dataCount)
     LocalTensor<T> workLocal = workBuf.Get<T>();
     LocalTensor<T> outLocal = summaryBuf.Get<T>();
 
-    event_t eventIDMTE2ToV = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE2_V));
-    SetFlag<HardEvent::MTE2_V>(eventIDMTE2ToV);
-    WaitFlag<HardEvent::MTE2_V>(eventIDMTE2ToV);
+    SetFlag<HardEvent::MTE2_V>(this->eventIDMTE2ToV_);
+    WaitFlag<HardEvent::MTE2_V>(this->eventIDMTE2ToV_);
 
     Abs(inLocal, inLocal, static_cast<int32_t>(dataCount));
     AscendC::PipeBarrier<PIPE_V>();
     ReduceMax<T>(outLocal, inLocal, workLocal, static_cast<int32_t>(dataCount), false);
 
-    event_t eventIDVToS = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::V_S));
-    SetFlag<HardEvent::V_S>(eventIDVToS);
-    WaitFlag<HardEvent::V_S>(eventIDVToS);
+    SetFlag<HardEvent::V_S>(this->eventIDVToS_);
+    WaitFlag<HardEvent::V_S>(this->eventIDVToS_);
     float tileMax = static_cast<float>(outLocal.GetValue(0));
 
     inQueue.FreeTensor(inLocal);
@@ -331,9 +353,8 @@ __aicore__ inline float Nrm2AIV<T>::ComputeScaledSsq(uint32_t dataCount, float s
     LocalTensor<T> workLocal = workBuf.Get<T>();
     LocalTensor<T> outLocal = summaryBuf.Get<T>();
 
-    event_t eventIDMTE2ToV = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE2_V));
-    SetFlag<HardEvent::MTE2_V>(eventIDMTE2ToV);
-    WaitFlag<HardEvent::MTE2_V>(eventIDMTE2ToV);
+    SetFlag<HardEvent::MTE2_V>(this->eventIDMTE2ToV_);
+    WaitFlag<HardEvent::MTE2_V>(this->eventIDMTE2ToV_);
 
     constexpr float MAX_FLOAT = 3.402823466e+38F;
     if (scale > MAX_FLOAT) {
@@ -341,9 +362,8 @@ __aicore__ inline float Nrm2AIV<T>::ComputeScaledSsq(uint32_t dataCount, float s
         Mul(inLocal, inLocal, inLocal, static_cast<int32_t>(dataCount));
     } else {
         LocalTensor<T> scaleBuf = inQueue.AllocTensor<T>();
-        event_t eventIDSToV = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::S_V));
-        SetFlag<HardEvent::S_V>(eventIDSToV);
-        WaitFlag<HardEvent::S_V>(eventIDSToV);
+        SetFlag<HardEvent::S_V>(this->eventIDSToV_);
+        WaitFlag<HardEvent::S_V>(this->eventIDSToV_);
         Duplicate<T>(scaleBuf, static_cast<T>(scale), static_cast<int32_t>(dataCount));
         AscendC::PipeBarrier<PIPE_V>();
         Div<T>(inLocal, inLocal, scaleBuf, static_cast<int32_t>(dataCount));
@@ -354,9 +374,8 @@ __aicore__ inline float Nrm2AIV<T>::ComputeScaledSsq(uint32_t dataCount, float s
     AscendC::PipeBarrier<PIPE_V>();
     ReduceSum<T>(outLocal, inLocal, workLocal, static_cast<int32_t>(dataCount));
 
-    event_t eventIDVToS = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::V_S));
-    SetFlag<HardEvent::V_S>(eventIDVToS);
-    WaitFlag<HardEvent::V_S>(eventIDVToS);
+    SetFlag<HardEvent::V_S>(this->eventIDVToS_);
+    WaitFlag<HardEvent::V_S>(this->eventIDVToS_);
     float tileSsq = static_cast<float>(outLocal.GetValue(0));
 
     inQueue.FreeTensor(inLocal);
