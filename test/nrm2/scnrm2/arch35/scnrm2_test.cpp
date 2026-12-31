@@ -192,6 +192,39 @@ TEST_F(Scnrm2Arch35Test, NumericalBoundaries)
     }
 }
 
+TEST_F(Scnrm2Arch35Test, FiniteExtremeValues)
+{
+    constexpr float large = std::numeric_limits<float>::max() / 2.0f;
+    constexpr float small = 1.0e-30f;
+    for (int n : {1, 64, 4096}) {
+        for (int incx : {1, -2}) {
+            for (float value : {large, small}) {
+                SCOPED_TRACE(::testing::Message() << "n=" << n << " incx=" << incx << " value=" << value);
+                std::vector<aclblasComplex> input(Scnrm2BufferComplexCount(n, incx));
+                // Use distinct magnitudes while retaining finite large norms and small underflow coverage.
+                const float background = value == large ? large / 128.0f : small * 1024.0f;
+                const auto stride = std::abs(incx);
+                const size_t extremeIndex = static_cast<size_t>(n - 1) * static_cast<size_t>(stride);
+                ASSERT_LT(extremeIndex, input.size());
+                for (int i = 0; i < n; ++i) {
+                    input[i * stride] = aclblasComplex{background, background};
+                }
+                input[extremeIndex] = aclblasComplex{value, value};
+
+                float result = 0.0f;
+                float golden = 0.0f;
+                ASSERT_EQ(aclblasScnrm2_cpu(handle_, n, input.data(), incx, &golden), ACLBLAS_STATUS_SUCCESS);
+                ASSERT_TRUE(std::isfinite(golden));
+                ASSERT_GT(golden, 0.0f);
+                ASSERT_EQ(aclblasScnrm2_npu(handle_, n, input.data(), incx, &result), ACLBLAS_STATUS_SUCCESS);
+                EXPECT_TRUE(std::isfinite(result));
+                EXPECT_GT(result, 0.0f);
+                EXPECT_NEAR(static_cast<double>(result) / golden, 1.0, 0x1p-10);
+            }
+        }
+    }
+}
+
 TEST_F(Scnrm2Arch35Test, NormalDistributionPrecision)
 {
     constexpr uint32_t seed = 20260918U;
