@@ -61,6 +61,8 @@
 #include "acl/acl.h"
 #include "cann_ops_blas_common.h"
 #include "kernel_operator.h"
+#define STPSV_DIAG_DIV_ATTR __aicore__ inline
+#include "stpsv_diag_div.h"
 #include "stpsv_tiling_data.h"
 
 using namespace AscendC;
@@ -108,7 +110,7 @@ __aicore__ constexpr inline uint32_t MinU32(uint32_t a, uint32_t b) { return (a 
 struct ColumnGeom {
     uint32_t k = 0U;
     uint64_t colStart = 0ULL;
-    float dInv = 0.0f;
+    float diagVal = 1.0f;
     uint32_t start = 0U;
     uint32_t len = 0U;
     uint64_t aOff = 0ULL;
@@ -197,12 +199,12 @@ private:
         return idx * absIncx;
     }
 
-    __aicore__ inline float DiagInv(uint32_t k) const
+    __aicore__ inline float DiagVal(uint32_t k) const
     {
         if (unitDiag) {
             return 1.0f;
         }
-        return 1.0f / apGM.GetValue(ColStart(k) + k);
+        return apGM.GetValue(ColStart(k) + k);
     }
 
     // Number of leading elements that must be handled one by one so that the
@@ -354,7 +356,7 @@ private:
             const float cur = xv[k];
             float xk = 0.0f;
             if (update) {
-                xk = unitDiag ? cur : (cur * DiagInv(k));
+                xk = unitDiag ? cur : StpsvArch22Detail::SafeDiagDiv(cur, DiagVal(k));
                 xv[k] = xk;
                 if (lower) {
                     for (uint32_t j = k + 1U; j < n; ++j) {
@@ -376,7 +378,7 @@ private:
                         s += apGM.GetValue(colBase + j) * xv[j];
                     }
                 }
-                xk = unitDiag ? (cur - s) : ((cur - s) * DiagInv(k));
+                xk = unitDiag ? (cur - s) : StpsvArch22Detail::SafeDiagDiv(cur - s, DiagVal(k));
                 xv[k] = xk;
             }
         }
@@ -437,7 +439,7 @@ private:
         ColumnGeom g;
         g.k = forward ? step : (n - 1U - step);
         g.colStart = ColStart(g.k);
-        g.dInv = DiagInv(g.k);
+        g.diagVal = DiagVal(g.k);
         if (lower) {
             g.start = g.k + 1U;
             g.len = n - 1U - g.k;
@@ -467,7 +469,7 @@ private:
         const float cur = xl.GetValue(g.k);
         float xk = 0.0f;
         if (update) {
-            xk = unitDiag ? cur : (cur * g.dInv);
+            xk = unitDiag ? cur : StpsvArch22Detail::SafeDiagDiv(cur, g.diagVal);
             xl.SetValue(g.k, xk);
         } else {
             float s = 0.0f;
@@ -483,7 +485,7 @@ private:
                     s += DotWindow(xl, g.start + g.head, g.aOff + g.head, 0U, g.len - g.head);
                 }
             }
-            xk = unitDiag ? (cur - s) : ((cur - s) * g.dInv);
+            xk = unitDiag ? (cur - s) : StpsvArch22Detail::SafeDiagDiv(cur - s, g.diagVal);
             xl.SetValue(g.k, xk);
         }
         SetFlag<HardEvent::S_V>(evSv);
