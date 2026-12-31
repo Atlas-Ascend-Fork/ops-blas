@@ -56,6 +56,23 @@ static aclblasStatus_t ValidateSsymvParams(
     return ACLBLAS_STATUS_SUCCESS;
 }
 
+static aclblasStatus_t ValidateSsymvScalarPtrs(const float* alpha, const float* beta)
+{
+    bool alphaIsDevice = false;
+    const aclblasStatus_t alphaLocSt = CheckPtrLocation(alpha, &alphaIsDevice);
+    if (alphaLocSt != ACLBLAS_STATUS_SUCCESS || alphaIsDevice) {
+        OP_LOGE("aclblasSsymv", "arch35 alpha and beta must be in Host memory");
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    bool betaIsDevice = false;
+    const aclblasStatus_t betaLocSt = CheckPtrLocation(beta, &betaIsDevice);
+    if (betaLocSt != ACLBLAS_STATUS_SUCCESS || betaIsDevice) {
+        OP_LOGE("aclblasSsymv", "arch35 alpha and beta must be in Host memory");
+        return ACLBLAS_STATUS_INVALID_VALUE;
+    }
+    return ACLBLAS_STATUS_SUCCESS;
+}
+
 static SsymvTilingData CalSsymvTilingData(
     uint32_t useNumBlocks, int n, int lda, aclblasFillMode_t uplo, float alpha, float beta, int incx, int incy)
 {
@@ -89,6 +106,10 @@ aclblasStatus_t aclblasSsymv(
         return ACLBLAS_STATUS_SUCCESS;
     }
     aclblasStatus_t st = ValidateSsymvParams(n, lda, incx, incy, alpha, beta, A, x, y);
+    if (st != ACLBLAS_STATUS_SUCCESS) {
+        return st;
+    }
+    st = ValidateSsymvScalarPtrs(alpha, beta);
     if (st != ACLBLAS_STATUS_SUCCESS) {
         return st;
     }
