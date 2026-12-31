@@ -42,11 +42,24 @@ NEG_PREFIX = "TC_ED"   # 负例组（expect_result 非 SUCCESS），全保
 
 
 def load(path):
-    with open(path, encoding="utf-8", errors="ignore") as f:
+    with open(path, encoding="utf-8-sig", errors="ignore", newline="") as f:
         reader = csv.reader(f)
         rows = list(reader)
+    if not rows or not any(c.strip() for c in rows[0]):
+        raise ValueError(f"empty CSV file: {path}")
     header, data = rows[0], rows[1:]
+    required = ("case_name", "n", "incx", "incy")
+    missing = [col for col in required if col not in header]
+    if missing:
+        raise ValueError(f"CSV missing required column(s) {missing}: {path}")
     return header, [r for r in data if any(c.strip() for c in r)]
+
+
+def parse_int_or_default(value, default=-1):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def is_negative(row_map):
@@ -79,7 +92,7 @@ def main():
     for row in data:
         m = {header[i]: row[i] for i in range(min(len(header), len(row)))}
         name = m["case_name"]
-        n = int(m["n"]) if m.get("n", "").lstrip("-").isdigit() else -1
+        n = parse_int_or_default(m.get("n", ""), -1)
         combo = (
             m["n"],
             m["incx"],

@@ -172,6 +172,39 @@ class TestCcopyNegativeHost(unittest.TestCase):
             with self.subTest(write=write):
                 self.check_cli(header, rows, rows, write)
 
+    def test_utf8_bom_and_malformed_n_are_handled_safely(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bom_ccopy.csv"
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow(HEADER)
+            writer.writerow(
+                ["TC_EX_1", "--5", "1", "1", "0", "0", "VALUE_1", "VALUE_2", "SUCCESS"]
+            )
+            path.write_bytes(b"\xef\xbb\xbf" + buf.getvalue().encode("utf-8"))
+            res = subprocess.run(
+                [sys.executable, str(SCRIPT), str(path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("kept=1 dropped=0", res.stdout)
+
+    def test_empty_csv_raises_value_error(self):
+        for content in ("", "\n", "   \n\t\n"):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as tmp:
+                empty = Path(tmp) / "empty.csv"
+                empty.write_text(content, encoding="utf-8")
+                res = subprocess.run(
+                    [sys.executable, str(SCRIPT), str(empty)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("empty CSV file", res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
