@@ -24,46 +24,24 @@ namespace {
 
 static_assert(sizeof(aclblasComplex) == 2 * sizeof(float), "aclblasComplex must be an interleaved pair of FP32 values");
 
-inline bool IsZero(const aclblasComplex& value)
-{
-    return value.real == 0.0f && value.imag == 0.0f;
-}
-
-aclblasStatus_t FreeHostAlpha(aclblasComplex* hostValue)
-{
-    aclError ret = aclrtFreeHost(hostValue);
-    if (ret != ACL_SUCCESS) {
-        OP_LOGE("aclblasCsyr", "aclrtFreeHost for alpha D2H failed, ret=%d", static_cast<int>(ret));
-        return ACLBLAS_STATUS_INTERNAL_ERROR;
-    }
-    return ACLBLAS_STATUS_SUCCESS;
-}
+inline bool IsZero(const aclblasComplex& value) { return value.real == 0.0f && value.imag == 0.0f; }
 
 aclblasStatus_t ReadDeviceAlpha(const aclblasComplex* alpha, aclblasComplex& value, aclrtStream stream)
 {
-    aclblasComplex* hostValue = nullptr;
-    aclError ret = aclrtMallocHost(reinterpret_cast<void**>(&hostValue), sizeof(*hostValue));
+    // Only the null-data quick return needs a host decision. Wait for earlier
+    // writes to alpha before copying, so a failed wait leaves no D2H in flight.
+    aclError ret = aclrtSynchronizeStream(stream);
     if (ret != ACL_SUCCESS) {
-        OP_LOGE("aclblasCsyr", "aclrtMallocHost for alpha D2H failed, ret=%d", static_cast<int>(ret));
+        OP_LOGE("aclblasCsyr", "aclrtSynchronizeStream before alpha D2H failed, ret=%d", static_cast<int>(ret));
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
 
-    ret = aclrtMemcpyAsync(hostValue, sizeof(*hostValue), alpha, sizeof(*hostValue), ACL_MEMCPY_DEVICE_TO_HOST, stream);
+    ret = aclrtMemcpy(&value, sizeof(value), alpha, sizeof(value), ACL_MEMCPY_DEVICE_TO_HOST);
     if (ret != ACL_SUCCESS) {
-        OP_LOGE("aclblasCsyr", "aclrtMemcpyAsync alpha D2H failed, ret=%d", static_cast<int>(ret));
-        FreeHostAlpha(hostValue);
+        OP_LOGE("aclblasCsyr", "aclrtMemcpy alpha D2H failed, ret=%d", static_cast<int>(ret));
         return ACLBLAS_STATUS_INTERNAL_ERROR;
     }
-
-    ret = aclrtSynchronizeStream(stream);
-    if (ret != ACL_SUCCESS) {
-        OP_LOGE("aclblasCsyr", "aclrtSynchronizeStream for alpha D2H failed, ret=%d", static_cast<int>(ret));
-        FreeHostAlpha(hostValue);
-        return ACLBLAS_STATUS_INTERNAL_ERROR;
-    }
-
-    value = *hostValue;
-    return FreeHostAlpha(hostValue);
+    return ACLBLAS_STATUS_SUCCESS;
 }
 
 CsyrTilingData CalCsyrTilingData(
