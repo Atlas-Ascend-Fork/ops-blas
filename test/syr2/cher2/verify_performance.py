@@ -54,7 +54,7 @@ int32_t DeviceContext::GetRunningDeviceId() {
     app.write_text(
         "#!/bin/bash\nexport LD_PRELOAD="
         + shlex.quote(str(library))
-        + ":${LD_PRELOAD}\nexec "
+        + "${LD_PRELOAD:+:${LD_PRELOAD}}\nexec "
         + shlex.quote(str(binary))
         + ' "$@"\n',
         encoding="utf-8",
@@ -70,7 +70,8 @@ def kernel(row):
 def read_durations(folder):
     result = {}
     for f in folder.rglob("OpBasicInfo_*.csv"):
-        entries = list(csv.DictReader(f.open(encoding="utf-8-sig")))
+        with f.open(encoding="utf-8-sig", newline="") as stream:
+            entries = list(csv.DictReader(stream))
         if len(entries) != 1:
             raise RuntimeError("Expected one raw task per CSV: " + str(f))
         entry = entries[0]
@@ -89,12 +90,10 @@ def read_durations(folder):
 
 
 def load_cases():
-    rows = [
-        r
-        for r in csv.DictReader((HERE / "arch35/cher2_test.csv").open(encoding="utf-8-sig"))
-        if r["case_name"].startswith("TC_PF_")
-    ]
-    baseline = list(csv.DictReader((HERE / "gpu_baseline.csv").open(encoding="utf-8-sig")))
+    with (HERE / "arch35/cher2_test.csv").open(encoding="utf-8-sig", newline="") as stream:
+        rows = [r for r in csv.DictReader(stream) if r["case_name"].startswith("TC_PF_")]
+    with (HERE / "gpu_baseline.csv").open(encoding="utf-8-sig", newline="") as stream:
+        baseline = list(csv.DictReader(stream))
     if len(rows) != 200 or len(baseline) != 200:
         raise RuntimeError("Expected all 200 published PF cases and GPU baselines")
     for row, ref in zip(rows, baseline):

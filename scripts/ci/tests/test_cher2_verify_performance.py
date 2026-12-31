@@ -97,6 +97,16 @@ class Cher2PerformanceTest(unittest.TestCase):
             PERF.main()
         parser_error.assert_called_once_with("--timeout must be a positive integer")
 
+    def test_prepare_app_avoids_trailing_colon_in_ld_preload(self):
+        output = Path(self._tmp.name)
+        with patch.object(PERF.shutil, "which", return_value="/usr/bin/g++"), patch.object(
+            PERF.subprocess, "run"
+        ):
+            app_path = Path(PERF.prepare_app(Path("/tmp/cher2_test"), output, True))
+        script = app_path.read_text(encoding="utf-8")
+        self.assertIn("${LD_PRELOAD:+:${LD_PRELOAD}}", script)
+        self.assertNotIn(":${LD_PRELOAD}\n", script)
+
 
 if __name__ == "__main__":
     unittest.main()
