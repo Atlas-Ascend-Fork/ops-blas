@@ -114,10 +114,10 @@ def check_xml(path, expected):
 
 def check_jsonl(path, expected):
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    wanted = Counter(name.rsplit("/", 1)[-1] for name in expected
-                     if ".CSVAccuracy/" in name or ".CSVKernelTiming/" in name)
-    actual = Counter(row["case_name"] for row in rows)
-    if wanted != actual or any(row["status"] not in ("PASS", "MEASURED_NOT_ACCEPTED") for row in rows):
+    wanted = Counter((name.rsplit("/", 1)[-1], "PASS" if ".CSVAccuracy/" in name else "MEASURED_NOT_ACCEPTED")
+                     for name in expected if ".CSVAccuracy/" in name or ".CSVKernelTiming/" in name)
+    actual = Counter((row["case_name"], row["status"]) for row in rows)
+    if wanted != actual:
         raise RuntimeError("JSONL missing, duplicated, skipped, CPU-mocked or failed cases")
     return len(rows)
 

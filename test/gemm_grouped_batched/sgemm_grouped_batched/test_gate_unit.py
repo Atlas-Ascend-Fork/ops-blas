@@ -63,6 +63,19 @@ class GateTests(unittest.TestCase):
                            '</testsuite></testsuites>', encoding="utf-8")
             self.assertEqual(gate.check_xml(xml, ["S.T"])["executed"], 1)
 
+    def test_jsonl_status_must_match_discovered_case_type(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "result.jsonl"
+            names = ["TaskCSV/S.CSVAccuracy/TC_1", "TaskCSV/S.CSVKernelTiming/TC_PF_1"]
+            rows = [{"case_name": "TC_1", "status": "PASS"},
+                    {"case_name": "TC_PF_1", "status": "MEASURED_NOT_ACCEPTED"}]
+            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            self.assertEqual(gate.check_jsonl(path, names), 2)
+            rows[0]["status"], rows[1]["status"] = rows[1]["status"], rows[0]["status"]
+            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                gate.check_jsonl(path, names)
+
     def test_jsonl_mock_missing_duplicate_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "result.jsonl"
