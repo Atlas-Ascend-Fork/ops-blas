@@ -48,6 +48,14 @@ const TileEntry kTileTable[] = {
     /* [256x256]   */ {256, 256},
 };
 
+// Keep EnumerateValidAlgoIds / DecodeAlgoIdFields aligned with the double-buffered FP32 L1
+// capacity gate in InitPackedAlgoForId and BuildRankedCandidates (issue #799).
+bool FitsDoubleBufferedL1(uint32_t m, uint32_t n, uint32_t kk)
+{
+    const size_t l1Demand = 2U * (static_cast<size_t>(m) * kk + static_cast<size_t>(n) * kk) * sizeof(float);
+    return l1Demand <= static_cast<size_t>(L1_SIZE);
+}
+
 // Scan the (n, k, splitK) tiling sub-domain for a fixed (policy, l1m) and report the first field set
 // whose GenerateAlgoId matches algoId. Extracted from DecodeAlgoIdFields to cap nesting depth.
 bool MatchAlgoIdForPolicyM(
@@ -56,6 +64,9 @@ bool MatchAlgoIdForPolicyM(
 {
     for (uint32_t n : VALID_L1_N) {
         for (uint32_t kk : VALID_L1_K) {
+            if (!FitsDoubleBufferedL1(m, n, kk)) {
+                continue;
+            }
             for (uint8_t s : VALID_SPLIT_K) {
                 if (GenerateAlgoId(static_cast<DispatchPolicyType>(p), m, n, kk, s) == algoId) {
                     *policy = p;
@@ -78,6 +89,9 @@ void AppendAlgoIdsForPolicy(uint8_t p, std::vector<int>& ids)
     for (uint32_t m : VALID_L1_M) {
         for (uint32_t n : VALID_L1_N) {
             for (uint32_t kk : VALID_L1_K) {
+                if (!FitsDoubleBufferedL1(m, n, kk)) {
+                    continue;
+                }
                 for (uint8_t s : VALID_SPLIT_K) {
                     ids.push_back(static_cast<int>(GenerateAlgoId(static_cast<DispatchPolicyType>(p), m, n, kk, s)));
                 }
