@@ -75,7 +75,9 @@ uint32_t BatchColumns(aclblasFillMode_t uplo, int n, uint32_t cachePhases, uint6
 aclblasStatus_t ConfigureTiling(aclblasFillMode_t uplo, int n, int incx, int incy, Chpr2TilingData& tiling)
 {
     uint64_t ubBytes = 0;
-    platform_ascendc::PlatformAscendCManager::GetInstance()->GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubBytes);
+    auto* platform = platform_ascendc::PlatformAscendCManager::GetInstance();
+    CHECK_RET(platform != nullptr, return ACLBLAS_STATUS_EXECUTION_FAILED);
+    platform->GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubBytes);
     // Four complex cache arrays, two AP slots, seven work tiles and two index tables.
     constexpr uint64_t scratchBytes = CHPR2_TILE * 2ULL * sizeof(float) * 11;
     CHECK_RET(ubBytes >= scratchBytes + 32 * 32, return ACLBLAS_STATUS_EXECUTION_FAILED);
